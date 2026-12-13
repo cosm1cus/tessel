@@ -1,0 +1,23 @@
+# --- Тема, include і стилі (пропозиція для config/default.toml) ---
+# УВАГА: `theme` і `include` — ключі верхнього рівня, тож у default.toml вони мають стояти
+# ДО першої секції [general] (у TOML усе після [секції] належить їй).
+
+# Тема оформлення: "neon" (типова), "nord" (спокійна синьо-сіра), "paper" (світла)
+# або назва власного файлу %APPDATA%\tessel\themes\<назва>.toml.
+# Перевірити конфіг і тему: tessel.exe --check
+theme = "neon"
+
+# Підключити інші файли конфігу (шляхи — відносно цього файлу). Таблиці зливаються:
+# спершу файли по черзі, наприкінці — цей файл (він виграє).
+# include = ["keys.toml", "rules.toml"]
+
+# Точкові зміни поверх теми: [style.<секція>] — ті самі ключі, що й у секціях файлу теми.
+# Довідка по всіх ключах: docs/customization/theme.md
+#
+# [style.osd]
+# position = "top"            # center | top | bottom
+# duration_ms = 500
+#
+# [style.dock]
+# radius = 12
+# hover = "accent@0.15"

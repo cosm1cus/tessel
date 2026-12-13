@@ -1,0 +1,34 @@
+# Хуки: команди на події ядра (рядок або список). Виконуються через cmd /c без вікна консолі,
+# від імені звичайного користувача, у теці конфігу. Змінні: TESSEL_EVENT, TESSEL_WS, TESSEL_MONITOR,
+# TESSEL_HWND, TESSEL_EXE, TESSEL_TITLE, TESSEL_STATE (on/off). Довідка: docs/customization/scripting.md.
+[hooks]
+# Один раз при старті ядра.
+exec_once = []
+# on_workspace = "powershell -NoProfile -ExecutionPolicy Bypass -File hooks\\workspace.ps1"
+# on_focus = []
+# on_open = []
+# on_close = []
+# on_monitors = []
+# on_game = []
+# on_pause = []
+# on_submap = []
+# Фокус має «заспокоїтись» стільки мс, перш ніж запуститься on_focus.
+focus_debounce_ms = 150
+# Хук, що працює довше (с), завершується; 0 — без обмеження.
+timeout_s = 60
+
+# Підмапи клавіш (режими, як submap у Hyprland): клавіші без обов'язкового Alt,
+# Esc — вихід. Увімкнути режим зміни розміру — розкоментуй рядок у [keys] і секцію нижче.
+# [keys]
+# "alt+r" = "submap resize"
+#
+# [keys.submap.resize]
+# "h" = "resize left"
+# "j" = "resize down"
+# "k" = "resize up"
+# "l" = "resize right"
+# "shift+h" = "move left"
+# "shift+j" = "move down"
+# "shift+k" = "move up"
+# "shift+l" = "move right"
+# "enter" = "submap reset"

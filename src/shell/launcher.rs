@@ -1,0 +1,1549 @@
+//! Лаунчер (Alt+Space), як rofi/wofi. Вкладки (Ctrl+Tab, Ctrl+1…9 або клік):
+//! - «Програми»: програми, відкриті вікна, власні записи, калькулятор, «> команда»,
+//!   «? пошук в інтернеті», власні префікси («yt котики»);
+//! - «Папки»: папки всіх NTFS-дисків (індекс у ядрі, src/folders.rs); «/» на початку — сюди;
+//! - «Start»: закріплені в меню «Пуск» сіткою і всі програми за абеткою;
+//! - власні вкладки з `[[launcher.tab]]`: вміст тек, записи або скрипт (script mode з rofi).
+//!
+//! Поведінка — `[launcher]` у config.toml (src/shell/launcher_cfg.rs), вигляд — стиль теми
+//! `[style.launcher]` (launcher/style.rs). Клавіші: ↑↓ / Ctrl+J/K / Tab — вибір,
+//! Enter (з Ctrl / Shift) — дія, Esc — закрити.
+
+mod sources;
+pub mod style;
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Imaging::IWICBitmapSource;
+use windows::Win32::System::DataExchange::*;
+use windows::Win32::System::Memory::*;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::w;
+
+use super::apps::{self, History};
+use super::fuzzy;
+use super::gfx::{self, Align, Gfx, Paint, RectF, Surface};
+use super::icons::Icons;
+use super::launcher_cfg::{self as lcfg, Action, Combo, EntryCfg, LauncherCfg, PrefixKind, TabSource};
+use super::startmenu::{self, Pin};
+use super::textedit::{self, Edit};
+use crate::ipc::{FolderHit, Request, State};
+use crate::monitors::{self, MonitorInfo};
+use crate::win;
+use style::{Chrome, LauncherStyle, Look, RowView};
+
+/// Декодування виводу (UTF-8 або кодова сторінка) — і для tessel-dmenu.
+pub(crate) use sources::decode_cp;
+
+const T_CARET: usize = 7;
+const T_FADE: usize = 8;
+// вкладка Start: заголовки розділів і літер
+const SHEAD: f32 = 30.0;
+const LETTER: f32 = 26.0;
+/// Вміст тек перечитується, якщо старший за це (с).
+const DIRS_TTL: u64 = 30;
+
+/// Що показує вкладка.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum TabKind {
+    Apps,
+    Folders,
+    Start,
+    Custom(TabSource),
+}
+
+#[derive(Clone, Debug)]
+struct Tab {
+    id: String,
+    title: String,
+    glyph: String,
+    kind: TabKind,
+    prompt: String,
+    placeholder: String,
+    footer: String,
+}
+
+/// Вкладки за конфігом: вбудовані (з можливими перевизначеннями) і власні.
+fn build_tabs(cfg: &LauncherCfg) -> Vec<Tab> {
+    let mut out = vec![];
+    for id in cfg.tab_order() {
+        let tc = cfg.tab_cfg(&id);
+        let (title, glyph, kind) = match id.as_str() {
+            lcfg::APPS => ("Програми".to_string(), "\u{E71D}", TabKind::Apps),
+            lcfg::FOLDERS => ("Папки".to_string(), "\u{E8B7}", TabKind::Folders),
+            lcfg::START => ("Start".to_string(), "\u{E80F}", TabKind::Start),
+            _ => {
+                let Some(t) = tc else { continue };
+                let src = t.source();
+                let g = match src {
+                    TabSource::Dirs => "\u{E8B7}",
+                    TabSource::Script => "\u{E756}",
+                    TabSource::Entries => "\u{E8FD}",
+                };
+                (t.name.trim().to_string(), g, TabKind::Custom(src))
+            }
+        };
+        let pick = |v: Option<&String>, d: &str| v.map(|s| s.trim()).filter(|s| !s.is_empty()).unwrap_or(d).to_string();
+        out.push(Tab {
+            title: pick(tc.map(|t| &t.title), &title),
+            glyph: pick(tc.map(|t| &t.icon), glyph),
+            prompt: pick(tc.map(|t| &t.prompt), ""),
+            placeholder: pick(tc.map(|t| &t.placeholder), ""),
+            footer: pick(tc.map(|t| &t.footer), ""),
+            id,
+            kind,
+        });
+    }
+    out
+}
+
+#[derive(Clone, Debug)]
+enum Kind {
+    App(apps::App),
+    Window(isize),
+    Calc(String),
+    Run(String),
+    /// Готовий URL.
+    Web(String),
+    Folder(String),
+    Pin(Pin),
+    Entry(Box<EntryCfg>),
+    File(String),
+    /// Рядок скрипту: дані для повторного запуску або власна команда.
+    Script {
+        data: String,
+        exec: String,
+    },
+}
+
+impl Kind {
+    /// Вид для `[launcher.actions.<вид>]`.
+    fn name(&self) -> &'static str {
+        match self {
+            Kind::App(_) | Kind::Pin(_) => "app",
+            Kind::Window(_) => "window",
+            Kind::Calc(_) => "calc",
+            Kind::Run(_) => "run",
+            Kind::Web(_) => "web",
+            Kind::Folder(_) => "folder",
+            Kind::Entry(_) => "entry",
+            Kind::File(_) => "file",
+            Kind::Script { .. } => "script",
+        }
+    }
+
+    /// Ключ в історії запусків.
+    fn history_key(&self) -> Option<String> {
+        match self {
+            Kind::App(a) => Some(a.id.clone()),
+            Kind::Pin(p) => Some(p.target.clone()),
+            Kind::Folder(p) => Some(format!("dir:{p}")),
+            Kind::File(p) => Some(format!("file:{p}")),
+            Kind::Entry(e) => Some(format!("entry:{}", e.name)),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct Item {
+    title: String,
+    sub: String,
+    kind: Kind,
+    /// Власна іконка: шлях або гліф.
+    icon: String,
+}
+
+impl Item {
+    fn new(title: impl Into<String>, sub: impl Into<String>, kind: Kind) -> Item {
+        Item { title: title.into(), sub: sub.into(), kind, icon: String::new() }
+    }
+
+    fn entry(e: &EntryCfg) -> Item {
+        let sub = if e.sub.trim().is_empty() { e.exec.trim().to_string() } else { e.sub.trim().to_string() };
+        Item { title: e.name.trim().to_string(), sub, icon: e.icon.trim().to_string(), kind: Kind::Entry(Box::new(e.clone())) }
+    }
+
+    /// Оцінка збігу з запитом: назва, для записів — ще й ключові слова.
+    fn score(&self, q: &str) -> Option<i32> {
+        let mut best = fuzzy::score(q, &self.title);
+        if let Kind::Entry(e) = &self.kind {
+            for k in &e.keywords {
+                best = best.max(fuzzy::score(q, k).map(|s| s - 5));
+            }
+        }
+        best
+    }
+}
+
+/// Місце елемента у вкладці Start (логічні px, відносно верху прокручуваної області).
+#[derive(Clone, Copy, Debug)]
+struct Slot {
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+}
+
+type Vis = (usize, Item, Option<IWICBitmapSource>, RectF);
+
+/// Кеш власної вкладки.
+#[derive(Default)]
+struct TabData {
+    items: Vec<Item>,
+    loaded: Option<Instant>,
+    /// Номер останнього фонового запиту (старі відповіді ігноруються).
+    ticket: u64,
+    pending: bool,
+    error: String,
+    /// Скрипт: попередні рівні (Backspace у порожньому рядку — назад).
+    stack: Vec<Vec<Item>>,
+}
+
+pub struct Launcher {
+    pub hwnd: HWND,
+    pub visible: bool,
+    cfg: Arc<LauncherCfg>,
+    st: LauncherStyle,
+    tabs: Vec<Tab>,
+    tab: usize,
+    query: String,
+    /// Курсор і виділення в рядку вводу.
+    edit: Edit,
+    /// Текст, який бачив редактор: інша зміна запиту (очищення, префікс) — курсор у кінець.
+    edit_seen: String,
+    pending_surrogate: Option<u16>,
+    sel: usize,
+    top: usize,
+    items: Vec<Item>,
+    surf: Option<Surface>,
+    mon: Option<MonitorInfo>,
+    s: f32,
+    caret: bool,
+    history: Arc<Mutex<History>>,
+    hits: Vec<(RectF, usize)>,
+    tab_hits: Vec<(RectF, usize)>,
+    prev_fg: isize,
+    /// Плавна поява: 0…255.
+    alpha: u8,
+    /// Номер останнього запиту папок (відповіді на старі ігноруємо).
+    folder_id: u64,
+    /// «індексую диски…» тощо від ядра.
+    status: String,
+    /// Start: скільки перших елементів — закріплені, їхні місця, заголовки, прокрутка.
+    npins: usize,
+    slots: Vec<Slot>,
+    headers: Vec<(f32, f32, String)>,
+    scroll: f32,
+    content_h: f32,
+    /// Власні вкладки за id.
+    data: HashMap<String, TabData>,
+    ticket: u64,
+    /// Картинки-іконки власних записів (png тощо).
+    images: HashMap<(String, i32), Option<IWICBitmapSource>>,
+}
+
+unsafe extern "system" fn launcher_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if let Some(r) = super::launcher_message(h, m, wp, lp) {
+        return r;
+    }
+    unsafe { DefWindowProcW(h, m, wp, lp) }
+}
+
+/// «D:\a\b» → («b», «D:\a»).
+fn last_component(p: &str) -> (String, String) {
+    let t = p.trim_end_matches('\\');
+    match t.rfind('\\') {
+        Some(i) if i + 1 < t.len() => (t[i + 1..].to_string(), t[..i].to_string()),
+        _ => (p.to_string(), String::new()),
+    }
+}
+
+fn letter_of(name: &str) -> String {
+    match name.chars().next() {
+        Some(c) if c.is_alphabetic() => c.to_uppercase().collect(),
+        _ => "#".into(),
+    }
+}
+
+/// Відсортувати за збігом з запитом і історією (без запиту — за історією або як є).
+fn rank(q: &str, items: Vec<Item>, hist: &History, keep_order: bool) -> Vec<Item> {
+    let mut out: Vec<(i32, usize, Item)> = vec![];
+    for (i, it) in items.into_iter().enumerate() {
+        let Some(sc) = it.score(q) else { continue };
+        let b = it.kind.history_key().map(|k| hist.bonus(&k)).unwrap_or(0);
+        let sc = if q.is_empty() { if keep_order { 0 } else { b * 10 } } else { sc + b };
+        out.push((sc, i, it));
+    }
+    out.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    out.into_iter().map(|(_, _, i)| i).collect()
+}
+
+/// Запустити власний запис.
+fn run_entry(e: &EntryCfg, admin: bool) {
+    let exec = lcfg::expand(&e.exec);
+    if !e.args.trim().is_empty() {
+        super::run_file(&exec, &lcfg::expand(&e.args), admin);
+    } else if exec.contains("://") || exec.starts_with("shell:") || std::path::Path::new(&exec).exists() {
+        super::run_file(&exec, "", admin);
+    } else {
+        super::run_target(&exec, admin);
+    }
+}
+
+impl Launcher {
+    pub fn new() -> Option<Launcher> {
+        let hwnd = gfx::create_layered(w!("TesselLauncher"), "Tessel — лаунчер", Some(launcher_proc), true, false)?;
+        apps::refresh(|| {});
+        startmenu::refresh(|| {});
+        let cfg = lcfg::current();
+        let tabs = build_tabs(&cfg);
+        Some(Launcher {
+            hwnd,
+            visible: false,
+            cfg,
+            st: LauncherStyle::current().0,
+            tabs,
+            tab: 0,
+            query: String::new(),
+            edit: Edit::default(),
+            edit_seen: String::new(),
+            pending_surrogate: None,
+            sel: 0,
+            top: 0,
+            items: vec![],
+            surf: None,
+            mon: None,
+            s: 1.0,
+            caret: true,
+            history: apps::load_history(),
+            hits: vec![],
+            tab_hits: vec![],
+            prev_fg: 0,
+            alpha: 255,
+            folder_id: 0,
+            status: String::new(),
+            npins: 0,
+            slots: vec![],
+            headers: vec![],
+            scroll: 0.0,
+            content_h: 0.0,
+            data: HashMap::new(),
+            ticket: 0,
+            images: HashMap::new(),
+        })
+    }
+
+    fn kind(&self) -> TabKind {
+        self.tabs.get(self.tab).map(|t| t.kind).unwrap_or(TabKind::Apps)
+    }
+
+    fn tab_id(&self) -> String {
+        self.tabs.get(self.tab).map(|t| t.id.clone()).unwrap_or_default()
+    }
+
+    fn tab_index(&self, id: &str) -> Option<usize> {
+        let id = id.trim().to_lowercase();
+        self.tabs.iter().position(|t| t.id == id || t.title.to_lowercase() == id)
+    }
+
+    fn next_ticket(&mut self) -> u64 {
+        self.ticket += 1;
+        self.ticket
+    }
+
+    pub fn toggle(&mut self, g: &Gfx, icons: &mut Icons, st: &State) {
+        if self.visible {
+            self.hide(true);
+        } else {
+            self.show(g, icons, st);
+        }
+    }
+
+    pub fn show(&mut self, g: &Gfx, icons: &mut Icons, st: &State) {
+        let all = monitors::enumerate();
+        let focused = st.monitors.iter().find(|m| m.focused).map(|m| m.device.clone());
+        let mon = focused
+            .and_then(|d| all.iter().find(|m| m.device == d).cloned())
+            .or_else(|| all.first().cloned());
+        let Some(mon) = mon else { return };
+        self.s = mon.dpi as f32 / 96.0;
+        self.mon = Some(mon);
+        // конфіг перечитується лише якщо файл змінився
+        let cfg = lcfg::current();
+        if !Arc::ptr_eq(&cfg, &self.cfg) {
+            self.cfg = cfg;
+            self.data.clear();
+        }
+        self.tabs = build_tabs(&self.cfg);
+        self.st = LauncherStyle::current().0;
+        self.query.clear();
+        self.tab = self.tab_index(&self.cfg.default_tab).unwrap_or(0);
+        self.status.clear();
+        self.prev_fg = win::foreground();
+        apps::refresh(super::post_wake);
+        startmenu::refresh(super::post_wake);
+        self.enter_tab();
+        self.update_items(st);
+        self.visible = true;
+        self.caret = true;
+        let step = self.st.fade_step;
+        self.alpha = if step == 0 { 255 } else { self.st.fade_from };
+        self.render(g, icons, st);
+        unsafe {
+            if self.alpha < 255 {
+                SetTimer(Some(self.hwnd), T_FADE, 12, None);
+            }
+            let _ = ShowWindow(self.hwnd, SW_SHOW);
+            let _ = SetForegroundWindow(self.hwnd);
+            let _ = SetFocus(Some(self.hwnd));
+            SetTimer(Some(self.hwnd), T_CARET, 530, None);
+        }
+        win::focus(win::val(self.hwnd));
+    }
+
+    /// `restore` — повернути фокус вікну, яке було активне до лаунчера.
+    pub fn hide(&mut self, restore: bool) {
+        if !self.visible {
+            return;
+        }
+        self.visible = false;
+        // відповіді скриптів, що ще працюють, уже нікому не потрібні
+        let g = self.next_ticket();
+        for d in self.data.values_mut().filter(|d| d.pending) {
+            d.ticket = g;
+            d.pending = false;
+        }
+        unsafe {
+            let _ = KillTimer(Some(self.hwnd), T_CARET);
+            let _ = KillTimer(Some(self.hwnd), T_FADE);
+            let _ = ShowWindow(self.hwnd, SW_HIDE);
+        }
+        if restore && self.prev_fg != 0 && win::exists(self.prev_fg) {
+            win::focus(self.prev_fg);
+        }
+    }
+
+    /// Каталог програм, закріплені Start або джерело власної вкладки довантажились — перерахувати.
+    pub fn catalog_ready(&mut self, g: &Gfx, icons: &mut Icons, st: &State) {
+        let (changed, close) = self.apply_done();
+        if close {
+            self.hide(false);
+            return;
+        }
+        if !self.visible {
+            return;
+        }
+        match self.kind() {
+            TabKind::Folders => {}
+            TabKind::Custom(_) => {
+                if changed {
+                    self.update_items(st);
+                    self.render(g, icons, st);
+                }
+            }
+            kind => {
+                let (sel, scroll) = (self.sel, self.scroll);
+                self.update_items(st);
+                if kind == TabKind::Start {
+                    self.sel = sel.min(self.items.len().saturating_sub(1));
+                    self.scroll = scroll;
+                    self.clamp_scroll();
+                }
+                self.render(g, icons, st);
+            }
+        }
+    }
+
+    /// Забрати результати фонових джерел. (змінилась поточна вкладка, треба закрити лаунчер)
+    fn apply_done(&mut self) -> (bool, bool) {
+        let cur = self.tab_id();
+        let (mut changed, mut close) = (false, false);
+        for d in sources::take() {
+            let Some(td) = self.data.get_mut(&d.tab) else { continue };
+            if td.ticket != d.ticket {
+                continue;
+            }
+            td.pending = false;
+            match d.result {
+                Ok(items) if items.is_empty() && d.close_on_empty => {
+                    // скрипт після вибору нічого не вивів — роботу зроблено
+                    td.stack.clear();
+                    close |= d.tab == cur && self.visible;
+                }
+                Ok(items) => {
+                    td.items = items;
+                    td.loaded = Some(Instant::now());
+                    td.error.clear();
+                }
+                Err(e) => td.error = e,
+            }
+            changed |= d.tab == cur;
+        }
+        (changed, close)
+    }
+
+    /// Відповідь ядра на пошук папок.
+    pub fn folders_result(&mut self, g: &Gfx, icons: &mut Icons, st: &State, id: u64, hits: Vec<FolderHit>, status: String) {
+        if !self.visible || self.kind() != TabKind::Folders || id != self.folder_id {
+            return;
+        }
+        self.status = status;
+        let hist = self.history.lock().unwrap().clone();
+        let mut scored: Vec<(i32, Item)> = hits
+            .into_iter()
+            .map(|h| {
+                let (title, sub) = last_component(&h.path);
+                let sc = h.score + hist.bonus(&format!("dir:{}", h.path)) * 2;
+                (sc, Item::new(title, sub, Kind::Folder(h.path)))
+            })
+            .collect();
+        scored.sort_by_key(|x| std::cmp::Reverse(x.0));
+        self.items = scored.into_iter().map(|(_, i)| i).collect();
+        self.sel = 0;
+        self.top = 0;
+        self.render(g, icons, st);
+    }
+
+    fn set_tab(&mut self, i: usize, st: &State) {
+        if i == self.tab || i >= self.tabs.len() {
+            return;
+        }
+        self.tab = i;
+        if self.kind() == TabKind::Start {
+            self.query.clear();
+            startmenu::refresh(super::post_wake);
+        }
+        self.enter_tab();
+        self.update_items(st);
+    }
+
+    fn step_tab(&mut self, d: isize, st: &State) {
+        let n = self.tabs.len().max(1) as isize;
+        self.set_tab((self.tab as isize + d).rem_euclid(n) as usize, st);
+    }
+
+    /// Вхід у власну вкладку: перечитати теки (якщо застаріли) або запустити скрипт заново.
+    fn enter_tab(&mut self) {
+        let TabKind::Custom(src) = self.kind() else { return };
+        let id = self.tab_id();
+        let Some(cfg) = self.cfg.tab_cfg(&id).cloned() else { return };
+        let g = self.next_ticket();
+        let td = self.data.entry(id.clone()).or_default();
+        match src {
+            TabSource::Entries => {}
+            TabSource::Dirs => {
+                let fresh = td.loaded.is_some_and(|t| t.elapsed().as_secs() < DIRS_TTL);
+                if !fresh && !td.pending {
+                    td.ticket = g;
+                    td.pending = true;
+                    sources::spawn_dirs(cfg, id, g);
+                }
+            }
+            TabSource::Script => {
+                td.items.clear();
+                td.stack.clear();
+                td.error.clear();
+                td.ticket = g;
+                td.pending = true;
+                sources::spawn_script(cfg, id, g, None, String::new());
+            }
+        }
+    }
+
+    /// Вибрано рядок скрипту (або введено свій текст) — запустити скрипт знову.
+    fn script_select(&mut self, sel: sources::Selection) {
+        let id = self.tab_id();
+        let Some(cfg) = self.cfg.tab_cfg(&id).cloned() else { return };
+        let g = self.next_ticket();
+        let query = std::mem::take(&mut self.query);
+        let td = self.data.entry(id.clone()).or_default();
+        let level = std::mem::take(&mut td.items);
+        td.stack.push(level);
+        td.error.clear();
+        td.ticket = g;
+        td.pending = true;
+        sources::spawn_script(cfg, id, g, Some(sel), query);
+    }
+
+    /// Скрипт: Backspace у порожньому рядку — на рівень вище.
+    fn script_back(&mut self) -> bool {
+        if self.kind() != TabKind::Custom(TabSource::Script) {
+            return false;
+        }
+        let g = self.next_ticket();
+        let Some(td) = self.data.get_mut(&self.tab_id()) else { return false };
+        let Some(prev) = td.stack.pop() else { return false };
+        td.items = prev;
+        td.ticket = g;
+        td.pending = false;
+        td.error.clear();
+        true
+    }
+
+    /// Префікс вкладки на початку запиту у «Програмах» («/» — папки, «p » — проєкти…).
+    fn try_tab_prefix(&mut self, st: &State) -> bool {
+        if self.kind() != TabKind::Apps {
+            return false;
+        }
+        let q = self.query.trim_start().to_string();
+        let mut keys: Vec<(String, String)> = self
+            .cfg
+            .prefixes()
+            .into_iter()
+            .filter_map(|(p, k)| match k {
+                PrefixKind::Tab(t) => Some((p.key.trim().to_string(), t)),
+                _ => None,
+            })
+            .collect();
+        keys.push((self.cfg.builtin_prefixes.folders.trim().to_string(), lcfg::FOLDERS.to_string()));
+        for (key, tab) in keys {
+            if let Some(rest) = lcfg::strip_key(&q, &key)
+                && let Some(i) = self.tab_index(&tab)
+                && i != self.tab
+            {
+                self.query = rest.to_string();
+                self.tab = i;
+                if self.kind() == TabKind::Start {
+                    self.query.clear();
+                    startmenu::refresh(super::post_wake);
+                }
+                self.enter_tab();
+                self.update_items(st);
+                return true;
+            }
+        }
+        false
+    }
+
+    fn update_items(&mut self, st: &State) {
+        self.sel = 0;
+        self.top = 0;
+        self.scroll = 0.0;
+        match self.kind() {
+            TabKind::Apps => self.items = self.app_items(st),
+            TabKind::Folders => self.folder_items(),
+            TabKind::Start => self.start_items(),
+            TabKind::Custom(src) => self.items = self.custom_items(src),
+        }
+    }
+
+    fn app_items(&self, st: &State) -> Vec<Item> {
+        let cfg = self.cfg.clone();
+        let src = &cfg.sources;
+        let bp = &cfg.builtin_prefixes;
+        let q = self.query.trim().to_string();
+        let mut out: Vec<(i32, Item)> = vec![];
+        let hist = self.history.lock().unwrap().clone();
+        let custom = cfg.prefixes().into_iter().find_map(|(p, k)| match k {
+            PrefixKind::Tab(_) => None,
+            k => lcfg::strip_key(&q, &p.key).map(|rest| (p, k, rest.to_string())),
+        });
+        if let Some((p, k, rest)) = custom {
+            if !rest.is_empty() {
+                let (kind, sub) = match k {
+                    PrefixKind::Url(u) => (Kind::Web(lcfg::web_url(&u, &rest)), "пошук"),
+                    PrefixKind::Exec(c) => (Kind::Run(lcfg::fill_query(&c, &rest)), "команда"),
+                    PrefixKind::Tab(_) => unreachable!(),
+                };
+                let mut it = Item::new(format!("{}: {rest}", p.title()), sub, kind);
+                it.icon = p.icon.trim().to_string();
+                out.push((1000, it));
+            }
+        } else if let Some(cmd) = lcfg::strip_key(&q, &bp.run) {
+            if !cmd.is_empty() {
+                out.push((1000, Item::new(format!("Виконати: {cmd}"), "команда", Kind::Run(cmd.into()))));
+            }
+        } else if let Some(text) = lcfg::strip_key(&q, &bp.web) {
+            if !text.is_empty() {
+                out.push((1000, Item::new(format!("Шукати: {text}"), cfg.web_name.clone(), Kind::Web(lcfg::web_url(&cfg.web_search, text)))));
+            }
+        } else {
+            let calc_q = lcfg::strip_key(&q, &bp.calc).or(src.calc.then_some(q.as_str()));
+            if let Some(v) = calc_q.and_then(fuzzy::calc) {
+                let r = fuzzy::fmt_num(v);
+                out.push((2000, Item::new(format!("= {r}"), "Enter — копіювати результат", Kind::Calc(r))));
+            }
+            if src.apps {
+                for a in apps::list() {
+                    if let Some(sc) = fuzzy::score(&q, &a.name) {
+                        let b = hist.bonus(&a.id);
+                        let sc = if q.is_empty() { b * 10 } else { sc + b };
+                        out.push((sc, Item::new(a.name.clone(), "програма", Kind::App(a))));
+                    }
+                }
+            }
+            if src.entries {
+                for e in cfg.entries_for(lcfg::APPS) {
+                    let it = Item::entry(&e);
+                    if let Some(sc) = it.score(&q) {
+                        let b = it.kind.history_key().map(|k| hist.bonus(&k)).unwrap_or(0);
+                        out.push((if q.is_empty() { b * 10 } else { sc + b }, it));
+                    }
+                }
+            }
+            if !q.is_empty() {
+                if src.windows {
+                    for ws in &st.workspaces {
+                        for w in &ws.windows {
+                            let title = win::title(w.hwnd);
+                            if title.is_empty() {
+                                continue;
+                            }
+                            let sc = fuzzy::score(&q, &title).max(fuzzy::score(&q, &w.exe));
+                            if let Some(sc) = sc {
+                                let sub = format!("вікно · воркспейс {} · {}", ws.n, w.exe.trim_end_matches(".exe"));
+                                out.push((sc + 5, Item::new(title, sub, Kind::Window(w.hwnd))));
+                            }
+                        }
+                    }
+                }
+                if src.web {
+                    let url = lcfg::web_url(&cfg.web_search, &q);
+                    out.push((-10_000, Item::new(format!("Шукати в інтернеті: {q}"), cfg.web_name.clone(), Kind::Web(url))));
+                }
+            }
+        }
+        // стабільне сортування: за оцінкою, при рівності — за назвою
+        out.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.title.to_lowercase().cmp(&b.1.title.to_lowercase())));
+        out.truncate(cfg.max_results.max(1));
+        out.into_iter().map(|(_, i)| i).collect()
+    }
+
+    fn folder_items(&mut self) {
+        let q = self.query.trim().to_string();
+        if !q.is_empty() {
+            // результати прийдуть від ядра (folders_result); поки лишаються попередні
+            self.folder_id += 1;
+            super::send(&Request::FindFolders { id: self.folder_id, query: q });
+            return;
+        }
+        // без запиту: нещодавно відкриті й основні папки
+        let hist = self.history.lock().unwrap().clone();
+        let mut recent: Vec<(i32, String)> = hist
+            .runs
+            .keys()
+            .filter_map(|k| k.strip_prefix("dir:"))
+            .filter(|p| std::path::Path::new(p).is_dir())
+            .map(|p| (hist.bonus(&format!("dir:{p}")), p.to_string()))
+            .collect();
+        recent.sort_by_key(|x| std::cmp::Reverse(x.0));
+        let mut paths: Vec<String> = recent.into_iter().map(|(_, p)| p).take(12).collect();
+        if let Ok(home) = std::env::var("USERPROFILE") {
+            for sub in ["Desktop", "Downloads", "Documents", ""] {
+                let p = if sub.is_empty() { home.clone() } else { format!("{home}\\{sub}") };
+                if std::path::Path::new(&p).is_dir() && !paths.iter().any(|x| x.eq_ignore_ascii_case(&p)) {
+                    paths.push(p);
+                }
+            }
+        }
+        self.items = paths
+            .into_iter()
+            .map(|p| {
+                let (title, sub) = last_component(&p);
+                Item::new(title, sub, Kind::Folder(p))
+            })
+            .collect();
+    }
+
+    fn custom_items(&self, src: TabSource) -> Vec<Item> {
+        let id = self.tab_id();
+        let mut base: Vec<Item> = self.data.get(&id).map(|d| d.items.clone()).unwrap_or_default();
+        if src != TabSource::Script {
+            base.extend(self.cfg.entries_for(&id).iter().map(Item::entry));
+        }
+        let hist = self.history.lock().unwrap().clone();
+        let mut out = rank(self.query.trim(), base, &hist, src == TabSource::Script);
+        if !self.query.trim().is_empty() {
+            out.truncate(self.cfg.max_results.max(1));
+        }
+        out
+    }
+
+    fn start_items(&mut self) {
+        let pins = startmenu::pins();
+        self.npins = pins.len();
+        let mut items: Vec<Item> = pins.into_iter().map(|p| Item::new(p.name.clone(), "", Kind::Pin(p))).collect();
+        let mut all = apps::list();
+        all.sort_by_key(|a| a.name.to_lowercase());
+        items.extend(all.into_iter().map(|a| Item::new(a.name.clone(), "", Kind::App(a))));
+        self.items = items;
+        // розкладка: сітка закріплених, далі список за абеткою з літерами-заголовками
+        let (width, cols, cell, srow) = (self.st.width, self.st.start_columns, self.st.start_cell_height, self.st.start_row_height);
+        let cw = (width - 28.0) / cols as f32;
+        let mut slots = vec![];
+        let mut headers = vec![];
+        let mut y = 0.0;
+        if self.npins > 0 {
+            headers.push((y, SHEAD, "ЗАКРІПЛЕНІ".to_string()));
+            y += SHEAD;
+            for i in 0..self.npins {
+                let (r, c) = (i / cols, i % cols);
+                slots.push(Slot { x: 14.0 + c as f32 * cw, y: y + r as f32 * cell, w: cw, h: cell });
+            }
+            y += self.npins.div_ceil(cols) as f32 * cell + 8.0;
+        }
+        headers.push((y, SHEAD, "УСІ ПРОГРАМИ".to_string()));
+        y += SHEAD;
+        let mut prev = String::new();
+        for it in &self.items[self.npins..] {
+            let l = letter_of(&it.title);
+            if l != prev {
+                headers.push((y, LETTER, l.clone()));
+                y += LETTER;
+                prev = l;
+            }
+            slots.push(Slot { x: 10.0, y, w: width - 20.0, h: srow });
+            y += srow;
+        }
+        self.slots = slots;
+        self.headers = headers;
+        self.content_h = y + 8.0;
+    }
+
+    /// Шлях / текст елемента для «copy», «exec:…» тощо.
+    fn path_of(it: &Item) -> String {
+        match &it.kind {
+            Kind::App(a) => a.target(),
+            Kind::Pin(p) => p.target.clone(),
+            Kind::Window(h) => super::icons::process_path(*h).unwrap_or_default(),
+            Kind::Calc(s) | Kind::Run(s) | Kind::Web(s) | Kind::Folder(s) | Kind::File(s) => s.clone(),
+            Kind::Entry(e) => lcfg::expand(&e.exec),
+            Kind::Script { data, .. } => if data.is_empty() { it.title.clone() } else { data.clone() },
+        }
+    }
+
+    /// Тека, у якій відкрити термінал / яку показати.
+    fn dir_of(it: &Item) -> Option<String> {
+        let p = match &it.kind {
+            Kind::Folder(p) => return Some(p.clone()),
+            Kind::File(p) => p.clone(),
+            Kind::Entry(e) => lcfg::expand(&e.exec),
+            _ => return None,
+        };
+        let path = std::path::Path::new(&p);
+        if path.is_dir() {
+            Some(p)
+        } else if path.is_file() {
+            path.parent().map(|d| d.to_string_lossy().to_string())
+        } else {
+            None
+        }
+    }
+
+    /// Відкрити / запустити елемент (дія «open» і запасна для інших).
+    fn open(&mut self, it: &Item, admin: bool) {
+        match &it.kind {
+            Kind::App(a) => {
+                self.hide(false);
+                super::run_target(&a.target(), admin);
+            }
+            Kind::Pin(p) => {
+                self.hide(false);
+                super::run_file(&p.target, "", admin);
+            }
+            Kind::Window(h) => {
+                self.hide(false);
+                super::send(&Request::Focus { hwnd: *h });
+            }
+            Kind::Calc(r) => {
+                set_clipboard(r);
+                self.hide(true);
+            }
+            Kind::Run(cmd) => {
+                self.hide(false);
+                super::run_target(cmd, admin);
+            }
+            Kind::Web(url) => {
+                self.hide(false);
+                super::run_target(url, false);
+            }
+            Kind::Folder(p) | Kind::File(p) => {
+                self.hide(false);
+                super::run_file(p, "", admin);
+            }
+            Kind::Entry(e) => {
+                self.hide(false);
+                run_entry(e, admin || e.admin);
+            }
+            Kind::Script { data, exec } => {
+                if exec.trim().is_empty() {
+                    self.script_select(sources::Selection { text: it.title.clone(), data: data.clone(), retv: 1 });
+                } else {
+                    self.hide(false);
+                    super::run_target(exec, admin);
+                }
+            }
+        }
+    }
+
+    fn activate(&mut self, idx: usize, ctrl: bool, shift: bool) {
+        let Some(it) = self.items.get(idx).cloned() else {
+            // скрипт без збігів: Enter надсилає введений текст (як rofi)
+            if self.kind() == TabKind::Custom(TabSource::Script) && !self.query.trim().is_empty() {
+                let text = self.query.trim().to_string();
+                self.script_select(sources::Selection { text, data: String::new(), retv: 2 });
+            }
+            return;
+        };
+        let action = self.cfg.action_in(&self.tab_id(), it.kind.name(), Combo::of(ctrl, shift));
+        if action != Action::Nothing
+            && let Some(k) = it.kind.history_key()
+        {
+            self.history.lock().unwrap().record(&k);
+        }
+        match action {
+            Action::Open => self.open(&it, false),
+            Action::Admin => self.open(&it, true),
+            Action::Nothing => {}
+            Action::Copy => {
+                let text = match &it.kind {
+                    Kind::App(_) | Kind::Pin(_) | Kind::Window(_) => it.title.clone(),
+                    _ => Self::path_of(&it),
+                };
+                set_clipboard(&text);
+                self.hide(true);
+            }
+            Action::Terminal => match Self::dir_of(&it) {
+                Some(dir) => {
+                    self.hide(false);
+                    // корінь «D:\» у лапках зіпсував би закривну лапку — «D:\.»
+                    let dir = if dir.ends_with('\\') { format!("{dir}.") } else { dir };
+                    super::run_file("wt.exe", &format!("-d \"{dir}\""), false);
+                }
+                None => self.open(&it, false),
+            },
+            Action::Reveal => match &it.kind {
+                Kind::Folder(p) | Kind::File(p) => {
+                    self.hide(false);
+                    super::run_file("explorer.exe", &format!("/select,\"{}\"", p.trim_end_matches('\\')), false);
+                }
+                _ => match Self::dir_of(&it) {
+                    Some(d) => {
+                        self.hide(false);
+                        super::run_file(&d, "", false);
+                    }
+                    None => self.open(&it, false),
+                },
+            },
+            Action::Exec(t) => {
+                let data = if let Kind::Script { data, .. } = &it.kind { data.clone() } else { String::new() };
+                let cmd = t.replace("{path}", &Self::path_of(&it)).replace("{name}", &it.title).replace("{q}", self.query.trim()).replace("{data}", &data);
+                self.hide(false);
+                super::run_target(&cmd, false);
+            }
+        }
+    }
+
+    fn move_sel(&mut self, d: isize) {
+        if self.items.is_empty() {
+            return;
+        }
+        let n = self.items.len() as isize;
+        self.sel = (self.sel as isize + d).rem_euclid(n) as usize;
+        self.follow_sel();
+    }
+
+    fn follow_sel(&mut self) {
+        if self.kind() == TabKind::Start {
+            let Some(sl) = self.slots.get(self.sel).copied() else { return };
+            let body = self.st.start_height;
+            // заголовок над першим елементом розділу теж має бути видно
+            let top = if self.sel == 0 || self.sel == self.npins { sl.y - SHEAD - LETTER } else { sl.y - 4.0 };
+            if top < self.scroll {
+                self.scroll = top.max(0.0);
+            } else if sl.y + sl.h > self.scroll + body - 8.0 {
+                self.scroll = sl.y + sl.h - body + 8.0;
+            }
+            self.clamp_scroll();
+            return;
+        }
+        let rows = self.st.rows;
+        if self.sel < self.top {
+            self.top = self.sel;
+        } else if self.sel >= self.top + rows {
+            self.top = self.sel + 1 - rows;
+        }
+    }
+
+    fn clamp_scroll(&mut self) {
+        self.scroll = self.scroll.clamp(0.0, (self.content_h - self.st.start_height).max(0.0));
+    }
+
+    /// Стрілки у вкладці Start: у сітці — по рядках і стовпцях, у списку — по одному.
+    fn start_nav(&mut self, vk: VIRTUAL_KEY) {
+        let (n, np, cols) = (self.items.len(), self.npins, self.st.start_columns);
+        if n == 0 {
+            return;
+        }
+        let s = self.sel;
+        self.sel = match vk {
+            VK_LEFT => s.saturating_sub(1),
+            VK_RIGHT => (s + 1).min(n - 1),
+            VK_DOWN if s < np => {
+                if s + cols < np {
+                    s + cols
+                } else {
+                    np.min(n - 1)
+                }
+            }
+            VK_UP if s < np => s.checked_sub(cols).unwrap_or(s),
+            // з першої програми списку — на початок останнього рядка сітки
+            VK_UP if s == np && np > 0 => (np - 1) / cols * cols,
+            VK_DOWN => (s + 1).min(n - 1),
+            VK_UP => s.saturating_sub(1),
+            _ => s,
+        };
+        self.follow_sel();
+    }
+
+    /// Друк у вкладці Start — пошук програм (якщо вкладка «Програми» є).
+    fn leave_start(&mut self) -> bool {
+        match self.tab_index(lcfg::APPS) {
+            Some(i) => {
+                self.tab = i;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Запит змінили не з клавіатури (очищення, префікс, вкладка) — курсор у кінець.
+    fn sync_edit(&mut self) {
+        if self.query != self.edit_seen {
+            self.edit.reset(&self.query);
+            self.edit_seen = self.query.clone();
+        }
+    }
+
+    pub fn on_message(&mut self, g: &Gfx, icons: &mut Icons, st: &State, m: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
+        let ctrl = unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0;
+        let shift = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
+        let start = self.kind() == TabKind::Start;
+        match m {
+            WM_KEYDOWN | WM_SYSKEYDOWN => {
+                let vk = VIRTUAL_KEY(wp.0 as u16);
+                let rows = self.st.rows as isize;
+                self.sync_edit();
+                let edit_key = matches!(vk, VK_LEFT | VK_RIGHT | VK_HOME | VK_END | VK_DELETE)
+                    || (ctrl && matches!(vk, VK_A | VK_C | VK_X | VK_V | VK_INSERT));
+                match vk {
+                    VK_ESCAPE => self.hide(true),
+                    VK_RETURN => self.activate(self.sel, ctrl, shift),
+                    VK_TAB if ctrl => self.step_tab(if shift { -1 } else { 1 }, st),
+                    VK_1 | VK_2 | VK_3 | VK_4 | VK_5 | VK_6 | VK_7 | VK_8 | VK_9 if ctrl => {
+                        self.set_tab((vk.0 - VK_1.0) as usize, st);
+                    }
+                    VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN if start => self.start_nav(vk),
+                    VK_V if ctrl && start => {
+                        // вставка у вкладці Start — це пошук програм
+                        if let Some(t) = get_clipboard() {
+                            if !self.leave_start() {
+                                return Some(LRESULT(0));
+                            }
+                            self.edit.insert(&mut self.query, t.lines().next().unwrap_or(""));
+                            self.edit_seen = self.query.clone();
+                            if !self.try_tab_prefix(st) {
+                                self.update_items(st);
+                            }
+                        }
+                    }
+                    _ if edit_key && !start => {
+                        match self.edit.key(&mut self.query, vk, ctrl, shift, get_clipboard, set_clipboard) {
+                            textedit::Outcome::Changed => {
+                                self.edit_seen = self.query.clone();
+                                if !self.try_tab_prefix(st) {
+                                    self.update_items(st);
+                                }
+                            }
+                            textedit::Outcome::Moved => {}
+                            textedit::Outcome::Ignored => return Some(LRESULT(0)),
+                        }
+                    }
+                    VK_DOWN => self.move_sel(1),
+                    VK_UP => self.move_sel(-1),
+                    VK_TAB => self.move_sel(if shift { -1 } else { 1 }),
+                    VK_NEXT => self.move_sel(rows),
+                    VK_PRIOR => self.move_sel(-rows),
+                    VK_J if ctrl => self.move_sel(1),
+                    VK_K if ctrl => self.move_sel(-1),
+                    VK_N if ctrl => self.move_sel(1),
+                    VK_P if ctrl => self.move_sel(-1),
+                    VK_U if ctrl => {
+                        self.query.clear();
+                        self.update_items(st);
+                    }
+                    _ => return Some(LRESULT(0)),
+                }
+                if self.visible {
+                    self.caret = true;
+                    self.render(g, icons, st);
+                }
+                Some(LRESULT(0))
+            }
+            WM_CHAR => {
+                let c = wp.0 as u16;
+                // Tab, Enter і Ctrl+літери символами запиту не є
+                if c < 0x20 && c != 0x08 {
+                    return Some(LRESULT(0));
+                }
+                if start {
+                    if c == 0x08 || c == 0x7f {
+                        return Some(LRESULT(0));
+                    }
+                    // друк у вкладці Start — це пошук програм
+                    if !self.leave_start() {
+                        return Some(LRESULT(0));
+                    }
+                }
+                self.sync_edit();
+                match c {
+                    0x08 if self.query.is_empty() && self.script_back() => {}
+                    0x08 => {
+                        self.edit.backspace(&mut self.query, false);
+                    }
+                    // Ctrl+Backspace — стерти слово
+                    0x7f => {
+                        self.edit.backspace(&mut self.query, true);
+                    }
+                    0xD800..=0xDBFF => {
+                        self.pending_surrogate = Some(c);
+                        return Some(LRESULT(0));
+                    }
+                    0xDC00..=0xDFFF => {
+                        if let Some(hi) = self.pending_surrogate.take() {
+                            self.edit.insert(&mut self.query, &String::from_utf16_lossy(&[hi, c]));
+                        }
+                    }
+                    c => {
+                        if let Some(ch) = char::from_u32(c as u32) {
+                            self.edit.insert(&mut self.query, ch.encode_utf8(&mut [0; 4]));
+                        }
+                    }
+                }
+                self.edit_seen = self.query.clone();
+                // «/» — одразу до пошуку папок, «p » — до вкладки з префіксом
+                if !self.try_tab_prefix(st) {
+                    self.update_items(st);
+                }
+                self.caret = true;
+                self.render(g, icons, st);
+                Some(LRESULT(0))
+            }
+            WM_TIMER if wp.0 == T_FADE => {
+                self.alpha = self.alpha.saturating_add(self.st.fade_step.max(1));
+                if self.alpha == 255 {
+                    unsafe {
+                        let _ = KillTimer(Some(self.hwnd), T_FADE);
+                    }
+                }
+                self.render(g, icons, st);
+                Some(LRESULT(0))
+            }
+            WM_TIMER if wp.0 == T_CARET => {
+                self.caret = !self.caret;
+                self.render(g, icons, st);
+                Some(LRESULT(0))
+            }
+            WM_ACTIVATE => {
+                if (wp.0 & 0xffff) as u32 == WA_INACTIVE && self.visible {
+                    self.hide(false);
+                }
+                Some(LRESULT(0))
+            }
+            WM_LBUTTONDOWN => {
+                let x = (lp.0 & 0xffff) as i16 as f32;
+                let y = ((lp.0 >> 16) & 0xffff) as i16 as f32;
+                if let Some((_, t)) = self.tab_hits.iter().find(|(r, _)| r.contains(x, y)).copied() {
+                    self.set_tab(t, st);
+                    self.render(g, icons, st);
+                } else if let Some((_, i)) = self.hits.iter().find(|(r, _)| r.contains(x, y)).copied() {
+                    self.sel = i;
+                    self.activate(i, ctrl, shift);
+                    if self.visible {
+                        self.render(g, icons, st);
+                    }
+                }
+                Some(LRESULT(0))
+            }
+            WM_MOUSEWHEEL => {
+                let d = ((wp.0 >> 16) & 0xffff) as i16;
+                if start {
+                    let step = self.st.start_row_height * 3.0;
+                    self.scroll += if d > 0 { -step } else { step };
+                    self.clamp_scroll();
+                } else {
+                    self.move_sel(if d > 0 { -1 } else { 1 });
+                }
+                self.render(g, icons, st);
+                Some(LRESULT(0))
+            }
+            _ => None,
+        }
+    }
+
+    /// Іконка з власного опису (шлях до exe / ico / png…), з кешем.
+    fn custom_icon(&mut self, g: &Gfx, icons: &mut Icons, spec: &str, size: i32) -> Option<IWICBitmapSource> {
+        let path = lcfg::expand(spec);
+        if style::is_image(&path) {
+            let key = (path.to_lowercase(), size);
+            if let Some(v) = self.images.get(&key) {
+                return v.clone();
+            }
+            let v = style::load_image(g, &path, size.max(1) as u32);
+            self.images.insert(key, v.clone());
+            return v;
+        }
+        icons.for_path(g, &path, size)
+    }
+
+    /// Іконка елемента списку.
+    fn icon_for(&mut self, g: &Gfx, icons: &mut Icons, it: &Item, size: i32) -> Option<IWICBitmapSource> {
+        if !it.icon.is_empty() {
+            return if lcfg::path_like(&it.icon) { self.custom_icon(g, icons, &it.icon, size) } else { None };
+        }
+        match &it.kind {
+            Kind::App(a) => icons.for_path(g, &a.target(), size),
+            Kind::Pin(p) => icons.for_path(g, &p.target, size),
+            Kind::Window(hw) => icons.for_window(g, *hw, size),
+            Kind::File(p) => icons.for_path(g, p, size),
+            Kind::Entry(e) => {
+                let exec = lcfg::expand(&e.exec);
+                if exec.starts_with("shell:") || (lcfg::path_like(&exec) && !exec.contains("://")) {
+                    icons.for_path(g, &exec, size)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// Гліф, якщо іконки немає: (гліф, вид для кольору).
+    fn glyph_for(it: &Item) -> (&str, &'static str) {
+        let kind = it.kind.name();
+        if !it.icon.is_empty() && !lcfg::path_like(&it.icon) {
+            return (it.icon.as_str(), kind);
+        }
+        let g = match &it.kind {
+            Kind::Calc(_) => "\u{E8EF}",
+            Kind::Run(_) => "\u{E756}",
+            Kind::Web(_) => "\u{E721}",
+            Kind::Folder(_) => "\u{E8B7}",
+            Kind::File(_) => "\u{E8A5}",
+            Kind::Entry(e) if e.exec.contains("://") => "\u{E774}",
+            Kind::Entry(_) => "\u{E756}",
+            Kind::Script { .. } => "\u{E76C}",
+            _ => return ("\u{E737}", "app"),
+        };
+        (g, kind)
+    }
+
+    /// Видимі елементи з прямокутниками (фізичні px) та іконками.
+    fn visible_items(&mut self, g: &Gfx, icons: &mut Icons, lk: &Look) -> Vec<Vis> {
+        let s = self.s;
+        let px = |v: f32| v * s;
+        let body_y = lk.body_y();
+        let mut out = vec![];
+        if self.kind() == TabKind::Start {
+            let body = lk.start_body;
+            for i in 0..self.items.len().min(self.slots.len()) {
+                let sl = self.slots[i];
+                if sl.y + sl.h < self.scroll || sl.y > self.scroll + body {
+                    continue;
+                }
+                let it = self.items[i].clone();
+                let r = RectF::new(px(sl.x), px(body_y + sl.y - self.scroll), px(sl.w), px(sl.h));
+                let isz = px(if i < self.npins { lk.start_icon } else { lk.start_list_icon }).round() as i32;
+                let ic = self.icon_for(g, icons, &it, isz);
+                out.push((i, it, ic, r));
+            }
+        } else {
+            let isz = px(lk.icon).round() as i32;
+            let shown: Vec<(usize, Item)> = self.items.iter().enumerate().skip(self.top).take(lk.rows).map(|(i, it)| (i, it.clone())).collect();
+            for (row, (i, it)) in shown.into_iter().enumerate() {
+                let r = style::row_rect(lk, row);
+                let ic = if lk.show_icons { self.icon_for(g, icons, &it, isz) } else { None };
+                out.push((i, it, ic, r));
+            }
+        }
+        out
+    }
+
+    /// Повідомлення про стан поточної вкладки (індексація, завантаження, помилка скрипту).
+    fn status_text(&self) -> String {
+        if let TabKind::Custom(_) = self.kind()
+            && let Some(td) = self.data.get(&self.tab_id())
+        {
+            if !td.error.is_empty() {
+                return td.error.clone();
+            }
+            if td.pending {
+                return "завантаження…".into();
+            }
+            return String::new();
+        }
+        self.status.clone()
+    }
+
+    fn placeholder(&self) -> String {
+        let t = &self.tabs[self.tab.min(self.tabs.len() - 1)];
+        if !t.placeholder.is_empty() {
+            return t.placeholder.clone();
+        }
+        match t.kind {
+            TabKind::Apps => "програма, вікно, = вираз, > команда, ? пошук, / папки",
+            TabKind::Folders => "назва папки (можна кілька слів: tessel src)",
+            TabKind::Start => "почни друкувати — шукатиму програми",
+            TabKind::Custom(TabSource::Script) => "фільтр; Enter без збігів — надіслати свій текст",
+            TabKind::Custom(_) => "пошук",
+        }
+        .to_string()
+    }
+
+    fn footer(&self) -> String {
+        let t = &self.tabs[self.tab.min(self.tabs.len() - 1)];
+        if !t.footer.is_empty() {
+            return t.footer.clone();
+        }
+        match t.kind {
+            TabKind::Apps => "↑↓  вибір     ↵  запустити     Ctrl+Shift+↵  від адміністратора     Ctrl+Tab  вкладка     Esc",
+            TabKind::Folders => "↵  відкрити     Ctrl+↵  термінал тут     Shift+↵  копіювати шлях     Ctrl+Tab  вкладка     Esc",
+            TabKind::Start => "←→↑↓  вибір     ↵  запустити     друк — пошук     Ctrl+Tab  вкладка     Esc",
+            TabKind::Custom(TabSource::Dirs) => "↵  відкрити     Ctrl+↵  термінал / у Провіднику     Shift+↵  копіювати шлях     Ctrl+Tab  вкладка     Esc",
+            TabKind::Custom(TabSource::Script) => "↑↓  вибір     ↵  вибрати     Backspace  назад     Ctrl+Tab  вкладка     Esc",
+            TabKind::Custom(TabSource::Entries) => "↑↓  вибір     ↵  запустити     Ctrl+Tab  вкладка     Esc",
+        }
+        .to_string()
+    }
+
+    fn prompt(&self) -> String {
+        let t = &self.tabs[self.tab.min(self.tabs.len() - 1)];
+        if !t.prompt.is_empty() {
+            return t.prompt.clone();
+        }
+        if let Some(p) = self.st.prompts.get(&t.id) {
+            return p.clone();
+        }
+        if t.kind == TabKind::Folders { "/".into() } else { self.st.prompt.clone() }
+    }
+
+    fn render(&mut self, g: &Gfx, icons: &mut Icons, _st: &State) {
+        let Some(mon) = self.mon.clone() else { return };
+        if self.tabs.is_empty() {
+            return;
+        }
+        // стиль читається з теми щоразу — тоді зміна теми видна одразу
+        let (st, th) = LauncherStyle::current();
+        self.st = st;
+        let lk = Look::new(&self.st, &th, self.s);
+        let s = self.s;
+        let px = |v: f32| v * s;
+        let start = self.kind() == TabKind::Start;
+        let body = if start { lk.start_body } else { lk.rows as f32 * lk.row };
+        let (w, h) = lk.window_size(body);
+        if self.surf.as_ref().map(|x| (x.w, x.h)) != Some((w, h)) {
+            self.surf = Surface::new(g, w, h);
+        }
+        let Some(surf) = self.surf.take() else { return };
+        let x = mon.rect.x + (mon.rect.w - w) / 2;
+        let y = mon.rect.y + (mon.rect.h as f32 * if start { self.st.start_top } else { self.st.top }) as i32;
+        let body_y = lk.body_y();
+        let visible = self.visible_items(g, icons, &lk);
+        let headers: Vec<(f32, f32, String)> =
+            self.headers.iter().filter(|(hy, hh, _)| start && hy + hh >= self.scroll && *hy <= self.scroll + body).cloned().collect();
+        let mut hits = vec![];
+        let mut tab_rects = vec![];
+        self.sync_edit();
+        let (query, sel, caret, scroll, npins) = (self.query.clone(), self.sel, self.caret, self.scroll, self.npins);
+        let (cursor, selection) = (self.edit.cur, self.edit.selection());
+        let counter = format!("{}", self.items.len());
+        let status = self.status_text();
+        let custom = matches!(self.kind(), TabKind::Custom(_));
+        let panel_h = if start { body } else { self.items.len().clamp(1, lk.rows) as f32 * lk.row };
+        let content_h = self.content_h;
+        let tabs: Vec<(String, String, bool)> = self.tabs.iter().enumerate().map(|(i, t)| (t.title.clone(), t.glyph.clone(), i == self.tab)).collect();
+        let (prompt, placeholder) = (self.prompt(), self.placeholder());
+        let status_foot = (self.kind() == TabKind::Folders || custom) && !status.is_empty() && !visible.is_empty();
+        let footer = if status_foot { status.clone() } else { self.footer() };
+        let glyphs: Vec<(String, gfx::Color)> = visible
+            .iter()
+            .map(|(_, it, _, _)| {
+                let (gl, kind) = Self::glyph_for(it);
+                (gl.to_string(), lk.glyph_color(kind))
+            })
+            .collect();
+        surf.present_alpha(g, self.hwnd, x, y, self.alpha, |c| {
+            let wf = w as f32;
+            let chrome = Chrome {
+                prompt: &prompt,
+                query: &query,
+                placeholder: &placeholder,
+                caret: caret && !start,
+                cursor,
+                selection: if start { None } else { selection },
+                counter: &counter,
+                tabs: &tabs,
+                tabs_hint: "Ctrl+Tab",
+                footer: &footer,
+                footer_status: status_foot,
+            };
+            tab_rects = style::draw_chrome(c, &lk, wf, panel_h, &chrome);
+            c.push_clip(RectF::new(0.0, px(body_y), wf, px(panel_h)));
+            if visible.is_empty() {
+                let msg = if !status.is_empty() {
+                    status.as_str()
+                } else if start {
+                    "закріплені ще завантажуються…"
+                } else {
+                    "нічого не знайдено"
+                };
+                style::draw_empty(c, &lk, wf, msg);
+            }
+            if start {
+                for (hy, hh, text) in &headers {
+                    let r = RectF::new(px(18.0), px(body_y + hy - scroll), wf - px(36.0), px(*hh));
+                    if text.chars().count() == 1 {
+                        c.text(text, &lk.f_start_letter, r, Paint::Solid(lk.accent), Align::Left);
+                    } else {
+                        c.text(text, &lk.f_start_header, r, Paint::Solid(lk.dim), Align::Left);
+                        c.line(r.x + px(110.0), r.y + r.h / 2.0, r.right(), r.y + r.h / 2.0, px(1.0), lk.sep);
+                    }
+                }
+                let (pin_icon, list_icon) = (px(lk.start_icon), px(lk.start_list_icon));
+                for (i, it, ic, r) in &visible {
+                    let on = *i == sel;
+                    if *i < npins {
+                        let cell = r.inset(px(4.0), px(3.0));
+                        if on {
+                            c.fill(cell, style::paint(&lk.start_sel, true));
+                            c.stroke_round(cell, px(2.0), px(1.0), Paint::Solid(lk.start_sel_border));
+                        }
+                        let ib = RectF::new(cell.x + (cell.w - pin_icon) / 2.0, cell.y + px(10.0), pin_icon, pin_icon);
+                        match ic {
+                            Some(img) => c.image(img, ib, 1.0),
+                            None => c.text("\u{E737}", &lk.f_glyph, ib, Paint::Solid(lk.dim), Align::Center),
+                        }
+                        let nr = RectF::new(cell.x + px(4.0), ib.bottom() + px(8.0), cell.w - px(8.0), px(18.0));
+                        c.text(&it.title, &lk.f_start_name, nr, Paint::Solid(if on { lk.text_sel } else { lk.text }), Align::Center);
+                    } else {
+                        if on {
+                            c.fill(*r, style::paint(&lk.selection, false));
+                            c.fill(RectF::new(r.x, r.y, px(lk.bar_w), r.h), Paint::Solid(lk.bar));
+                        }
+                        let ib = RectF::new(r.x + px(14.0), r.y + (r.h - list_icon) / 2.0, list_icon, list_icon);
+                        if let Some(img) = ic {
+                            c.image(img, ib, 1.0);
+                        }
+                        let tx = ib.right() + px(12.0);
+                        c.text(&it.title, &lk.f_start_item, RectF::new(tx, r.y, r.right() - tx - px(12.0), r.h), Paint::Solid(if on { lk.text_sel } else { lk.text }), Align::Left);
+                    }
+                    hits.push((*r, *i));
+                }
+                // смуга прокрутки
+                if content_h > body {
+                    let track = px(panel_h);
+                    let thumb = (track * body / content_h).max(px(24.0));
+                    let ty = px(body_y) + (track - thumb) * scroll / (content_h - body);
+                    c.fill(RectF::new(wf - px(5.0), ty, px(2.0), thumb), Paint::Solid(lk.start_scroll));
+                }
+            } else {
+                for ((i, it, ic, r), (gl, gc)) in visible.iter().zip(&glyphs) {
+                    let row = RowView { title: &it.title, sub: &it.sub, icon: ic.as_ref(), glyph: Some((gl.as_str(), *gc)), selected: *i == sel };
+                    style::draw_row(c, &lk, *r, &row);
+                    hits.push((*r, *i));
+                }
+            }
+            c.pop_clip();
+        });
+        self.surf = Some(surf);
+        self.hits = hits;
+        self.tab_hits = tab_rects.into_iter().enumerate().map(|(i, r)| (r, i)).collect();
+    }
+}
+
+pub fn set_clipboard(text: &str) {
+    let data: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        if OpenClipboard(None).is_err() {
+            return;
+        }
+        let _ = EmptyClipboard();
+        if let Ok(mem) = GlobalAlloc(GMEM_MOVEABLE, data.len() * 2) {
+            let p = GlobalLock(mem) as *mut u16;
+            if !p.is_null() {
+                std::ptr::copy_nonoverlapping(data.as_ptr(), p, data.len());
+                let _ = GlobalUnlock(mem);
+                let _ = SetClipboardData(13, Some(HANDLE(mem.0)));
+            }
+        }
+        let _ = CloseClipboard();
+    }
+}
+
+pub(crate) fn get_clipboard() -> Option<String> {
+    unsafe {
+        OpenClipboard(None).ok()?;
+        let r = (|| {
+            let h = GetClipboardData(13).ok()?;
+            let p = GlobalLock(HGLOBAL(h.0)) as *const u16;
+            if p.is_null() {
+                return None;
+            }
+            let mut n = 0;
+            while *p.add(n) != 0 {
+                n += 1;
+            }
+            let s = String::from_utf16_lossy(std::slice::from_raw_parts(p, n));
+            let _ = GlobalUnlock(HGLOBAL(h.0));
+            Some(s)
+        })();
+        let _ = CloseClipboard();
+        r
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn url() {
+        assert_eq!(lcfg::url_encode("a b&c"), "a+b%26c");
+        assert_eq!(lcfg::url_encode("тест"), "%D1%82%D0%B5%D1%81%D1%82");
+    }
+
+    #[test]
+    fn tabs_from_config() {
+        let t = build_tabs(&LauncherCfg::default());
+        let ids: Vec<&str> = t.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, vec!["apps", "folders", "start"]);
+        assert_eq!((t[0].title.as_str(), t[0].glyph.as_str()), ("Програми", "\u{E71D}"));
+        let cfg: LauncherCfg = toml::from_str(
+            "tabs = [\"projects\", \"apps\"]\n[[tab]]\nname = \"Projects\"\ndirs = [\"C:\\\\\"]\n[[tab]]\nname = \"apps\"\ntitle = \"Apps\"\nicon = \"A\"",
+        )
+        .unwrap();
+        let t = build_tabs(&cfg);
+        assert_eq!(t.len(), 2);
+        assert_eq!((t[0].id.as_str(), t[0].title.as_str(), t[0].kind), ("projects", "Projects", TabKind::Custom(TabSource::Dirs)));
+        assert_eq!((t[1].title.as_str(), t[1].glyph.as_str(), t[1].kind), ("Apps", "A", TabKind::Apps));
+    }
+
+    #[test]
+    fn ranking_uses_keywords_and_keeps_script_order() {
+        let e = EntryCfg { name: "Tessel repo".into(), exec: "D:\\x".into(), keywords: vec!["wm".into()], ..Default::default() };
+        let items = vec![Item::new("zeta", "", Kind::Run("z".into())), Item::entry(&e), Item::new("alpha", "", Kind::Run("a".into()))];
+        let h = History::default();
+        let r = rank("", items.clone(), &h, true);
+        assert_eq!(r[0].title, "zeta");
+        let r = rank("wm", items.clone(), &h, false);
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0].title, "Tessel repo");
+        assert_eq!(Item::entry(&e).sub, "D:\\x");
+        assert_eq!(Item::entry(&e).kind.name(), "entry");
+    }
+}

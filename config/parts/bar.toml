@@ -1,0 +1,65 @@
+# Бар — пропоновані секції для config/default.toml.
+# Усе, що закоментовано, — типові значення: бар і без них виглядає так само.
+# Повний довідник: docs/customization/bar.md.
+
+[bar]
+enabled = true
+# Іконки трею в барі; понад tray_max — сховані під «⌃».
+tray = true
+tray_max = 8
+# На яких моніторах бар: "all", "primary", номер (1…) або ім'я ("DISPLAY2"); можна списком.
+# monitors = "all"
+# Модулі зліва, по центру і справа (справа — у порядку зліва направо).
+# left = ["logo", "workspaces", "scratchpad"]
+# center = ["title"]
+# right = ["tray", "cpu", "mem", "battery", "net", "volume", "kbd", "clock", "barcode"]
+
+# Інший набір модулів на окремому моніторі (номер, "primary", "secondary" або ім'я):
+# [bar.monitor."2"]
+# right = ["cpu", "mem", "clock"]
+# [bar.monitor.DISPLAY3]
+# enabled = false
+
+# Налаштування модуля: формат, дії, пороги станів, вигляд.
+# [bar.module.cpu]
+# format = "{usage}%"
+# states = { warning = 70, critical = 90 }
+# on_click = "exec taskmgr.exe"
+# [bar.module.cpu.state.critical]
+# color = "crit"
+
+# [bar.module.clock]
+# format = "%H:%M"
+# format_date = "%a, %-d %b"
+# tooltip = "%A, %-d %q %Y"
+# lang = "uk"
+
+# [bar.module.workspaces]
+# format = "{index:02}"
+# show_empty = true
+# names = { "1" = "web", "2" = "code" }
+# icons = { "3" = "music" }
+
+# Ще модулі: disk, gpu (NVIDIA), media (що грає), text, spacer, separator.
+# [bar.module.disk]
+# path = "D:\\"
+# format = "{free}"
+
+# Власний модуль зі скрипта (PowerShell, що друкує JSON) — додати в left/center/right як "custom/miner".
+# [bar.module."custom/miner"]
+# exec = "powershell -NoProfile -ExecutionPolicy Bypass -File scripts\\miner.ps1"
+# return = "json"
+# interval = 10
+# on_click = "exec notepad.exe scripts\\miner.ps1"
+
+# Вигляд самої панелі (типові значення — поточний бар):
+# [style.bar]
+# position = "top"
+# height = 30
+# margin = [6, 8, 4, 8]
+# exclusive = true
+# background = ["bg2", "bg"]
+# border = "line"
+# cut = 9
+# radius = 0
+# accent_edge = "bottom"

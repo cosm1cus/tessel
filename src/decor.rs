@@ -1,0 +1,474 @@
+//! Оформлення вікон: DWM (кути, заголовок, рамка, Mica), власна рамка, криві анімацій.
+//!
+//! - `dwm` — атрибути DWM вікна і що було до нас (журнал);
+//! - `overlay` — власна рамка-оверлей навколо вікна у фокусі;
+//! - `curve` — криві анімацій (cubic-bezier).
+//!
+//! Тут — лише конфіг `[decor]` і перетворення його (разом із темою) у конкретні значення.
+//! Колір можна задати токеном теми (`"accent"`, `"accent@0.5"`), `"#rrggbb"`,
+//! `"default"` (системний) або `"none"` (без кольору; для рамки — без рамки).
+
+pub mod curve;
+pub mod dwm;
+pub mod overlay;
+
+use std::collections::HashMap;
+
+use serde::Deserialize;
+
+use crate::anim::Spec;
+use crate::theme::{ColorRef, Fill, Theme};
+use curve::Curve;
+
+/// Форма кутів вікна (DWMWA_WINDOW_CORNER_PREFERENCE).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Corners {
+    /// Як вирішить система.
+    Default,
+    Round,
+    RoundSmall,
+    Square,
+}
+
+impl Corners {
+    pub fn value(self) -> u32 {
+        match self {
+            Corners::Default => 0,
+            Corners::Square => 1,
+            Corners::Round => 2,
+            Corners::RoundSmall => 3,
+        }
+    }
+}
+
+/// Системний фон вікна (DWMWA_SYSTEMBACKDROP_TYPE, Windows 11 22H2+).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Backdrop {
+    Auto,
+    None,
+    Mica,
+    Acrylic,
+    /// Mica Alt (як у вкладках Провідника).
+    Tabbed,
+}
+
+impl Backdrop {
+    pub fn value(self) -> u32 {
+        match self {
+            Backdrop::Auto => 0,
+            Backdrop::None => 1,
+            Backdrop::Mica => 2,
+            Backdrop::Acrylic => 3,
+            Backdrop::Tabbed => 4,
+        }
+    }
+}
+
+/// Оформлення вікна. Те саме — перевизначення в правилі: `[[rules]] decor = { corners = "square" }`.
+/// Не задане поле — не чіпаємо (лишається як у застосунку).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct WinDecor {
+    pub corners: Option<Corners>,
+    /// Темний заголовок (DWMWA_USE_IMMERSIVE_DARK_MODE).
+    pub dark_title: Option<bool>,
+    /// Колір заголовка (DWMWA_CAPTION_COLOR).
+    pub caption_color: Option<ColorRef>,
+    /// Колір тексту заголовка (DWMWA_TEXT_COLOR).
+    pub text_color: Option<ColorRef>,
+    /// Колір рамки DWM вікна у фокусі (замість `[border] color`).
+    pub active_border: Option<ColorRef>,
+    /// Колір рамки DWM вікон без фокусу.
+    pub inactive_border: Option<ColorRef>,
+    pub backdrop: Option<Backdrop>,
+}
+
+impl WinDecor {
+    /// Поля `o` поверх `self`.
+    pub fn or(&self, o: &WinDecor) -> WinDecor {
+        WinDecor {
+            corners: o.corners.or(self.corners),
+            dark_title: o.dark_title.or(self.dark_title),
+            caption_color: o.caption_color.clone().or_else(|| self.caption_color.clone()),
+            text_color: o.text_color.clone().or_else(|| self.text_color.clone()),
+            active_border: o.active_border.clone().or_else(|| self.active_border.clone()),
+            inactive_border: o.inactive_border.clone().or_else(|| self.inactive_border.clone()),
+            backdrop: o.backdrop.or(self.backdrop),
+        }
+    }
+
+    /// Атрибути DWM (без рамки — нею керує ядро окремо, бо вона залежить від фокусу).
+    pub fn attrs(&self, t: &Theme) -> dwm::Attrs {
+        dwm::Attrs {
+            corners: self.corners.map(Corners::value),
+            dark: self.dark_title.map(|d| d as u32),
+            caption: self.caption_color.as_ref().map(|c| colorref(t, c)),
+            text: self.text_color.as_ref().map(|c| colorref(t, c)),
+            backdrop: self.backdrop.map(Backdrop::value),
+            border: None,
+        }
+    }
+}
+
+/// Режим рамки вікна у фокусі.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BorderMode {
+    /// Колір системної рамки DWM (як `[border]`).
+    #[default]
+    Dwm,
+    /// Власна рамка-оверлей: товщина, радіус, градієнт.
+    Overlay,
+}
+
+/// `[decor.border]` — власна рамка. Те саме читається з секції `[border]` теми
+/// (значення з конфігу мають пріоритет).
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct OverlayCfg {
+    pub mode: BorderMode,
+    /// Товщина, px при 100%. Типово 2.
+    pub width: Option<f32>,
+    /// Радіус кутів, px при 100%. Типово 8 (як у вікон Windows 11).
+    pub radius: Option<f32>,
+    /// Заливка рамки вікна у фокусі: колір, `["accent3", "accent"]`, `[[0.0, "a"], [1.0, "b"]]`, `"grad:accent"`.
+    pub active: Option<Fill>,
+    /// Колір рамки DWM вікон без фокусу (оверлей малюється лише навколо вікна у фокусі).
+    pub inactive: Option<ColorRef>,
+    /// Напрям градієнта, градуси. Типово 45.
+    pub angle: Option<f32>,
+    /// Повільно обертати градієнт.
+    pub rotate: Option<bool>,
+    /// Секунд на повний оберт. Типово 6.
+    pub rotate_period: Option<f32>,
+}
+
+/// Анімація появи вікна.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OpenStyle {
+    #[default]
+    None,
+    /// Проявляється з прозорого.
+    Fade,
+    /// Виростає з меншого розміру і проявляється.
+    Pop,
+}
+
+/// Анімація перемикання воркспейсу.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WsStyle {
+    #[default]
+    None,
+    /// Вікна нового воркспейсу проявляються.
+    Fade,
+    /// Вікна заїжджають збоку (з боку, де лежить номер воркспейсу) і проявляються.
+    Slide,
+    /// Те саме, але згори / знизу.
+    #[serde(alias = "slide_vert", alias = "slide-vert")]
+    Slidevert,
+}
+
+/// `[decor.animations] move = { … }` — переміщення тайлів.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct MoveAnim {
+    pub curve: Option<String>,
+    /// Тривалість, мс; не задано — `[effects] animation_ms`.
+    pub ms: Option<u32>,
+}
+
+/// `[decor.animations] open = { … }`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct OpenAnim {
+    pub style: OpenStyle,
+    pub ms: u32,
+    pub curve: Option<String>,
+    /// З якого розміру виростає вікно для "pop" (частка кінцевого).
+    pub scale: f32,
+}
+
+impl Default for OpenAnim {
+    fn default() -> Self {
+        OpenAnim { style: OpenStyle::None, ms: 160, curve: None, scale: 0.85 }
+    }
+}
+
+/// `[decor.animations] workspace = { … }`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct WsAnim {
+    pub style: WsStyle,
+    pub ms: u32,
+    pub curve: Option<String>,
+    /// Звідки заїжджають вікна для "slide": частка ширини (висоти) монітора.
+    pub distance: f32,
+}
+
+impl Default for WsAnim {
+    fn default() -> Self {
+        WsAnim { style: WsStyle::None, ms: 220, curve: None, distance: 0.2 }
+    }
+}
+
+/// `[decor.animations]`.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct AnimCfg {
+    /// Іменовані криві: `smooth = [0.05, 0.9, 0.1, 1.05]` (x1, y1, x2, y2).
+    pub curves: HashMap<String, Vec<f32>>,
+    pub r#move: MoveAnim,
+    pub open: OpenAnim,
+    pub workspace: WsAnim,
+}
+
+impl AnimCfg {
+    /// Крива за назвою; невідома — стара крива (попередження дає `DecorCfg::check`).
+    pub fn curve(&self, name: Option<&str>) -> Curve {
+        name.map(|n| Curve::named(n, &self.curves).unwrap_or_default()).unwrap_or_default()
+    }
+
+    pub fn move_spec(&self, animation_ms: u32) -> Spec {
+        Spec { ms: self.r#move.ms.unwrap_or(animation_ms).min(1000), curve: self.curve(self.r#move.curve.as_deref()) }
+    }
+
+    pub fn open_spec(&self) -> Spec {
+        let ms = if self.open.style == OpenStyle::None { 0 } else { self.open.ms.min(2000) };
+        Spec { ms, curve: self.curve(self.open.curve.as_deref()) }
+    }
+
+    pub fn ws_spec(&self) -> Spec {
+        let ms = if self.workspace.style == WsStyle::None { 0 } else { self.workspace.ms.min(2000) };
+        Spec { ms, curve: self.curve(self.workspace.curve.as_deref()) }
+    }
+}
+
+/// `[decor]` у config.toml.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct DecorCfg {
+    pub corners: Option<Corners>,
+    pub dark_title: Option<bool>,
+    pub caption_color: Option<ColorRef>,
+    pub text_color: Option<ColorRef>,
+    pub active_border: Option<ColorRef>,
+    pub inactive_border: Option<ColorRef>,
+    pub backdrop: Option<Backdrop>,
+    pub border: OverlayCfg,
+    pub animations: AnimCfg,
+}
+
+impl DecorCfg {
+    /// Розібрати `[decor]`. Зламана секція не ламає весь конфіг: попередження + типові значення.
+    pub fn from_value(v: Option<toml::Value>, warnings: &mut Vec<String>) -> DecorCfg {
+        let Some(v) = v else { return DecorCfg::default() };
+        match v.try_into::<DecorCfg>() {
+            Ok(d) => {
+                warnings.extend(d.check());
+                d
+            }
+            Err(e) => {
+                warnings.push(format!("[decor]: {e} — секцію пропущено, оформлення як було"));
+                DecorCfg::default()
+            }
+        }
+    }
+
+    /// Попередження про значення, що розібрались, але не мають сенсу.
+    pub fn check(&self) -> Vec<String> {
+        let a = &self.animations;
+        let mut w = vec![];
+        for (name, p) in &a.curves {
+            if let Err(e) = Curve::from_points(name, p) {
+                w.push(format!("[decor.animations] curves: {e}"));
+            }
+        }
+        for (what, c) in [("move", &a.r#move.curve), ("open", &a.open.curve), ("workspace", &a.workspace.curve)] {
+            if let Some(c) = c
+                && let Err(e) = Curve::named(c, &a.curves)
+            {
+                w.push(format!("[decor.animations] {what}: {e} — використано типову"));
+            }
+        }
+        if !(0.0..=1.0).contains(&a.workspace.distance) {
+            w.push("[decor.animations] workspace.distance має бути 0…1".into());
+        }
+        if !(0.1..=1.0).contains(&a.open.scale) {
+            w.push("[decor.animations] open.scale має бути 0.1…1".into());
+        }
+        w
+    }
+
+    /// Оформлення з `[decor]`; відсутні поля — з секції `[decor]` теми.
+    pub fn base(&self, t: &Theme) -> WinDecor {
+        let own = WinDecor {
+            corners: self.corners,
+            dark_title: self.dark_title,
+            caption_color: self.caption_color.clone(),
+            text_color: self.text_color.clone(),
+            active_border: self.active_border.clone(),
+            inactive_border: self.inactive_border.clone(),
+            backdrop: self.backdrop,
+        };
+        if t.sections.contains_key("decor") { t.section::<WinDecor>("decor").or(&own) } else { own }
+    }
+
+    /// Оформлення конкретного вікна: база + перевизначення з правила.
+    pub fn for_window(&self, t: &Theme, rule: Option<&WinDecor>) -> WinDecor {
+        let base = self.base(t);
+        match rule {
+            Some(r) => base.or(r),
+            None => base,
+        }
+    }
+
+    /// Секція `[border]` теми під `[decor.border]` з конфігу.
+    fn overlay_cfg(&self, t: &Theme) -> OverlayCfg {
+        let th: OverlayCfg = if t.sections.contains_key("border") { t.section("border") } else { OverlayCfg::default() };
+        let o = &self.border;
+        OverlayCfg {
+            mode: o.mode,
+            width: o.width.or(th.width),
+            radius: o.radius.or(th.radius),
+            active: o.active.clone().or(th.active),
+            inactive: o.inactive.clone().or(th.inactive),
+            angle: o.angle.or(th.angle),
+            rotate: o.rotate.or(th.rotate),
+            rotate_period: o.rotate_period.or(th.rotate_period),
+        }
+    }
+
+    /// Колір рамки DWM вікон без фокусу в режимі оверлею (`[decor.border] inactive`).
+    pub fn overlay_inactive(&self, t: &Theme) -> Option<ColorRef> {
+        self.overlay_cfg(t).inactive
+    }
+
+    /// Стиль рамки-оверлею. `active` з правила вікна (колір) замінює заливку.
+    pub fn overlay_style(&self, t: &Theme, active: Option<&ColorRef>) -> overlay::Style {
+        let o = self.overlay_cfg(t);
+        let fill = match active {
+            Some(c) => Fill::Solid(c.clone()),
+            None => o.active.unwrap_or_else(|| Fill::Even(vec!["accent".into(), "accent3".into()])),
+        };
+        let rotate = o.rotate.unwrap_or(false);
+        let period = o.rotate_period.unwrap_or(6.0).clamp(0.5, 600.0);
+        overlay::Style {
+            width: o.width.unwrap_or(2.0).clamp(1.0, 32.0),
+            radius: o.radius.unwrap_or(8.0).clamp(0.0, 64.0),
+            stops: t.fill(&fill),
+            angle: o.angle.unwrap_or(45.0),
+            rotate_ms: if rotate { (period * 1000.0) as u32 } else { 0 },
+        }
+    }
+}
+
+/// Колір у COLORREF для DWM: токен / "#rrggbb" / "default" / "none".
+pub fn colorref(t: &Theme, c: &ColorRef) -> u32 {
+    match c.0.trim().to_lowercase().as_str() {
+        "default" => dwm::COLOR_DEFAULT,
+        "none" => dwm::COLOR_NONE,
+        _ => t.resolve(c).colorref(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(s: &str) -> (DecorCfg, Vec<String>) {
+        let v: toml::Table = toml::from_str(s).unwrap();
+        let mut w = vec![];
+        let d = DecorCfg::from_value(v.get("decor").cloned(), &mut w);
+        (d, w)
+    }
+
+    #[test]
+    fn empty_decor_changes_nothing() {
+        let (d, w) = parse("");
+        assert!(w.is_empty());
+        let t = Theme::builtin();
+        assert!(d.for_window(&t, None).attrs(&t).is_empty());
+        assert_eq!(d.border.mode, BorderMode::Dwm);
+        assert_eq!(d.animations.move_spec(180), Spec { ms: 180, curve: Curve::Default });
+        assert_eq!(d.animations.open_spec().ms, 0);
+        assert_eq!(d.animations.ws_spec().ms, 0);
+    }
+
+    #[test]
+    fn full_decor_parses() {
+        let (d, w) = parse(
+            r##"
+            [decor]
+            corners = "round_small"
+            dark_title = true
+            caption_color = "bg2"
+            text_color = "#ffffff"
+            inactive_border = "line2"
+            backdrop = "mica"
+            [decor.border]
+            mode = "overlay"
+            width = 3
+            active = ["accent3", "accent"]
+            rotate = true
+            [decor.animations]
+            curves = { smooth = [0.05, 0.9, 0.1, 1.05] }
+            move = { curve = "smooth", ms = 250 }
+            open = { style = "pop" }
+            workspace = { style = "slide", curve = "ease-out" }
+            "##,
+        );
+        assert!(w.is_empty(), "{w:?}");
+        let t = Theme::builtin();
+        let a = d.for_window(&t, None).attrs(&t);
+        assert_eq!(a.corners, Some(3));
+        assert_eq!(a.dark, Some(1));
+        assert_eq!(a.caption, Some(t.color("bg2").colorref()));
+        assert_eq!(a.text, Some(0xffffff));
+        assert_eq!(a.backdrop, Some(2));
+        let s = d.overlay_style(&t, None);
+        assert_eq!((s.width, s.radius, s.rotate_ms), (3.0, 8.0, 6000));
+        assert_eq!(s.stops.len(), 2);
+        let m = d.animations.move_spec(180);
+        assert_eq!(m.ms, 250);
+        assert_eq!(m.curve, Curve::Bezier(0.05, 0.9, 0.1, 1.05));
+        assert_eq!(d.animations.open_spec().ms, 160);
+        assert_eq!(d.animations.workspace.style, WsStyle::Slide);
+        assert_eq!(d.animations.ws_spec().curve, Curve::Bezier(0.0, 0.0, 0.58, 1.0));
+    }
+
+    #[test]
+    fn rule_overrides_and_special_colors() {
+        let (d, _) = parse("[decor]\ncorners = \"round\"\ndark_title = true");
+        let t = Theme::builtin();
+        let r = WinDecor { corners: Some(Corners::Square), caption_color: Some("default".into()), ..Default::default() };
+        let a = d.for_window(&t, Some(&r)).attrs(&t);
+        assert_eq!((a.corners, a.dark, a.caption), (Some(1), Some(1), Some(dwm::COLOR_DEFAULT)));
+        assert_eq!(colorref(&t, &"none".into()), dwm::COLOR_NONE);
+        assert_eq!(colorref(&t, &"accent".into()), 0xffe97f);
+    }
+
+    #[test]
+    fn theme_sections_fill_gaps() {
+        let mut t = Theme::builtin();
+        t.sections = toml::from_str("[decor]\ncaption_color = \"bg\"\ncorners = \"square\"\n[border]\nwidth = 5").unwrap();
+        let (d, _) = parse("[decor]\ncorners = \"round\"");
+        let a = d.for_window(&t, None).attrs(&t);
+        // конфіг перекриває тему, відсутнє береться з теми
+        assert_eq!(a.corners, Some(2));
+        assert_eq!(a.caption, Some(t.color("bg").colorref()));
+        assert_eq!(d.overlay_style(&t, None).width, 5.0);
+    }
+
+    #[test]
+    fn broken_decor_falls_back() {
+        let (d, w) = parse("[decor]\ncorners = \"wavy\"");
+        assert_eq!(w.len(), 1);
+        assert!(d.corners.is_none());
+        let (_, w) = parse("[decor.animations]\ncurves = { bad = [1, 2] }\nmove = { curve = \"nope\" }");
+        assert_eq!(w.len(), 2, "{w:?}");
+    }
+}

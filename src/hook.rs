@@ -1,0 +1,326 @@
+//! Хук клавіатури WH_KEYBOARD_LL (тести 5, 6, 6b).
+//!
+//! Правила, підтверджені експериментами:
+//! - модифікатор — лише ЛІВИЙ Alt (AltGr = LCtrl+RAlt не чіпаємо);
+//! - клавіші за скан-кодом, тож розкладка не важлива;
+//! - у момент спрацювання одразу шлемо маску vkE8 (down+up) — це глушить меню програм
+//!   і перемикання мови Alt+Shift; справжнє відпускання Alt НІКОЛИ не ковтаємо;
+//! - колбек нічого не чекає: команда йде в канал, рішення — за мікросекунди;
+//! - стан модифікаторів читаємо з GetAsyncKeyState, а не відстежуємо самі,
+//!   щоб «залиплий» Alt після Win+L/UAC не перетворив звичайні літери на команди.
+
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, RwLock};
+
+use windows::Win32::Foundation::*;
+use windows::Win32::System::SystemInformation::GetTickCount64;
+use windows::Win32::System::Threading::*;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+use crate::config::{Command, Key, Mods};
+use crate::msg::{Msg, send};
+use crate::win::INPUT_TAG;
+
+pub type Bindings = HashMap<(Mods, Key), Command>;
+
+static BINDINGS: RwLock<Option<Arc<Bindings>>> = RwLock::new(None);
+/// Усі підмапи з конфігу (`[keys.submap.<назва>]`).
+static SUBMAPS: RwLock<Option<HashMap<String, Arc<Bindings>>>> = RwLock::new(None);
+/// Активна підмапа: поки вона є, спрацьовують лише її клавіші.
+static SUBMAP: RwLock<Option<(String, Arc<Bindings>)>> = RwLock::new(None);
+/// Пауза: працюють лише команди pause і quit.
+pub static PAUSED: AtomicBool = AtomicBool::new(false);
+/// Повноекранна гра на передньому плані: пропускаємо все.
+pub static GAME: AtomicBool = AtomicBool::new(false);
+/// GetTickCount64 останнього виклику колбека (для перевірки, чи хук живий).
+pub static LAST_CALL: AtomicU64 = AtomicU64::new(0);
+static THREAD: AtomicU32 = AtomicU32::new(0);
+
+const WM_REHOOK: u32 = WM_APP + 1;
+const LLKHF_EXTENDED: u32 = 0x01;
+const VK_MASK: u16 = 0xE8;
+
+thread_local! {
+    /// Клавіші, чиє натискання ми з'їли: їхнє відпускання теж з'їдаємо.
+    static SWALLOWED: RefCell<HashSet<Key>> = RefCell::new(HashSet::new());
+}
+
+pub fn set_bindings(b: Bindings) {
+    *BINDINGS.write().unwrap() = Some(Arc::new(b));
+}
+
+/// Нові підмапи з конфігу. Якщо активна підмапа зникла — виходимо з неї.
+pub fn set_submaps(m: HashMap<String, Bindings>) {
+    let m: HashMap<String, Arc<Bindings>> = m.into_iter().map(|(k, v)| (k, Arc::new(v))).collect();
+    if let Ok(mut cur) = SUBMAP.write()
+        && let Some((name, _)) = cur.take()
+    {
+        match m.get(&name) {
+            Some(b) => *cur = Some((name, b.clone())),
+            None => crate::log::info(format!("підмапа «{name}» зникла з конфігу — вихід")),
+        }
+    }
+    *SUBMAPS.write().unwrap() = Some(m);
+}
+
+/// Увійти в підмапу (`Some(назва)`) або вийти (`None`).
+/// Повертає Ok(true), якщо активна підмапа змінилась.
+pub fn enter_submap(name: Option<&str>) -> Result<bool, String> {
+    let next = match name {
+        None => None,
+        Some(n) => {
+            let all = SUBMAPS.read().unwrap();
+            let b =
+                all.as_ref().and_then(|m| m.get(n)).ok_or_else(|| format!("немає підмапи «{n}» у [keys.submap]"))?;
+            Some((n.to_string(), b.clone()))
+        }
+    };
+    let mut cur = SUBMAP.write().unwrap();
+    let old = cur.as_ref().map(|(n, _)| n.clone());
+    let new = next.as_ref().map(|(n, _)| n.clone());
+    *cur = next;
+    if old == new {
+        return Ok(false);
+    }
+    match &new {
+        Some(n) => crate::log::info(format!("підмапа «{n}»: увімкнено (Esc — вихід)")),
+        None => crate::log::info(format!("підмапа «{}»: вихід", old.unwrap_or_default())),
+    }
+    Ok(true)
+}
+
+/// Назва активної підмапи.
+pub fn active_submap() -> Option<String> {
+    SUBMAP.read().ok().and_then(|s| s.as_ref().map(|(n, _)| n.clone()))
+}
+
+fn down(vk: VIRTUAL_KEY) -> bool {
+    unsafe { (GetAsyncKeyState(vk.0 as i32) as u16 & 0x8000) != 0 }
+}
+
+fn current_mods() -> Mods {
+    Mods {
+        alt: down(VK_LMENU),
+        shift: down(VK_LSHIFT) || down(VK_RSHIFT),
+        ctrl: down(VK_LCONTROL) || down(VK_RCONTROL),
+        win: down(VK_LWIN) || down(VK_RWIN),
+    }
+}
+
+fn is_modifier(vk: u32) -> bool {
+    matches!(
+        VIRTUAL_KEY(vk as u16),
+        VK_LMENU
+            | VK_RMENU
+            | VK_MENU
+            | VK_LSHIFT
+            | VK_RSHIFT
+            | VK_SHIFT
+            | VK_LCONTROL
+            | VK_RCONTROL
+            | VK_CONTROL
+            | VK_LWIN
+            | VK_RWIN
+    )
+}
+
+fn send_mask() {
+    let mk = |flags: KEYBD_EVENT_FLAGS| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT { wVk: VIRTUAL_KEY(VK_MASK), wScan: 0, dwFlags: flags, time: 0, dwExtraInfo: INPUT_TAG },
+        },
+    };
+    let inputs = [mk(KEYBD_EVENT_FLAGS(0)), mk(KEYEVENTF_KEYUP)];
+    unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
+}
+
+const SCAN_ESC: u32 = 0x01;
+
+/// Рішення в активній підмапі: лише її клавіші; Esc без модифікаторів — вихід, якщо не перевизначений.
+/// Усе інше — None (клавіша йде програмі як зазвичай).
+fn decide_submap(sub: &Bindings, key: Key, mods: Mods) -> Option<Command> {
+    match sub.get(&(mods, key)) {
+        Some(c) => Some(c.clone()),
+        None if key == (Key { scan: SCAN_ESC, extended: false }) && mods == Mods::default() => {
+            Some(Command::Submap(None))
+        }
+        None => None,
+    }
+}
+
+/// Рішення для однієї події: Some(команда) — з'їсти й виконати.
+fn decide(key: Key, mods: Mods) -> Option<Command> {
+    let blocked = PAUSED.load(Ordering::Relaxed) || GAME.load(Ordering::Relaxed);
+    if let Some(sub) = SUBMAP.read().ok()?.as_ref().map(|(_, b)| b.clone()) {
+        let cmd = decide_submap(&sub, key, mods)?;
+        // у грі й на паузі клавіші підмапи (і Esc) ідуть програмі
+        return (!blocked || matches!(cmd, Command::Pause | Command::Quit)).then_some(cmd);
+    }
+    if !mods.alt {
+        return None;
+    }
+    let guard = BINDINGS.read().ok()?;
+    let b = guard.as_ref()?;
+    let cmd = b.get(&(mods, key))?.clone();
+    if blocked && !matches!(cmd, Command::Pause | Command::Quit) {
+        return None;
+    }
+    Some(cmd)
+}
+
+unsafe extern "system" fn hook_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    unsafe {
+        if code < 0 {
+            return CallNextHookEx(None, code, wp, lp);
+        }
+        LAST_CALL.store(GetTickCount64(), Ordering::Relaxed);
+        let k = &*(lp.0 as *const KBDLLHOOKSTRUCT);
+        if k.dwExtraInfo == INPUT_TAG || is_modifier(k.vkCode) {
+            return CallNextHookEx(None, code, wp, lp);
+        }
+        let scan = if k.scanCode != 0 { k.scanCode } else { MapVirtualKeyW(k.vkCode, MAPVK_VK_TO_VSC) };
+        let key = Key { scan, extended: k.flags.0 & LLKHF_EXTENDED != 0 };
+        let msg = wp.0 as u32;
+        let is_down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
+
+        if !is_down {
+            let was = SWALLOWED.with(|s| s.borrow_mut().remove(&key));
+            return if was { LRESULT(1) } else { CallNextHookEx(None, code, wp, lp) };
+        }
+
+        let mods = current_mods();
+        if let Some(cmd) = decide(key, mods) {
+            send_mask();
+            // автоповтор (клавішу тримають): повторюємо лише фокус і зміну розміру,
+            // інакше затиснуте Alt+2 перемикало б воркспейс кілька разів
+            let repeat = SWALLOWED.with(|s| !s.borrow_mut().insert(key));
+            if !repeat || matches!(cmd, Command::Focus(_) | Command::Resize(_)) {
+                send(Msg::Command(cmd));
+            }
+            return LRESULT(1);
+        }
+        CallNextHookEx(None, code, wp, lp)
+    }
+}
+
+fn install() -> Option<HHOOK> {
+    unsafe {
+        match SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook_proc), None, 0) {
+            Ok(h) => Some(h),
+            Err(e) => {
+                crate::log::error(format!("SetWindowsHookExW: {e}"));
+                None
+            }
+        }
+    }
+}
+
+/// Запускає потік хука. Повертається одразу.
+pub fn start() {
+    std::thread::Builder::new()
+        .name("keyboard".into())
+        .spawn(|| unsafe {
+            let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+            THREAD.store(GetCurrentThreadId(), Ordering::SeqCst);
+            let mut hook = install();
+            LAST_CALL.store(GetTickCount64(), Ordering::Relaxed);
+            crate::log::info("хук клавіатури встановлено");
+            let mut msg = MSG::default();
+            while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                if msg.hwnd.is_invalid() && msg.message == WM_REHOOK {
+                    // спершу новий, потім зняти старий — без проміжку
+                    let new = install();
+                    if let Some(old) = hook {
+                        let _ = UnhookWindowsHookEx(old);
+                    }
+                    hook = new;
+                    crate::log::warn("хук клавіатури перевстановлено");
+                    continue;
+                }
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            if let Some(h) = hook {
+                let _ = UnhookWindowsHookEx(h);
+            }
+        })
+        .expect("потік клавіатури");
+}
+
+/// Перевстановити хук (якщо Windows тихо зняла його через таймаут).
+pub fn reinstall() {
+    let tid = THREAD.load(Ordering::SeqCst);
+    if tid != 0 {
+        unsafe {
+            let _ = PostThreadMessageW(tid, WM_REHOOK, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
+pub fn stop() {
+    let tid = THREAD.load(Ordering::SeqCst);
+    if tid != 0 {
+        unsafe {
+            let _ = PostThreadMessageW(tid, WM_QUIT, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
+/// Мілісекунди від останнього виклику колбека.
+pub fn since_last_call_ms() -> u64 {
+    unsafe { GetTickCount64() }.saturating_sub(LAST_CALL.load(Ordering::Relaxed))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{parse_combo, parse_command};
+    use crate::layout::Dir;
+
+    fn sub(pairs: &[(&str, &str)]) -> Bindings {
+        pairs.iter().map(|(k, v)| (parse_combo(k).unwrap(), parse_command(v).unwrap())).collect()
+    }
+
+    #[test]
+    fn submap_decisions() {
+        let b = sub(&[("h", "resize left"), ("shift+h", "move left")]);
+        let (none, h) = parse_combo("h").unwrap();
+        assert_eq!(decide_submap(&b, h, none), Some(Command::Resize(Dir::Left)));
+        let (sh, _) = parse_combo("shift+h").unwrap();
+        assert_eq!(decide_submap(&b, h, sh), Some(Command::Move(Dir::Left)));
+        // Esc без модифікаторів — вихід; з Alt — пропустити
+        let (_, esc) = parse_combo("esc").unwrap();
+        assert_eq!(decide_submap(&b, esc, none), Some(Command::Submap(None)));
+        let (alt, _) = parse_combo("alt+esc").unwrap();
+        assert_eq!(decide_submap(&b, esc, alt), None);
+        // незв'язані клавіші й глобальні Alt-комбінації проходять далі
+        let (_, j) = parse_combo("j").unwrap();
+        assert_eq!(decide_submap(&b, j, none), None);
+        assert_eq!(decide_submap(&b, h, alt), None);
+        // Esc можна перевизначити
+        let b = sub(&[("esc", "workspace 1")]);
+        assert_eq!(decide_submap(&b, esc, none), Some(Command::Workspace(1)));
+    }
+
+    #[test]
+    fn enter_and_leave_submap() {
+        let mut m = HashMap::new();
+        m.insert("resize".to_string(), sub(&[("h", "resize left")]));
+        set_submaps(m.clone());
+        assert!(enter_submap(Some("nope")).is_err());
+        assert_eq!(enter_submap(Some("resize")), Ok(true));
+        assert_eq!(enter_submap(Some("resize")), Ok(false));
+        assert_eq!(active_submap().as_deref(), Some("resize"));
+        // перечитаний конфіг без цієї підмапи — вихід
+        set_submaps(HashMap::new());
+        assert_eq!(active_submap(), None);
+        set_submaps(m);
+        assert_eq!(enter_submap(Some("resize")), Ok(true));
+        assert_eq!(enter_submap(None), Ok(true));
+        assert_eq!(active_submap(), None);
+    }
+}

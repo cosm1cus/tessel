@@ -1,0 +1,383 @@
+# Tessel — конфіг за замовчуванням.
+# Файл живе в %APPDATA%\tessel\config.toml. Перечитати: Alt+Shift+R.
+# Перевірити конфіг і тему без запуску: tessel.exe --check
+# Довідники з усіма ключами: docs\customization\*.md (theme, bar, launcher, windows, scripting).
+
+# Тема оформлення: "neon" (типова), "nord" (спокійна синьо-сіра), "paper" (світла)
+# або власний файл %APPDATA%\tessel\themes\<назва>.toml (теми копіюються туди при першому старті).
+# УВАГА: theme і include — ключі верхнього рівня, вони мають стояти ДО першої [секції].
+theme = "neon"
+
+# Підключити інші файли конфігу (шляхи — відносно цього файлу). Таблиці зливаються:
+# спершу файли по черзі, наприкінці — цей файл (він виграє).
+# include = ["keys.toml", "rules.toml"]
+
+[general]
+# Ховати таскбар Windows (автоприховування + сторож). Пуск, Win+A, Win+N працюють.
+hide_taskbar = true
+# Воркспейси як в i3/Hyprland: кожен живе на своєму моніторі, вікна самі не переїжджають.
+# Alt+N, коли N на іншому моніторі, — фокус і курсор ідуть туди.
+# Порожній воркспейс відкривається на моніторі, де ти зараз.
+# true — натомість тягнути N на поточний монітор (монітори міняються воркспейсами).
+workspace_on_current_monitor = false
+# Повторне Alt+N на поточному воркспейсі повертає на попередній (як <C-^> у vim).
+workspace_back_and_forth = false
+# Пропускати всі клавіші, коли на передньому плані повноекранна гра.
+game_mode = true
+# Детальний лог (для пошуку багів).
+verbose_log = false
+# Переносити курсор у центр вікна, коли фокус перейшов клавішами на інший монітор.
+mouse_follows_focus = true
+# Запускати оболонку tessel-shell.exe (бар, док, лаунчер) разом із ядром.
+shell = true
+
+[gaps]
+# У пікселях при масштабі 100% (множаться на масштаб монітора).
+inner = 8
+outer = 8
+# Одне тайлове вікно на воркспейсі — без відступів.
+smart_gaps = false
+
+# Відступи окремих воркспейсів і моніторів (воркспейс важливіший за монітор):
+# [gaps.workspace.3]
+# inner = 0
+# outer = 0
+# [gaps.monitor.primary]
+# outer = 16
+
+[reserve]
+# Додаткове місце зверху і знизу, px при 100% (бар і док резервують своє самі).
+top = 0
+bottom = 0
+
+[border]
+# Кольорова рамка навколо вікна у фокусі (Windows 11).
+enabled = true
+color = "#7fe9ff"
+
+[effects]
+# Анімація переміщення тайлових вікон, мс (0 — вимкнено).
+animation_ms = 180
+# Непрозорість вікон без фокусу: 1.0 — вимкнено, 0.9 — трохи прозорі.
+inactive_opacity = 0.9
+# Ці програми завжди непрозорі (наприклад, відеоплеєри).
+opacity_ignore = ["mpv.exe", "vlc.exe", "PotPlayerMini64.exe", "obs64.exe"]
+
+[bar]
+enabled = true
+# Іконки трею в барі; понад tray_max — сховані під «⌃».
+tray = true
+tray_max = 8
+# На яких моніторах бар: "all", "primary", номер (1…) або ім'я ("DISPLAY2"); можна списком.
+# monitors = "all"
+# Модулі зліва, по центру і справа (справа — у порядку зліва направо).
+# left = ["logo", "workspaces", "scratchpad"]
+# center = ["title"]
+# right = ["tray", "cpu", "mem", "battery", "net", "volume", "kbd", "clock", "barcode"]
+
+# Інший набір модулів на окремому моніторі (номер, "primary", "secondary" або ім'я):
+# [bar.monitor."2"]
+# right = ["cpu", "mem", "clock"]
+# [bar.monitor.DISPLAY3]
+# enabled = false
+
+# Налаштування модуля: формат, дії, пороги станів, вигляд.
+# [bar.module.cpu]
+# format = "{usage}%"
+# states = { warning = 70, critical = 90 }
+# on_click = "exec taskmgr.exe"
+# [bar.module.cpu.state.critical]
+# color = "crit"
+
+# [bar.module.clock]
+# format = "%H:%M"
+# format_date = "%a, %-d %b"
+# tooltip = "%A, %-d %q %Y"
+# lang = "uk"
+
+# [bar.module.workspaces]
+# format = "{index:02}"
+# show_empty = true
+# names = { "1" = "web", "2" = "code" }
+# icons = { "3" = "music" }
+
+# Ще модулі: disk, gpu (NVIDIA), media (що грає), text, spacer, separator.
+# [bar.module.disk]
+# path = "D:\\"
+# format = "{free}"
+
+# Власний модуль зі скрипта (PowerShell, що друкує JSON) — додати в left/center/right як "custom/miner".
+# [bar.module."custom/miner"]
+# exec = "powershell -NoProfile -ExecutionPolicy Bypass -File scripts\\miner.ps1"
+# return = "json"
+# interval = 10
+# on_click = "exec notepad.exe scripts\\miner.ps1"
+
+# Вигляд самої панелі (типові значення — поточний бар):
+# [style.bar]
+# position = "top"
+# height = 30
+# margin = [6, 8, 4, 8]
+# exclusive = true
+# background = ["bg2", "bg"]
+# border = "line"
+# cut = 9
+# radius = 0
+# accent_edge = "bottom"
+
+[dock]
+# Док вимкнено: увімкнути — enabled = true.
+enabled = false
+# Закріплені програми: назва з меню «Пуск», exe або AUMID.
+pinned = ["File Explorer", "Terminal", "Firefox", "Google Chrome", "Visual Studio Code", "Telegram Desktop"]
+# true — ховати, поки миша не підійде до нижнього краю; false — резервувати місце.
+autohide = false
+icon_size = 40
+# "all" — на кожному моніторі, "primary" — лише на головному.
+monitors = "all"
+# Збільшення іконок під мишею (1.0 — вимкнено).
+magnify = 1.35
+
+[layout]
+split_ratio = 0.5
+resize_step = 0.05
+# Розкладка воркспейсів: "dwindle" (дерево, як у Hyprland) | "master" (головне вікно + стос).
+# Перемкнути на ходу: Alt+M.
+default = "dwindle"
+master_ratio = 0.55
+master_count = 1
+master_side = "left"
+# Розкладка окремих воркспейсів:
+# [layout.workspace]
+# "2" = "master"
+
+[decor]
+# Усе в [decor] необов'язкове: не задане — не чіпаємо (вікно як у застосунку).
+# Кути: "default" | "round" | "round_small" | "square".
+# corners = "round"
+# Темний заголовок.
+# dark_title = true
+# Кольори заголовка: токен теми ("bg2", "accent@0.5"), "#rrggbb" або "default".
+# caption_color = "bg2"
+# text_color = "ink"
+# Рамка DWM: вікно у фокусі (замість [border] color) і без фокусу ("none" — без рамки).
+# active_border = "accent"
+# inactive_border = "line2"
+# Фон вікна (Windows 11 22H2+): "auto" | "none" | "mica" | "acrylic" | "tabbed".
+# backdrop = "mica"
+
+[decor.border]
+# "dwm" — колір системної рамки (як зараз); "overlay" — власна рамка з градієнтом.
+mode = "dwm"
+# width = 2
+# radius = 8
+# active = ["accent", "accent3"]
+# inactive = "line"
+# angle = 45
+# rotate = false
+# rotate_period = 6
+
+[decor.animations]
+# Криві cubic-bezier: назва = [x1, y1, x2, y2]. Вбудовані: default, linear, ease, ease-in, ease-out, ease-in-out.
+curves = { smooth = [0.05, 0.9, 0.1, 1.05] }
+# Переміщення тайлів; ms не задано — [effects] animation_ms.
+move = { curve = "default" }
+# Поява вікна: "none" | "fade" | "pop".
+open = { style = "none", ms = 160 }
+# Перемикання воркспейсу: "none" | "fade" | "slide" | "slidevert".
+workspace = { style = "none", ms = 220, distance = 0.2 }
+
+[launcher]
+# Вкладка, з якої відкривається лаунчер: "apps", "folders", "start" або name власної вкладки.
+default_tab = "apps"
+# Порядок і набір вкладок (Ctrl+Tab / Ctrl+1…9). Порожньо — apps, folders, start і всі власні.
+tabs = []
+# Скільки результатів показувати щонайбільше.
+max_results = 60
+# Пошук в інтернеті: {q} — запит; web_name — підпис під рядком.
+web_search = "https://www.google.com/search?q={q}"
+web_name = "Google"
+
+[launcher.sources]
+# Що шукати у вкладці «Програми».
+apps = true      # програми з меню «Пуск»
+windows = true   # відкриті вікна
+calc = true      # калькулятор без «=» (з «=» працює завжди)
+web = true       # останній рядок «Шукати в інтернеті: …»
+entries = true   # власні записи [[launcher.entry]]
+
+[launcher.builtin_prefixes]
+# Вбудовані префікси; порожній рядок — вимкнути.
+run = ">"       # > команда
+web = "?"       # ? пошук в інтернеті
+folders = "/"   # / одразу до пошуку папок
+calc = "="      # = вираз
+
+# Дії на Enter / Ctrl+Enter / Shift+Enter / Ctrl+Shift+Enter за видом елемента:
+# app, window, calc, run, web, folder, file, entry, script.
+# Дії: "open", "admin", "copy", "terminal", "reveal", "none", "exec:команда {path}".
+# [launcher.actions.folder]
+# ctrl_enter = "exec:code \"{path}\""
+
+[launcher.folders]
+# Не показувати в пошуку папок: імена ("node_modules", "*.tmp") або шляхи ("D:\\Games").
+exclude = []
+# Індексувати лише ці диски (["C", "D"]); порожньо — усі NTFS. Зміна — після перезапуску Tessel.
+drives = []
+
+# Власний запис: name, exec (команда / шлях / URL), args, icon (шлях або гліф), keywords,
+# admin, tab (вкладка; порожньо — «Програми»), sub (підпис).
+# [[launcher.entry]]
+# name = "Конфіг Tessel"
+# exec = "%APPDATA%\\tessel\\config.toml"
+# keywords = ["settings", "налаштування"]
+
+# Власний префікс: key і рівно одне з url / exec / tab.
+# [[launcher.prefix]]
+# key = "yt"
+# title = "YouTube"
+# url = "https://www.youtube.com/results?search_query={q}"
+
+# Власна вкладка: теки (dirs), записи (entries) або скрипт (script).
+# [[launcher.tab]]
+# name = "Проєкти"
+# icon = "\uE8B7"
+# dirs = ["D:\\Projects"]
+# depth = 1
+
+# Хуки: команди на події ядра (рядок або список). Виконуються через cmd /c без вікна консолі,
+# від імені звичайного користувача, у теці конфігу. Змінні: TESSEL_EVENT, TESSEL_WS, TESSEL_MONITOR,
+# TESSEL_HWND, TESSEL_EXE, TESSEL_TITLE, TESSEL_STATE (on/off). Довідка: docs/customization/scripting.md.
+[hooks]
+# Один раз при старті ядра.
+exec_once = []
+# on_workspace = "powershell -NoProfile -ExecutionPolicy Bypass -File hooks\\workspace.ps1"
+# on_focus = []
+# on_open = []
+# on_close = []
+# on_monitors = []
+# on_game = []
+# on_pause = []
+# on_submap = []
+# Фокус має «заспокоїтись» стільки мс, перш ніж запуститься on_focus.
+focus_debounce_ms = 150
+# Хук, що працює довше (с), завершується; 0 — без обмеження.
+timeout_s = 60
+
+# Точкові зміни вигляду поверх теми: [style.<секція>] — ті самі ключі, що й у секціях теми
+# (bar, launcher, osd, dock, border, decor). Довідник: docs\customization\theme.md
+# [style.osd]
+# position = "top"
+# [style.launcher]
+# width = 760
+# rows = 10
+
+# Закріпити воркспейс за монітором (як `workspace 6 output HDMI-1` в i3).
+# Монітор: "primary" (головний), номер "1", "2"… (головний = 1, інші зліва направо)
+# або частина імені пристрою, наприклад "DISPLAY2" (див. list.cmd).
+[workspaces]
+# "6" = "2"
+# "7" = "2"
+
+# Правила: match_exe / match_class / match_title — підрядок без урахування регістру
+# або регулярний вираз із префіксом "re:" (наприклад match_title = "re:^Picture-in-Picture$").
+# action: "tile" | "float" | "ignore"; workspace, monitor — куди відправити.
+# Ще: size = "800x600", position = "center" | "x,y" (для плаваючих), opacity_active, opacity_inactive,
+# no_anim, no_border, no_opacity, fullscreen, decor = { corners = "square", backdrop = "mica" }.
+[[rules]]
+match_exe = "Taskmgr.exe"
+action = "float"
+
+[[rules]]
+match_class = "#32770"        # стандартні діалоги Windows
+action = "float"
+
+[[rules]]
+match_exe = "PowerToys"
+action = "ignore"
+
+[[rules]]
+match_exe = "wallpaper"
+action = "ignore"
+
+[[rules]]
+match_title = "Picture-in-Picture"
+action = "float"
+
+# Клавіші: модифікатор — лише ЛІВИЙ Alt. Працюють у будь-якій розкладці (скан-коди).
+# Alt+стрілки не чіпаємо: у браузерах це «назад/вперед».
+[keys]
+"alt+h" = "focus left"
+"alt+j" = "focus down"
+"alt+k" = "focus up"
+"alt+l" = "focus right"
+
+"alt+shift+h" = "move left"
+"alt+shift+j" = "move down"
+"alt+shift+k" = "move up"
+"alt+shift+l" = "move right"
+
+"alt+ctrl+h" = "resize left"
+"alt+ctrl+j" = "resize down"
+"alt+ctrl+k" = "resize up"
+"alt+ctrl+l" = "resize right"
+
+"alt+ctrl+shift+h" = "move-workspace-to-monitor left"
+"alt+ctrl+shift+j" = "move-workspace-to-monitor down"
+"alt+ctrl+shift+k" = "move-workspace-to-monitor up"
+"alt+ctrl+shift+l" = "move-workspace-to-monitor right"
+
+"alt+1" = "workspace 1"
+"alt+2" = "workspace 2"
+"alt+3" = "workspace 3"
+"alt+4" = "workspace 4"
+"alt+5" = "workspace 5"
+"alt+6" = "workspace 6"
+"alt+7" = "workspace 7"
+"alt+8" = "workspace 8"
+"alt+9" = "workspace 9"
+"alt+[" = "workspace prev"
+"alt+]" = "workspace next"
+
+"alt+shift+1" = "move-to-workspace 1"
+"alt+shift+2" = "move-to-workspace 2"
+"alt+shift+3" = "move-to-workspace 3"
+"alt+shift+4" = "move-to-workspace 4"
+"alt+shift+5" = "move-to-workspace 5"
+"alt+shift+6" = "move-to-workspace 6"
+"alt+shift+7" = "move-to-workspace 7"
+"alt+shift+8" = "move-to-workspace 8"
+"alt+shift+9" = "move-to-workspace 9"
+
+"alt+v" = "toggle-split"
+"alt+f" = "fullscreen"
+"alt+shift+space" = "toggle-float"
+"alt+q" = "close"
+"alt+shift+q" = "close"
+# Alt+Enter не чіпаємо: у Excel це новий рядок у клітинці.
+"alt+space" = "launcher"
+# Scratchpad (special workspace у Hyprland): сховане «відро» вікон поверх усього.
+"alt+s" = "scratchpad"
+"alt+shift+s" = "move-to-scratchpad"
+"alt+shift+enter" = "exec wt.exe"
+
+"alt+m" = "layout toggle"
+"alt+ctrl+m" = "master-count +1"
+"alt+ctrl+shift+m" = "master-count -1"
+# Режим зміни розміру (submap, як у Hyprland): Alt+R, далі h/j/k/l без Alt, Esc або Enter — вийти.
+"alt+r" = "submap resize"
+
+"alt+shift+r" = "reload"
+"alt+shift+p" = "pause"
+"alt+shift+e" = "quit"
+
+[keys.submap.resize]
+"h" = "resize left"
+"j" = "resize down"
+"k" = "resize up"
+"l" = "resize right"
+"shift+h" = "move left"
+"shift+j" = "move down"
+"shift+k" = "move up"
+"shift+l" = "move right"
+"enter" = "submap reset"

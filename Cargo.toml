@@ -1,0 +1,99 @@
+[package]
+name = "tessel"
+version = "0.1.0"
+edition = "2024"
+description = "Тайлінговий віконний менеджер для Windows 11"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "tessel"
+path = "src/main.rs"
+
+[[bin]]
+name = "tessel-guard"
+path = "src/bin/guard.rs"
+
+[[bin]]
+name = "tessel-shell"
+path = "src/bin/shell.rs"
+
+[[bin]]
+name = "tessel-dmenu"
+path = "src/bin/dmenu.rs"
+
+[[bin]]
+name = "tessel-e2e"
+path = "src/bin/e2e.rs"
+
+[[bin]]
+name = "tessel-msg"
+path = "src/bin/msg.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "1"
+png = "0.17"
+windows-numerics = "0.101.0"
+regex = { version = "1", default-features = false, features = ["std", "unicode"] }
+
+[dependencies.windows]
+version = "0.101.0"
+features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Direct2D",
+  "Win32_Graphics_Direct2D_Common",
+  "Win32_Graphics_DirectWrite",
+  "Win32_Graphics_Dwm",
+  "Win32_Graphics_Dxgi_Common",
+  "Win32_Graphics_Imaging",
+  "Win32_Globalization",
+  "Win32_Media_Audio",
+  "Win32_Media_Audio_Endpoints",
+  "Win32_NetworkManagement_IpHelper",
+  "Win32_NetworkManagement_Ndis",
+  "Win32_Networking_WinSock",
+  "Win32_System_Power",
+  "Win32_System_ProcessStatus",
+  "Win32_UI_Shell_PropertiesSystem",
+  "Win32_Storage_EnhancedStorage",
+  "Win32_Graphics_Gdi",
+  "Win32_System_Com",
+  "Win32_System_Com_StructuredStorage",
+  "Win32_System_Console",
+  "Win32_System_DataExchange",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Memory",
+  "Win32_System_Registry",
+  "Win32_System_Ole",
+  "Win32_System_SystemInformation",
+  "Win32_System_Threading",
+  "Win32_System_Variant",
+  "Win32_Security",
+  "Win32_Security_Authorization",
+  "Win32_Storage_FileSystem",
+  "Win32_System_IO",
+  "Win32_System_Ioctl",
+  "Win32_System_Pipes",
+  "Win32_UI_Accessibility",
+  "Win32_UI_HiDpi",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_Shell",
+  "Win32_UI_Shell_Common",
+  "Win32_UI_WindowsAndMessaging",
+  "Win32_System_JobObjects",
+  "Foundation",
+  "Media_Control",
+]
+
+[dependencies.windows-core]
+version = "0.101.0"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "unwind"
+debug = "line-tables-only"

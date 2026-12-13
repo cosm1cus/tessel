@@ -1,0 +1,90 @@
+# ---- Вікна: відступи, розкладки, правила, оформлення, анімації ----
+# Пропоновані доповнення до config/default.toml. Без цих ключів усе працює як раніше.
+# Повна довідка: docs/customization/windows.md
+
+[gaps]
+# У пікселях при масштабі 100% (множаться на масштаб монітора).
+inner = 8
+outer = 8
+# Одне тайлове вікно на воркспейсі — без відступів.
+smart_gaps = false
+
+# Відступи окремих воркспейсів і моніторів (воркспейс важливіший за монітор):
+# [gaps.workspace.3]
+# inner = 0
+# outer = 0
+# [gaps.monitor.primary]
+# outer = 16
+
+[layout]
+split_ratio = 0.5
+resize_step = 0.05
+# Розкладка воркспейсів: "dwindle" (дерево, як у Hyprland) | "master" (головне вікно + стос).
+default = "dwindle"
+# Розкладка master: частка головного вікна, скільки головних, з якого боку.
+master_ratio = 0.55
+master_count = 1
+master_side = "left"
+
+# Розкладка окремих воркспейсів:
+# [layout.workspace]
+# "2" = "master"
+
+[decor]
+# Усе в [decor] необов'язкове: не задане — не чіпаємо (вікно як у застосунку).
+# Кути: "default" | "round" | "round_small" | "square".
+# corners = "round"
+# Темний заголовок.
+# dark_title = true
+# Кольори заголовка: токен теми ("bg2", "accent@0.5"), "#rrggbb" або "default".
+# caption_color = "bg2"
+# text_color = "ink"
+# Рамка DWM: вікно у фокусі (замість [border] color) і без фокусу ("none" — без рамки).
+# active_border = "accent"
+# inactive_border = "line2"
+# Фон вікна (Windows 11 22H2+): "auto" | "none" | "mica" | "acrylic" | "tabbed".
+# backdrop = "mica"
+
+[decor.border]
+# "dwm" — колір системної рамки (як зараз); "overlay" — власна рамка з градієнтом.
+mode = "dwm"
+# width = 2
+# radius = 8
+# active = ["accent", "accent3"]
+# inactive = "line"
+# angle = 45
+# rotate = false
+# rotate_period = 6
+
+[decor.animations]
+# Криві cubic-bezier: назва = [x1, y1, x2, y2]. Вбудовані: default, linear, ease, ease-in, ease-out, ease-in-out.
+curves = { smooth = [0.05, 0.9, 0.1, 1.05] }
+# Переміщення тайлів; ms не задано — [effects] animation_ms.
+move = { curve = "default" }
+# Поява вікна: "none" | "fade" | "pop".
+open = { style = "none", ms = 160 }
+# Перемикання воркспейсу: "none" | "fade" | "slide" | "slidevert".
+workspace = { style = "none", ms = 220, distance = 0.2 }
+
+# Правила: match_exe / match_class / match_title — підрядок без урахування регістру
+# або регулярний вираз із префіксом "re:" (регістр не враховувати — "re:(?i)…").
+# Дії: action ("tile" | "float" | "ignore"), workspace, monitor, size, position,
+# opacity_active, opacity_inactive, no_anim, no_border, no_opacity, fullscreen, decor = { … }.
+# Замість старого match_title = "Picture-in-Picture" (підрядок) — точний збіг:
+[[rules]]
+match_title = "re:^Picture-in-Picture$"
+action = "float"
+# size = "480x270"
+# position = "center"
+# no_opacity = true
+
+# [[rules]]
+# match_exe = "mpv.exe"
+# no_opacity = true
+# no_anim = true
+# decor = { corners = "square", backdrop = "none" }
+
+[keys]
+"alt+m" = "layout toggle"
+"alt+ctrl+m" = "master-count +1"
+"alt+ctrl+shift+m" = "master-count -1"

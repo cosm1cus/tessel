@@ -1,0 +1,171 @@
+//! Список програм для лаунчера і доку: папка «Програми» оболонки (shell:AppsFolder) —
+//! там і класичні ярлики з меню «Пуск», і UWP. Читаємо у фоновому потоці.
+//! Історія запусків — %LOCALAPPDATA%\tessel\launcher-history.json.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+use windows::Win32::System::Com::*;
+use windows::Win32::UI::Shell::*;
+
+use crate::log;
+
+#[derive(Clone, Debug)]
+pub struct App {
+    pub name: String,
+    /// Ім'я розбору в AppsFolder: AUMID для UWP, шлях або {GUID}\шлях для класичних.
+    pub id: String,
+}
+
+impl App {
+    /// Шлях, яким запускати і за яким брати іконку.
+    pub fn target(&self) -> String {
+        format!("shell:AppsFolder\\{}", self.id)
+    }
+}
+
+#[derive(Default)]
+struct Catalog {
+    apps: Vec<App>,
+    loaded: Option<Instant>,
+    loading: bool,
+}
+
+static CATALOG: Mutex<Catalog> = Mutex::new(Catalog { apps: Vec::new(), loaded: None, loading: false });
+
+/// Поточний список (може бути порожнім, поки не завантажився).
+pub fn list() -> Vec<App> {
+    CATALOG.lock().unwrap().apps.clone()
+}
+
+/// Перечитати у фоні, якщо список старший за 60 с. `done` викликається з фонового потоку.
+pub fn refresh(done: impl FnOnce() + Send + 'static) {
+    {
+        let mut c = CATALOG.lock().unwrap();
+        if c.loading || c.loaded.is_some_and(|t| t.elapsed().as_secs() < 60) {
+            return;
+        }
+        c.loading = true;
+    }
+    std::thread::spawn(move || {
+        let t = Instant::now();
+        let apps = unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let r = enumerate();
+            CoUninitialize();
+            r
+        };
+        let n = apps.len();
+        {
+            let mut c = CATALOG.lock().unwrap();
+            if !apps.is_empty() {
+                c.apps = apps;
+            }
+            c.loaded = Some(Instant::now());
+            c.loading = false;
+        }
+        log::info(format!("лаунчер: {n} програм за {} мс", t.elapsed().as_millis()));
+        done();
+    });
+}
+
+fn junk(name: &str) -> bool {
+    let n = name.to_lowercase();
+    ["uninstall", "деінстал", "видалити", "удалить", "readme", "release notes", "documentation", "help", "website"]
+        .iter()
+        .any(|w| n.contains(w))
+}
+
+unsafe fn enumerate() -> Vec<App> {
+    let mut out = vec![];
+    unsafe {
+        let Ok(folder) = SHGetKnownFolderItem::<IShellItem>(&FOLDERID_AppsFolder, KF_FLAG_DEFAULT, None) else {
+            return out;
+        };
+        let Ok(items) = folder.BindToHandler::<_, IEnumShellItems>(None, &BHID_EnumItems) else { return out };
+        loop {
+            let mut buf = [None];
+            let mut n = 0;
+            if items.Next(&mut buf, Some(&mut n)).is_err() || n == 0 {
+                break;
+            }
+            let Some(item) = buf[0].take() else { break };
+            let name = item.GetDisplayName(SIGDN_NORMALDISPLAY).ok().and_then(|p| {
+                let s = p.to_string().ok();
+                CoTaskMemFree(Some(p.0 as _));
+                s
+            });
+            let id = item.GetDisplayName(SIGDN_PARENTRELATIVEPARSING).ok().and_then(|p| {
+                let s = p.to_string().ok();
+                CoTaskMemFree(Some(p.0 as _));
+                s
+            });
+            if let (Some(name), Some(id)) = (name, id) {
+                let low = id.to_lowercase();
+                if junk(&name) || low.ends_with(".url") || low.ends_with(".txt") || low.ends_with(".chm") || low.ends_with(".pdf") || low.starts_with("http")
+                {
+                    continue;
+                }
+                out.push(App { name, id });
+            }
+        }
+    }
+    out.sort_by_key(|a| a.name.to_lowercase());
+    out.dedup_by(|a, b| a.name.eq_ignore_ascii_case(&b.name));
+    out
+}
+
+// ---------- історія ----------
+
+#[derive(Default, Serialize, Deserialize, Clone)]
+pub struct History {
+    /// ключ → (скільки разів, коли востаннє, секунди від 1970)
+    pub runs: HashMap<String, (u32, u64)>,
+}
+
+fn history_path() -> std::path::PathBuf {
+    crate::log::data_dir().join("launcher-history.json")
+}
+
+pub fn load_history() -> Arc<Mutex<History>> {
+    let h = std::fs::read_to_string(history_path()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    Arc::new(Mutex::new(h))
+}
+
+pub fn now_secs() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+impl History {
+    pub fn record(&mut self, key: &str) {
+        let e = self.runs.entry(key.to_string()).or_insert((0, 0));
+        e.0 += 1;
+        e.1 = now_secs();
+        if let Ok(s) = serde_json::to_string(self) {
+            let p = history_path();
+            let tmp = p.with_extension("tmp");
+            if std::fs::write(&tmp, s).is_ok() {
+                let _ = std::fs::rename(&tmp, &p);
+            }
+        }
+    }
+
+    /// Бонус до оцінки: часто й нещодавно запускані — вище.
+    pub fn bonus(&self, key: &str) -> i32 {
+        let Some((n, last)) = self.runs.get(key) else { return 0 };
+        let age_h = now_secs().saturating_sub(*last) / 3600;
+        let freq = ((*n as f32).ln_1p() * 12.0) as i32;
+        let recent = if age_h < 1 {
+            20
+        } else if age_h < 24 {
+            12
+        } else if age_h < 24 * 7 {
+            5
+        } else {
+            0
+        };
+        freq + recent
+    }
+}

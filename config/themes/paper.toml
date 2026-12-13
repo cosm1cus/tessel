@@ -1,0 +1,71 @@
+# Tessel — тема «paper»: світла, «паперова», з синім акцентом.
+# Увімкнути: у config.toml  theme = "paper"
+
+name = "paper"
+extends = "neon"
+
+[colors]
+bg = "#f6f4ef@0.95"
+bg2 = "#ffffff@0.97"
+line = "#1f2328@0.10"
+line2 = "#1f2328@0.22"
+ink = "#1f2328"
+ink_dim = "#57606a"
+ink_faint = "#a0a7b0"
+accent = "#0969da"
+accent2 = "#8250df"
+accent3 = "#bf3989"
+warn = "#9a6700"
+crit = "#cf222e"
+white = "#ffffff"
+black = "#000000"
+panel_top = "#ffffff@0.99"
+panel_bottom = "#f0ede6@0.99"
+
+[gradients]
+# «хром» на світлому фоні — темний графіт
+chrome = [[0.0, "#2b3037"], [0.5, "#57606a"], [1.0, "#1f2328"]]
+accent = [[0.0, "accent@0"], [0.3, "accent"], [0.7, "accent2"], [1.0, "accent2@0"]]
+
+[sizes]
+radius = 6
+cut = 0
+
+[osd]
+bg = "#ffffff"
+current_bg = "accent"
+current_fg = "white"
+busy_fg = "ink"
+empty_fg = "ink_faint"
+border = "line2"
+radius = 10
+cell_radius = 6
+opacity = 0.96
+
+[dock]
+panel = ["bg2", "bg"]
+cut = 0
+radius = 14
+underline = [[0.0, "accent@0"], [0.3, "accent"], [0.7, "accent2"], [1.0, "accent2@0"]]
+hover = "accent@0.10"
+dot = "ink_dim"
+letter_bg = "bg"
+letter_fg = "accent"
+
+[bar]
+cut = 0
+radius = 8
+background = ["bg2", "bg"]
+border = "line2"
+accent = [[0.0, "accent@0"], [0.3, "accent"], [0.7, "accent2"], [1.0, "accent2@0"]]
+accent_alpha = 0.8
+hover = "accent@0.08"
+
+[launcher]
+cut = 0
+radius = 10
+panel = ["panel_top", "panel_bottom"]
+border = "line2"
+selection = "accent@0.10"
+selection_bar = "accent"
+head_line = [[0.0, "accent@0"], [0.5, "accent"], [1.0, "accent2@0"]]

@@ -1,0 +1,70 @@
+# Tessel — тема «nord»: спокійна синьо-сіра (палітра Nord, nordtheme.com).
+# Заокруглені кути замість зрізаних, без неонового світіння.
+# Увімкнути: у config.toml  theme = "nord"
+
+name = "nord"
+extends = "neon"
+
+[colors]
+bg = "#2e3440@0.94"
+bg2 = "#3b4252@0.96"
+line = "#d8dee9@0.12"
+line2 = "#d8dee9@0.24"
+ink = "#eceff4"
+ink_dim = "#a3abba"
+ink_faint = "#5b6579"
+accent = "#88c0d0"            # frost
+accent2 = "#81a1c1"
+accent3 = "#b48ead"           # aurora purple
+warn = "#ebcb8b"
+crit = "#bf616a"
+white = "#eceff4"
+black = "#2e3440"
+panel_top = "#3b4252@0.99"
+panel_bottom = "#2e3440@0.99"
+
+[gradients]
+chrome = ["#eceff4", "#d8dee9", "#e5e9f0"]
+accent = [[0.0, "accent2@0"], [0.35, "accent2"], [0.75, "accent"], [1.0, "accent@0"]]
+
+[sizes]
+radius = 8
+cut = 0
+
+[osd]
+bg = "bg"
+current_bg = "accent2"
+current_fg = "#2e3440"
+busy_fg = "ink"
+empty_fg = "ink_faint"
+border = "line2"
+radius = 12
+cell_radius = 8
+font = { family = "Segoe UI", size = 28, weight = 600 }
+
+[dock]
+panel = ["bg2", "bg"]
+cut = 0
+radius = 12
+underline = [[0.0, "accent2@0"], [0.35, "accent2"], [0.75, "accent"], [1.0, "accent@0"]]
+hover = "accent@0.12"
+letter_fg = "accent"
+
+[bar]
+# м'яка «пігулка» замість зрізаних кутів
+cut = 0
+radius = 10
+background = ["bg2", "bg"]
+border = "line2"
+accent = [[0.0, "accent2@0"], [0.35, "accent2"], [0.75, "accent"], [1.0, "accent@0"]]
+accent_alpha = 0.7
+hover = "accent@0.12"
+
+[launcher]
+cut = 0
+radius = 14
+panel = ["panel_top", "panel_bottom"]
+border = "line2"
+selection = "accent@0.14"
+selection_bar = "accent"
+head_line = [[0.0, "accent2@0"], [0.5, "accent"], [1.0, "accent@0"]]
