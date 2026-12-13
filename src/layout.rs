@@ -1,9 +1,9 @@
-//! Дерево dwindle (як у Hyprland) в арені з батьківськими посиланнями.
-//! Чистий код без Win32 — покритий тестами.
+//! Dwindle tree (as in Hyprland) in an arena with parent links.
+//! Pure code without Win32, covered by tests.
 //!
-//! Проти бага GlazeWM «No common ancestor» (#1186): вузли не живуть окремо від
-//! арени, кожна операція завершується `validate()`, а зламане дерево не валить
-//! програму — його перебудовують зі списку листків.
+//! Guards against the GlazeWM "No common ancestor" bug (#1186): nodes never live outside the
+//! arena, every operation ends with `validate()`, and a broken tree does not crash the
+//! program: it is rebuilt from the list of leaves.
 
 use crate::geom::Rect;
 
@@ -11,9 +11,9 @@ pub type WinId = isize;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Split {
-    /// Діти поруч: ліворуч | праворуч.
+    /// Children side by side: left | right.
     Horizontal,
-    /// Діти одне над одним: зверху / знизу.
+    /// Children stacked: top / bottom.
     Vertical,
 }
 
@@ -28,7 +28,7 @@ pub enum Dir {
 #[derive(Clone, Debug)]
 enum Node {
     Leaf(WinId),
-    /// `pinned` — напрям вибрав користувач (Alt+V); інакше він рахується з форми клітинки.
+    /// `pinned`: the user chose the direction (Alt+V); otherwise it is derived from the cell shape.
     Split {
         split: Split,
         ratio: f32,
@@ -81,11 +81,11 @@ impl Tree {
     }
 
     fn slot(&self, i: usize) -> &Slot {
-        self.slots[i].as_ref().expect("живий вузол")
+        self.slots[i].as_ref().expect("live node")
     }
 
     fn slot_mut(&mut self, i: usize) -> &mut Slot {
-        self.slots[i].as_mut().expect("живий вузол")
+        self.slots[i].as_mut().expect("live node")
     }
 
     fn find_leaf(&self, w: WinId) -> Option<usize> {
@@ -99,7 +99,7 @@ impl Tree {
         self.find_leaf(w).is_some()
     }
 
-    /// Листки в порядку обходу (зліва направо / згори вниз).
+    /// Leaves in traversal order (left to right / top to bottom).
     pub fn leaves(&self) -> Vec<WinId> {
         let mut out = vec![];
         if let Some(r) = self.root {
@@ -119,8 +119,8 @@ impl Tree {
         }
     }
 
-    /// Вставляє вікно, ділячи `target` (або останній листок) по довшій стороні.
-    /// `area` — прямокутник воркспейсу, щоб знати форму цільового листка.
+    /// Inserts a window by splitting `target` (or the last leaf) along its longer side.
+    /// `area` is the workspace rectangle, used to know the shape of the target leaf.
     pub fn insert(&mut self, w: WinId, target: Option<WinId>, area: Rect, default_ratio: f32) {
         if self.contains(w) {
             return;
@@ -133,10 +133,10 @@ impl Tree {
             .and_then(|t| self.find_leaf(t))
             .or_else(|| self.leaves().last().and_then(|l| self.find_leaf(*l)))
             .unwrap_or(root);
-        // форма цільового листка визначає напрям поділу
+        // the shape of the target leaf decides the split direction
         let rects = self.rects_by_slot(area);
         let r = rects.iter().find(|(s, _)| *s == target_slot).map(|(_, r)| *r).unwrap_or(area);
-        // як у Hyprland: ширше за висоту — поруч, інакше (і для квадрата) — одне над одним
+        // as in Hyprland: wider than tall -> side by side, otherwise (and for a square) -> stacked
         let split = if r.w > r.h { Split::Horizontal } else { Split::Vertical };
 
         let parent = self.slot(target_slot).parent;
@@ -149,7 +149,7 @@ impl Tree {
         self.check_or_repair(default_ratio);
     }
 
-    /// Замінює посилання `old` на `new` у батька (або корінь).
+    /// Replaces the parent's link to `old` with `new` (or the root).
     fn replace_child(&mut self, parent: Option<usize>, old: usize, new: usize) {
         match parent {
             None => self.root = Some(new),
@@ -180,7 +180,7 @@ impl Tree {
                             *a
                         }
                     }
-                    Node::Leaf(_) => unreachable!("батько завжди split"),
+                    Node::Leaf(_) => unreachable!("a parent is always a split"),
                 };
                 let grand = self.slot(p).parent;
                 self.slot_mut(sibling).parent = grand;
@@ -192,7 +192,7 @@ impl Tree {
         true
     }
 
-    /// Міняє два вікна місцями (у цьому ж дереві).
+    /// Swaps two windows (within this tree).
     pub fn swap(&mut self, x: WinId, y: WinId) {
         if let (Some(a), Some(b)) = (self.find_leaf(x), self.find_leaf(y)) {
             self.slot_mut(a).node = Node::Leaf(y);
@@ -200,7 +200,7 @@ impl Tree {
         }
     }
 
-    /// Замінює вікно `old` на `new` у тому ж місці дерева.
+    /// Replaces window `old` with `new` at the same place in the tree.
     pub fn replace(&mut self, old: WinId, new: WinId) -> bool {
         if let Some(a) = self.find_leaf(old) {
             self.slot_mut(a).node = Node::Leaf(new);
@@ -210,7 +210,7 @@ impl Tree {
         }
     }
 
-    /// Перемикає напрям поділу батька вікна.
+    /// Toggles the split direction of the window's parent.
     pub fn toggle_split(&mut self, w: WinId) {
         if let Some(leaf) = self.find_leaf(w)
             && let Some(p) = self.slot(leaf).parent
@@ -224,8 +224,8 @@ impl Tree {
         }
     }
 
-    /// Ресайз: Right = ширше, Left = вужче, Down = вище, Up = нижче.
-    /// Рухає найближчу межу відповідної орієнтації.
+    /// Resize: Right = wider, Left = narrower, Down = taller, Up = shorter.
+    /// Moves the nearest border of the matching orientation.
     pub fn resize(&mut self, w: WinId, dir: Dir, step: f32) -> bool {
         let Some(mut cur) = self.find_leaf(w) else { return false };
         let want = match dir {
@@ -247,13 +247,13 @@ impl Tree {
         false
     }
 
-    /// Прямокутники вікон. `inner` — відступ між вікнами.
+    /// Window rectangles. `inner` is the gap between windows.
     pub fn layout(&self, area: Rect, inner: i32) -> Vec<(WinId, Rect)> {
         self.layout_with(area, inner, &Mins::new())
     }
 
-    /// Те саме, але з урахуванням відомих мінімальних розмірів вікон: межа поділу
-    /// зсувається так, щоб обом сторонам вистачило місця (якщо це взагалі можливо).
+    /// Same, but honouring known minimum window sizes: the split border
+    /// shifts so that both sides get enough room (if that is possible at all).
     pub fn layout_with(&self, area: Rect, inner: i32, mins: &Mins) -> Vec<(WinId, Rect)> {
         let mut out = vec![];
         if let Some(r) = self.root {
@@ -276,7 +276,7 @@ impl Tree {
         }
     }
 
-    /// Мінімальний розмір піддерева вздовж осі поділу `axis`.
+    /// Minimum size of a subtree along the split axis `axis`.
     fn min_size(&self, i: usize, axis: Split, gap: i32, mins: &Mins) -> i32 {
         match &self.slot(i).node {
             Node::Leaf(w) => mins.get(w).map(|m| if axis == Split::Horizontal { m.0 } else { m.1 }).unwrap_or(0),
@@ -287,8 +287,8 @@ impl Tree {
         }
     }
 
-    /// Напрям незакріплених поділів — з форми клітинки (як у Hyprland без preserve_split):
-    /// той самий воркспейс на вертикальному моніторі ділиться згори вниз.
+    /// Direction of unpinned splits comes from the cell shape (as in Hyprland without preserve_split):
+    /// the same workspace on a portrait monitor splits top to bottom.
     pub fn reorient(&mut self, area: Rect, gap: i32) {
         if let Some(r) = self.root {
             self.reorient_rec(r, area, gap);
@@ -329,44 +329,44 @@ impl Tree {
         }
     }
 
-    /// Перевіряє інваріанти дерева. Повертає опис першої помилки.
+    /// Checks tree invariants. Returns a description of the first error.
     pub fn validate(&self) -> Result<(), String> {
         let Some(root) = self.root else {
             return if self.slots.iter().any(|s| s.is_some()) {
-                Err("порожній корінь, але є живі вузли".into())
+                Err("empty root, but live nodes exist".into())
             } else {
                 Ok(())
             };
         };
         if self.slot_opt(root).map(|s| s.parent.is_some()).unwrap_or(true) {
-            return Err("корінь мертвий або має батька".into());
+            return Err("root is dead or has a parent".into());
         }
         let mut seen = vec![false; self.slots.len()];
         let mut leaves = std::collections::HashSet::new();
         let mut stack = vec![root];
         while let Some(i) = stack.pop() {
             let Some(s) = self.slot_opt(i) else {
-                return Err(format!("посилання на мертвий вузол {i}"));
+                return Err(format!("link to dead node {i}"));
             };
             if seen[i] {
-                return Err(format!("цикл через вузол {i}"));
+                return Err(format!("cycle through node {i}"));
             }
             seen[i] = true;
             match &s.node {
                 Node::Leaf(w) => {
                     if !leaves.insert(*w) {
-                        return Err(format!("вікно {w} у дереві двічі"));
+                        return Err(format!("window {w} is in the tree twice"));
                     }
                 }
                 Node::Split { a, b, ratio, .. } => {
                     if !(0.0..=1.0).contains(ratio) {
-                        return Err("ratio поза межами".into());
+                        return Err("ratio out of range".into());
                     }
                     for c in [*a, *b] {
                         match self.slot_opt(c) {
                             Some(cs) if cs.parent == Some(i) => stack.push(c),
-                            Some(_) => return Err(format!("вузол {c} має неправильного батька")),
-                            None => return Err(format!("дитина {c} мертва")),
+                            Some(_) => return Err(format!("node {c} has the wrong parent")),
+                            None => return Err(format!("child {c} is dead")),
                         }
                     }
                 }
@@ -375,7 +375,7 @@ impl Tree {
         let live = self.slots.iter().filter(|s| s.is_some()).count();
         let reached = seen.iter().filter(|x| **x).count();
         if live != reached {
-            return Err(format!("{} вузлів від'єднано від дерева", live - reached));
+            return Err(format!("{} nodes detached from the tree", live - reached));
         }
         Ok(())
     }
@@ -384,10 +384,10 @@ impl Tree {
         self.slots.get(i).and_then(|s| s.as_ref())
     }
 
-    /// Перевірка після операції: зламане дерево перебудовується зі списку вікон.
+    /// Post-operation check: a broken tree is rebuilt from the window list.
     fn check_or_repair(&mut self, ratio: f32) {
         if let Err(e) = self.validate() {
-            crate::log::error(format!("дерево зламане ({e}), перебудовую"));
+            crate::log::error(format!("tree is broken ({e}), rebuilding"));
             let wins: Vec<WinId> = self
                 .slots
                 .iter()
@@ -408,10 +408,10 @@ impl Tree {
     }
 }
 
-/// Мінімальні розміри вікон (ширина, висота), дізнані з того, що вікно не стиснулось.
+/// Minimum window sizes (width, height), learned from a window refusing to shrink.
 pub type Mins = std::collections::HashMap<WinId, (i32, i32)>;
 
-/// Поділ із урахуванням мінімумів сторін (`min_a`, `min_b` — уздовж осі поділу).
+/// Split that honours the minimum sizes of both sides (`min_a`, `min_b` along the split axis).
 fn split_rect_min(r: Rect, split: Split, ratio: f32, gap: i32, min_a: i32, min_b: i32) -> (Rect, Rect) {
     if min_a == 0 && min_b == 0 {
         return split_rect(r, split, ratio, gap);
@@ -422,7 +422,7 @@ fn split_rect_min(r: Rect, split: Split, ratio: f32, gap: i32, min_a: i32, min_b
     if min_a + min_b <= total {
         a = a.clamp(min_a, total - min_b);
     } else {
-        // не влазить ніяк — ділимо пропорційно до мінімумів
+        // does not fit at all: split proportionally to the minimums
         a = ((total as i64 * min_a as i64) / (min_a + min_b).max(1) as i64) as i32;
     }
     let ratio = a as f32 / total as f32;
@@ -444,8 +444,8 @@ fn split_rect(r: Rect, split: Split, ratio: f32, gap: i32) -> (Rect, Rect) {
     }
 }
 
-/// Найближчий прямокутник у напрямку `dir` від `from` (геометрично, між моніторами теж).
-/// Перевага — кандидатам, що перекриваються по перпендикулярній осі.
+/// Nearest rectangle in direction `dir` from `from` (geometric, across monitors too).
+/// Candidates that overlap on the perpendicular axis are preferred.
 pub fn neighbor<T: Copy>(from: Rect, dir: Dir, candidates: &[(T, Rect)]) -> Option<T> {
     let (fx, fy) = from.center();
     let mut best: Option<(T, i64)> = None;
@@ -481,14 +481,14 @@ fn overlap_1d(a0: i32, a1: i32, b0: i32, b1: i32) -> i32 {
     (a1.min(b1) - a0.max(b0)).max(0)
 }
 
-/// Розкладка воркспейсу.
+/// Workspace layout.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum LayoutKind {
-    /// Дерево dwindle (як у Hyprland).
+    /// Dwindle tree (as in Hyprland).
     #[default]
     Dwindle,
-    /// Головне вікно (або кілька) + стос решти.
+    /// Master window (or several) + a stack of the rest.
     Master,
 }
 
@@ -509,7 +509,7 @@ impl LayoutKind {
     }
 }
 
-/// Де стоять головні вікна в розкладці master.
+/// Where the master windows sit in the master layout.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Side {
@@ -520,8 +520,8 @@ pub enum Side {
     Bottom,
 }
 
-/// Ділить довжину `len` на `n` частин із проміжками `gap`: (зсув, довжина) кожної.
-/// Остача від ділення дістається останній частині, тож разом — рівно `len`.
+/// Splits length `len` into `n` parts with `gap` gaps: (offset, length) of each.
+/// The division remainder goes to the last part, so the total is exactly `len`.
 fn spans(len: i32, n: usize, gap: i32) -> Vec<(i32, i32)> {
     if n == 0 {
         return vec![];
@@ -539,9 +539,9 @@ fn spans(len: i32, n: usize, gap: i32) -> Vec<(i32, i32)> {
     out
 }
 
-/// Розкладка master: перші `count` вікон — головні (частка `ratio` області з боку `side`),
-/// решта — стосом поруч. Головні між собою і вікна стосу діляться порівну.
-/// Якщо вікон не більше за `count` — вони просто ділять усю область.
+/// Master layout: the first `count` windows are masters (fraction `ratio` of the area on the `side` side),
+/// the rest form a stack next to them. Masters share their part equally, and so do stack windows.
+/// With no more than `count` windows they simply share the whole area.
 pub fn master_layout(wins: &[WinId], area: Rect, gap: i32, ratio: f32, count: usize, side: Side) -> Vec<(WinId, Rect)> {
     let n = wins.len();
     if n == 0 {
@@ -549,7 +549,7 @@ pub fn master_layout(wins: &[WinId], area: Rect, gap: i32, ratio: f32, count: us
     }
     let m = count.max(1).min(n);
     let horizontal = matches!(side, Side::Left | Side::Right);
-    // уздовж осі стосу (перпендикулярно до межі master | стос)
+    // along the stack axis (perpendicular to the master | stack border)
     let stack_axis = |r: Rect, k: usize| -> Vec<Rect> {
         if horizontal {
             spans(r.h, k, gap).into_iter().map(|(o, l)| Rect::new(r.x, r.y + o, r.w, l)).collect()
@@ -600,7 +600,7 @@ mod tests {
     fn dwindle_splits_longer_side() {
         let t = tree_of(3);
         let l = t.layout(AREA, 0);
-        // 1 ліворуч, 2 і 3 праворуч одне над одним
+        // 1 on the left, 2 and 3 stacked on the right
         assert_eq!(l[0], (1, Rect::new(0, 0, 1000, 1000)));
         assert_eq!(l[1], (2, Rect::new(1000, 0, 1000, 500)));
         assert_eq!(l[2], (3, Rect::new(1000, 500, 1000, 500)));
@@ -640,7 +640,7 @@ mod tests {
                 t.validate().unwrap();
             }
         }
-        assert!(t.slots.len() <= 9, "арена не росте: {}", t.slots.len());
+        assert!(t.slots.len() <= 9, "arena does not grow: {}", t.slots.len());
     }
 
     #[test]
@@ -659,15 +659,15 @@ mod tests {
         assert!(t.resize(1, Dir::Right, 0.1));
         let l = t.layout(AREA, 0);
         assert_eq!(l[0].1.w, 1200);
-        assert!(t.resize(2, Dir::Right, 0.1)); // правому — ширше = межа вліво
+        assert!(t.resize(2, Dir::Right, 0.1)); // wider for the right one = border moves left
         let l = t.layout(AREA, 0);
         assert_eq!(l[0].1.w, 1000);
-        assert!(!t.resize(1, Dir::Down, 0.1)); // вертикальних поділів немає
+        assert!(!t.resize(1, Dir::Down, 0.1)); // no vertical splits
         for _ in 0..50 {
             t.resize(1, Dir::Right, 0.1);
         }
         let l = t.layout(AREA, 0);
-        assert_eq!(l[0].1.w, 1800); // обмеження 0.9
+        assert_eq!(l[0].1.w, 1800); // capped at 0.9
     }
 
     #[test]
@@ -681,7 +681,7 @@ mod tests {
     #[test]
     fn repair_rebuilds_broken_tree() {
         let mut t = tree_of(3);
-        // ламаємо батьківське посилання вручну
+        // break a parent link by hand
         let leaf = t.find_leaf(3).unwrap();
         t.slot_mut(leaf).parent = None;
         assert!(t.validate().is_err());
@@ -694,23 +694,23 @@ mod tests {
 
     #[test]
     fn min_sizes_shift_the_border() {
-        // 1 | (2 / (3 | 4)); вікну 4 треба 700 px замість 500
+        // 1 | (2 / (3 | 4)); window 4 needs 700 px instead of 500
         let t = tree_of(4);
         let mut mins = Mins::new();
         mins.insert(4, (700, 0));
         let l = t.layout_with(AREA, 0, &mins);
         assert_eq!(l[3], (4, Rect::new(1300, 500, 700, 500)));
         assert_eq!(l[2].1.w, 300);
-        // 3 і 4 разом потребують 1300 — головна межа зсувається, вікно 1 звужується
+        // 3 and 4 together need 1300: the main border shifts, window 1 gets narrower
         mins.insert(3, (600, 0));
         let l = t.layout_with(AREA, 0, &mins);
         assert_eq!((l[0].1.w, l[2].1.w, l[3].1.w), (700, 600, 700));
-        // не влазить ніяк (1500 + 1300 > 2000) — пропорційно до мінімумів
+        // does not fit at all (1500 + 1300 > 2000): proportionally to the minimums
         mins.insert(1, (1500, 0));
         let l = t.layout_with(AREA, 0, &mins);
         assert_eq!(l[0].1.w + l[2].1.w + l[3].1.w, 2000);
         assert!(l[0].1.w > 1000);
-        // мінімум лівого вікна (1) зсуває головну межу
+        // the left window's (1) minimum shifts the main border
         let mut mins = Mins::new();
         mins.insert(1, (1400, 0));
         let l = t.layout_with(AREA, 0, &mins);
@@ -723,10 +723,10 @@ mod tests {
         let tall = Rect::new(0, 0, 1200, 2000);
         t.reorient(tall, 0);
         let l = t.layout(tall, 0);
-        // на вертикальному: 1 зверху, 2 і 3 знизу поруч
+        // on a portrait monitor: 1 on top, 2 and 3 side by side below
         assert_eq!(l[0].1, Rect::new(0, 0, 1200, 1000));
         assert_eq!(l[1].1, Rect::new(0, 1000, 600, 1000));
-        // закріплений Alt+V напрям не змінюється
+        // a direction pinned with Alt+V does not change
         t.toggle_split(2);
         t.reorient(tall, 0);
         let l = t.layout(tall, 0);
@@ -736,14 +736,14 @@ mod tests {
     #[test]
     fn master_layout_left_and_stack() {
         assert!(master_layout(&[], AREA, 10, 0.5, 1, Side::Left).is_empty());
-        // одне вікно — уся область
+        // one window: the whole area
         assert_eq!(master_layout(&[1], AREA, 10, 0.6, 1, Side::Left), vec![(1, AREA)]);
-        // master ліворуч 60%, стос праворуч двома рядками
+        // master on the left 60%, stack on the right in two rows
         let l = master_layout(&[1, 2, 3], AREA, 10, 0.6, 1, Side::Left);
         assert_eq!(l[0], (1, Rect::new(0, 0, 1194, 1000)));
         assert_eq!(l[1], (2, Rect::new(1204, 0, 796, 495)));
         assert_eq!(l[2], (3, Rect::new(1204, 505, 796, 495)));
-        // без накладань і в межах області
+        // no overlaps and within the area
         for (i, (_, a)) in l.iter().enumerate() {
             assert!(a.x >= 0 && a.y >= 0 && a.right() <= 2000 && a.bottom() <= 1000);
             for (_, b) in &l[i + 1..] {
@@ -762,15 +762,15 @@ mod tests {
         assert_eq!(l[1], (2, Rect::new(0, 250, 2000, 750)));
         let l = master_layout(&[1, 2], AREA, 0, 0.25, 1, Side::Bottom);
         assert_eq!(l[0], (1, Rect::new(0, 750, 2000, 250)));
-        // два головні: ділять ліву частину навпіл по висоті
+        // two masters: split the left part in half by height
         let l = master_layout(&[1, 2, 3], AREA, 0, 0.5, 2, Side::Left);
         assert_eq!(l[0].1, Rect::new(0, 0, 1000, 500));
         assert_eq!(l[1].1, Rect::new(0, 500, 1000, 500));
         assert_eq!(l[2].1, Rect::new(1000, 0, 1000, 1000));
-        // головних більше, ніж вікон — усі ділять область
+        // more masters than windows: they all share the area
         let l = master_layout(&[1, 2], AREA, 0, 0.5, 5, Side::Left);
         assert_eq!(l[1].1, Rect::new(0, 500, 2000, 500));
-        // остача від ділення — останньому
+        // the division remainder goes to the last one
         assert_eq!(spans(100, 3, 0), vec![(0, 33), (33, 33), (66, 34)]);
         assert_eq!(LayoutKind::parse("Master"), Some(LayoutKind::Master));
         assert_eq!(LayoutKind::parse("grid"), None);
@@ -782,7 +782,7 @@ mod tests {
             (1, Rect::new(0, 0, 100, 100)),
             (2, Rect::new(100, 0, 100, 50)),
             (3, Rect::new(100, 50, 100, 50)),
-            (4, Rect::new(-500, 900, 100, 100)), // інший монітор, без перекриття
+            (4, Rect::new(-500, 900, 100, 100)), // other monitor, no overlap
         ];
         assert_eq!(neighbor(c[0].1, Dir::Right, &c), Some(2));
         assert_eq!(neighbor(c[2].1, Dir::Left, &c), Some(1));

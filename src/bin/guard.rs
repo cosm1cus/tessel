@@ -1,8 +1,8 @@
-//! Охоронець: чекає на завершення ядра і, якщо воно впало, повертає сховані вікна і таскбар.
-//! Тест 1: вікна, сховані через SetCloak, лишаються схованими після смерті процесу.
+//! Guard: waits for the core to exit and, if it crashed, brings back hidden windows and the taskbar.
+//! Test 1: windows hidden via SetCloak stay hidden after the process dies.
 //!
-//! tessel-guard.exe <pid>      — стежити за ядром
-//! tessel-guard.exe --restore  — аварійно повернути все з журналу зараз
+//! tessel-guard.exe <pid>      — watch the core
+//! tessel-guard.exe --restore  — emergency-restore everything from the journal now
 
 #![windows_subsystem = "windows"]
 
@@ -14,20 +14,20 @@ use tessel::{cloak, log, recovery};
 
 fn restore_now(expect_pid: Option<u32>) {
     let Some(mut data) = Journal::read() else {
-        log::info("журналу немає — нічого відновлювати");
+        log::info("no journal — nothing to restore");
         return;
     };
     if let Some(pid) = expect_pid
         && data.pid != pid
     {
-        log::info(format!("журнал належить іншому запуску (pid {}), не чіпаю", data.pid));
+        log::info(format!("journal belongs to another run (pid {}), leaving it alone", data.pid));
         return;
     }
     if data.clean {
-        log::info("ядро завершилось штатно");
+        log::info("core exited cleanly");
         return;
     }
-    log::warn(format!("ядро (pid {}) завершилось аварійно — відновлюю", data.pid));
+    log::warn(format!("core (pid {}) crashed — restoring", data.pid));
     recovery::restore(&data);
     data.cloaked.clear();
     data.taskbar_hidden = false;
@@ -46,17 +46,17 @@ fn main() {
         return;
     }
     let Ok(pid) = arg.parse::<u32>() else {
-        log::error("використання: tessel-guard.exe <pid> | --restore");
+        log::error("usage: tessel-guard.exe <pid> | --restore");
         return;
     };
     unsafe {
         match OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
             Ok(h) => {
-                log::info(format!("стежу за ядром pid {pid}"));
+                log::info(format!("watching core pid {pid}"));
                 WaitForSingleObject(h, INFINITE);
                 let _ = CloseHandle(h);
             }
-            Err(e) => log::warn(format!("не вдалося відкрити процес {pid}: {e} — перевіряю журнал одразу")),
+            Err(e) => log::warn(format!("failed to open process {pid}: {e} — checking the journal right away")),
         }
     }
     restore_now(Some(pid));

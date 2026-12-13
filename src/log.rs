@@ -1,4 +1,4 @@
-//! Простий лог у файл %LOCALAPPDATA%\tessel\tessel.log (обрізається при старті, якщо > 4 МБ).
+//! Simple file log at %LOCALAPPDATA%\tessel\tessel.log (truncated at startup if > 4 MB).
 
 use std::fs::{File, OpenOptions};
 use std::io::Write;
@@ -22,7 +22,7 @@ pub fn init(name: &str) {
     if let Ok(f) = OpenOptions::new().create(true).append(true).open(&path) {
         *FILE.lock().unwrap() = Some(f);
     }
-    info(format!("===== старт {name} {} =====", env!("CARGO_PKG_VERSION")));
+    info(format!("===== start {name} {} =====", env!("CARGO_PKG_VERSION")));
 }
 
 fn stamp() -> String {

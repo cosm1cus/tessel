@@ -1,7 +1,7 @@
-//! Підказка при перемиканні воркспейсу: рядок 1–9 по центру монітора на ~0,7 с.
-//! Поточний — підсвічений, зайняті — світлі, порожні — тьмяні. Вікно живе в потоці подій
-//! (там черга повідомлень), ніколи не бере фокус і пропускає мишу крізь себе.
-//! Вигляд — секція `[osd]` теми (`OsdStyle`); типові значення — старий вигляд один в один.
+//! Workspace OSD shown on workspace switch: a 1–9 row centered on the monitor for ~0.7 s.
+//! The current one is highlighted, occupied ones are light, empty ones are dim. The window lives
+//! on the event thread (it has the message queue), never takes focus and lets the mouse pass through.
+//! Its look is the theme's `[osd]` section (`OsdStyle`); the defaults reproduce the old look exactly.
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicIsize, Ordering};
@@ -25,50 +25,50 @@ const TIMER_HIDE: usize = 1;
 const TIMER_FADE: usize = 2;
 const ALPHA: u8 = 235;
 static FADE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-/// Крок згасання, мс.
+/// Fade step, ms.
 const FADE_TICK: u32 = 16;
 
-/// Стиль підказки воркспейсів: секція `[osd]` теми / `[style.osd]` конфігу.
-/// Підказку малює ядро через GDI: шрифт має бути встановлений у систему, а прозорість
-/// кольорів (крім `bg`) змішується з фоном.
+/// Workspace OSD style: the theme's `[osd]` section / the config's `[style.osd]`.
+/// The OSD is drawn by the core with GDI: the font must be installed system-wide, and the alpha
+/// of colors (except `bg`) is blended with the background.
 #[derive(Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct OsdStyle {
-    /// false — підказку не показувати.
+    /// false: don't show the OSD.
     pub enabled: bool,
     pub bg: ColorRef,
-    /// Плитка поточного воркспейсу і її цифра.
+    /// Tile of the current workspace and its digit.
     pub current_bg: ColorRef,
     pub current_fg: ColorRef,
-    /// Цифри воркспейсів з вікнами і порожніх.
+    /// Digits of workspaces with windows and of empty ones.
     pub busy_fg: ColorRef,
     pub empty_fg: ColorRef,
-    /// Рамка навколо підказки (немає — без рамки).
+    /// Border around the OSD (none means no border).
     pub border: Option<ColorRef>,
     pub border_width: f32,
     pub font: FontSpec,
-    /// Непрозорість усього вікна, 0…1.
+    /// Opacity of the whole window, 0…1.
     pub opacity: f32,
-    /// Скільки показувати до згасання, мс.
+    /// How long to show it before fading, ms.
     pub duration_ms: u32,
-    /// Тривалість згасання, мс.
+    /// Fade duration, ms.
     pub fade_ms: u32,
-    /// "center", "top" або "bottom".
+    /// "center", "top" or "bottom".
     pub position: String,
-    /// Відступ від краю монітора для top / bottom, px при 100%.
+    /// Offset from the monitor edge for top / bottom, px at 100%.
     pub margin: f32,
-    /// Ширина клітинки одного воркспейсу, висота підказки і поля, px при 100%.
+    /// Width of one workspace cell, OSD height and padding, px at 100%.
     pub cell: f32,
     pub height: f32,
     pub padding: f32,
-    /// Заокруглення кутів вікна і плитки поточного воркспейсу, px при 100%.
+    /// Corner radius of the window and the current workspace tile, px at 100%.
     pub radius: f32,
     pub cell_radius: f32,
-    /// "arabic" (1…9) або "roman" (I…IX).
+    /// "arabic" (1…9) or "roman" (I…IX).
     pub numerals: String,
-    /// Світіння за поточним воркспейсом.
+    /// Glow behind the current workspace.
     pub current_glow: Option<ColorRef>,
-    /// XMB-хвиля на тлі і рамка з ромбами (як у `[bar]`).
+    /// XMB wave in the background and a border with diamonds (as in `[bar]`).
     pub wave: Option<ornament::Wave>,
     pub frame: Option<ornament::Frame>,
 }
@@ -103,7 +103,7 @@ impl Default for OsdStyle {
     }
 }
 
-/// Стиль, перетворений для GDI (кольори COLORREF, розміри в px при 100%).
+/// Style converted for GDI (COLORREF colors, sizes in px at 100%).
 #[derive(Clone, Debug)]
 struct Look {
     enabled: bool,
@@ -131,7 +131,7 @@ struct Look {
     frame: Option<ornament::FrameR>,
 }
 
-/// Колір поверх непрозорого фону (GDI не знає альфи).
+/// Color over an opaque background (GDI has no alpha).
 fn over(c: Rgba, bg: Rgba) -> u32 {
     let mix = |a: f32, b: f32| a * c.a + b * (1.0 - c.a);
     Rgba { r: mix(c.r, bg.r), g: mix(c.g, bg.g), b: mix(c.b, bg.b), a: 1.0 }.colorref()
@@ -144,7 +144,7 @@ impl Look {
         let col = |c: &ColorRef| over(t.resolve(c), bg);
         let pos = st.position.trim().to_lowercase();
         if !["center", "top", "bottom"].contains(&pos.as_str()) {
-            crate::log::warn(format!("тема: [osd] position = «{}» — є center, top, bottom", st.position));
+            crate::log::warn(format!("theme: [osd] position = \"{}\": expected center, top or bottom", st.position));
         }
         let fin = |v: f32, d: f32, lo: f32, hi: f32| if v.is_finite() { v.clamp(lo, hi) } else { d };
         let d = OsdStyle::default();
@@ -185,12 +185,12 @@ struct OsdState {
     look: Look,
 }
 
-/// px при 100% → фізичні px (як раніше: ціле, відкидаючи дробову частину).
+/// px at 100% → physical px (as before: integer, fractional part dropped).
 fn scaled(v: f32, dpi: u32) -> i32 {
     (v * dpi as f32 / 96.0) as i32
 }
 
-/// Прямокутник підказки на моніторі.
+/// OSD rectangle on the monitor.
 fn place(look: &Look, mon: Rect, dpi: u32) -> (i32, i32, i32, i32) {
     let s = |v: f32| scaled(v, dpi);
     let (w, ht) = (s(9.0 * look.cell + 2.0 * look.padding), s(look.height));
@@ -204,10 +204,10 @@ fn place(look: &Look, mon: Rect, dpi: u32) -> (i32, i32, i32, i32) {
     (x, y, w, ht)
 }
 
-/// Створює вікно підказки. Викликати в потоці з чергою повідомлень (потік подій).
+/// Creates the OSD window. Call on a thread with a message queue (the event thread).
 pub fn init(hinst: HINSTANCE) {
     unsafe {
-        // WIC у Gfx потребує COM у цьому потоці
+        // WIC in Gfx needs COM on this thread
         let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
         let class = w!("TesselOsd");
         let wc = WNDCLASSEXW {
@@ -238,7 +238,7 @@ pub fn init(hinst: HINSTANCE) {
     }
 }
 
-/// Показати підказку на моніторі `mon` (викликається з будь-якого потоку).
+/// Show the OSD on monitor `mon` (callable from any thread).
 pub fn show(current: usize, busy: Vec<bool>, mon: Rect, dpi: u32) {
     let h = HWND_OSD.load(Ordering::SeqCst);
     if h == 0 {
@@ -255,11 +255,11 @@ pub fn show(current: usize, busy: Vec<bool>, mon: Rect, dpi: u32) {
 }
 
 thread_local! {
-    /// Direct2D для підказки — у потоці її вікна.
+    /// Direct2D for the OSD lives on its window's thread.
     static GFX: std::cell::RefCell<Option<(Gfx, Option<Surface>)>> = const { std::cell::RefCell::new(None) };
 }
 
-/// Намалювати підказку і показати з непрозорістю `alpha`.
+/// Draw the OSD and show it with opacity `alpha`.
 fn render(h: HWND, st: &OsdState, alpha: u8) {
     let (x, y, w, ht) = place(&st.look, st.mon, st.dpi);
     GFX.with(|cell| {
@@ -268,7 +268,7 @@ fn render(h: HWND, st: &OsdState, alpha: u8) {
             match Gfx::new() {
                 Ok(g) => *cell = Some((g, None)),
                 Err(e) => {
-                    crate::log::warn(format!("підказка воркспейсів: Direct2D недоступний: {e}"));
+                    crate::log::warn(format!("workspace OSD: Direct2D unavailable: {e}"));
                     return;
                 }
             }
@@ -287,7 +287,7 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
         match m {
             WM_OSD_SHOW => {
                 let Some(st) = STATE.lock().unwrap().clone() else { return LRESULT(0) };
-                // повторний показ під час згасання — знову повна яскравість
+                // shown again while fading: back to full brightness
                 let _ = KillTimer(Some(h), TIMER_FADE);
                 FADE.store(0, std::sync::atomic::Ordering::Relaxed);
                 render(h, &st, st.look.alpha);
@@ -306,7 +306,7 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
                     return LRESULT(0);
                 };
                 let (alpha, steps) = (st.look.alpha, st.look.fade_steps);
-                // згасання (типово за ~150 мс)
+                // fading (~150 ms by default)
                 let step = FADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
                 if step >= steps {
                     let _ = KillTimer(Some(h), TIMER_FADE);
@@ -322,7 +322,7 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
     }
 }
 
-/// COLORREF (уже змішаний з фоном) → непрозорий колір Direct2D.
+/// COLORREF (already blended with the background) → opaque Direct2D color.
 fn cref(c: u32) -> Color {
     Color((c & 0xff) as f32 / 255.0, ((c >> 8) & 0xff) as f32 / 255.0, ((c >> 16) & 0xff) as f32 / 255.0, 1.0)
 }
@@ -343,7 +343,7 @@ fn paint(c: &mut Canvas, st: &OsdState, w: f32, h: f32) {
         ornament::wave(c, wv, full, k);
         c.pop_clip();
     }
-    // розмір шрифту в стилі — висота рядка, як у GDI; DirectWrite хоче кегль
+    // the style's font size is the line height, as in GDI; DirectWrite wants the em size
     let font = Font::from_spec(&FontSpec { size: lk.font.size * 0.75, ..lk.font.clone() }, k);
     let cell = s(lk.cell);
     let pad = s(lk.padding);
@@ -397,7 +397,7 @@ mod tests {
         assert_eq!(lk.border, None);
         assert_eq!((lk.font.family.as_str(), lk.font.size, lk.font.weight, lk.font.italic), ("Segoe UI", 30.0, 600, false));
         assert_eq!((lk.alpha, lk.duration_ms, lk.fade_steps), (ALPHA, 700, 9));
-        // старі формули: s(30) і s(9 * 48 + 24) з цілочисельним діленням
+        // old formulas: s(30) and s(9 * 48 + 24) with integer division
         for dpi in [96, 120, 144, 168, 192] {
             assert_eq!(scaled(lk.font.size, dpi), 30 * dpi as i32 / 96);
             let mon = Rect::new(-1920, 0, 1920, 1080);
@@ -418,7 +418,7 @@ mod tests {
         .unwrap();
         let lk = Look::from_theme(&t);
         assert_eq!(lk.current_bg, 0xffe97f);
-        // половина білого поверх чорного
+        // half white over black
         assert_eq!(lk.busy_fg, 0x808080);
         assert!(lk.border.is_some());
         assert_eq!((lk.alpha, lk.fade_steps), (255, 1));

@@ -1,10 +1,10 @@
-//! Бар зверху кожного монітора (стиль Cyber Y2K зі старого райсу: чорне скло,
-//! HUD-кутики, хромований курсив, крижаний акцент). Резервує місце як AppBar,
-//! тож розгорнуті вікна і тайлінг його не перекривають.
+//! A bar at the top of every monitor (the Cyber Y2K style from the old rice: black glass,
+//! HUD corners, chrome italics, icy accent). Reserves its space as an AppBar,
+//! so maximized windows and tiling never cover it.
 //!
-//! Бар складається з модулів (`[bar] left / center / right`, див. `modules`), а весь
-//! вигляд — зі стилю `[bar]` теми (+ `[style.bar]` з конфігу). Типові значення
-//! відтворюють попередній бар піксель у піксель.
+//! The bar is built from modules (`[bar] left / center / right`, see `modules`), and its whole
+//! look comes from the theme's `[bar]` style (+ `[style.bar]` from the config). The defaults
+//! reproduce the previous bar pixel for pixel.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -28,7 +28,7 @@ use crate::win::{self, val};
 
 pub const WM_APPBAR: u32 = WM_APP + 2;
 
-/// Висота смуги бару при 100% з типовим стилем (див. `BarStyle::strip`).
+/// Height of the bar strip at 100% with the default style (see `BarStyle::strip`).
 pub const HEIGHT: f32 = 40.0;
 
 pub mod pal {
@@ -57,17 +57,17 @@ pub mod pal {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Hit {
-    /// Модуль (індекс у розкладці бару).
+    /// Module (index in the bar layout).
     Module(usize),
-    /// Воркспейс `n` у модулі воркспейсів (індекс модуля, n).
+    /// Workspace `n` in the workspaces module (module index, n).
     Cell(usize, usize),
-    /// Іконка трею (індекс у списку кадру).
+    /// Tray icon (index in the frame's list).
     Tray(usize),
-    /// «⌃» — показати/сховати решту іконок трею.
+    /// "⌃" — show/hide the rest of the tray icons.
     TrayMore,
 }
 
-/// Іконка трею для малювання.
+/// A tray icon to draw.
 #[derive(Clone)]
 pub struct TrayView {
     pub key: super::tray::Key,
@@ -83,16 +83,16 @@ enum Sec {
     Right,
 }
 
-/// Модуль у розкладці цього бару.
+/// A module in this bar's layout.
 struct Item {
     name: String,
     kind: Kind,
     sec: Sec,
-    /// Типове для типу + конфіг (поведінка).
+    /// Defaults for the type + config (behaviour).
     cfg: ModCfg,
-    /// Вигляд з конфігу (накладається поверх теми).
+    /// Look from the config (applied on top of the theme).
     user_look: Look,
-    /// Типове → тема → конфіг (перераховується, коли міняється тема).
+    /// Defaults → theme → config (recomputed when the theme changes).
     look: Look,
 }
 
@@ -123,12 +123,12 @@ enum Body {
 #[derive(Clone, PartialEq)]
 struct View {
     body: Body,
-    /// Вигляд з урахуванням станів.
+    /// Look with states applied.
     look: Look,
     tip: String,
 }
 
-/// Дані для одного кадру — порівнюємо, щоб не перемальовувати без змін.
+/// Data for one frame — compared so we don't repaint when nothing changed.
 #[derive(Clone, PartialEq, Default)]
 struct Model {
     w: i32,
@@ -146,7 +146,7 @@ struct Model {
 pub struct Bar {
     pub hwnd: HWND,
     pub mon: MonitorInfo,
-    /// Windows повідомила про повноекранний застосунок (ABN_FULLSCREENAPP).
+    /// Windows reported a fullscreen app (ABN_FULLSCREENAPP).
     pub rude: bool,
     s: f32,
     w: i32,
@@ -157,13 +157,13 @@ pub struct Bar {
     last: Option<Model>,
     appbar: bool,
     pub hidden: bool,
-    /// Розгорнуті сховані іконки трею.
+    /// Hidden tray icons are expanded.
     pub tray_open: bool,
-    /// Ключі іконок трею з останнього кадру (Hit::Tray(i) → ключ).
+    /// Tray icon keys from the last frame (Hit::Tray(i) → key).
     pub tray_keys: Vec<super::tray::Key>,
     items: Vec<Item>,
     style: BarStyle,
-    /// Тема, з якої взято `style` і `Item::look` (тримаємо, щоб порівнювати за вказівником).
+    /// Theme that `style` and `Item::look` were taken from (kept to compare by pointer).
     theme: Option<Arc<Theme>>,
     bottom: bool,
     exclusive: bool,
@@ -189,7 +189,7 @@ fn build_items(cfg: &BarCfg, l: &Layout) -> Vec<Item> {
                     user_look: cfg.module_cfg(name).map(|u| u.look.clone()).unwrap_or_default(),
                     look: Look::default(),
                 }),
-                None => crate::log::warn(format!("бар: невідомий модуль «{name}» — пропускаю")),
+                None => crate::log::warn(format!("bar: unknown module \"{name}\" — skipping")),
             }
         }
     }
@@ -231,7 +231,7 @@ impl Bar {
         Some(b)
     }
 
-    /// Стиль і вигляд модулів — заново, якщо тема змінилась.
+    /// Style and module looks — recomputed if the theme changed.
     fn refresh_looks(&mut self, t: &Arc<Theme>) {
         if self.theme.as_ref().is_some_and(|o| Arc::ptr_eq(o, t)) {
             return;
@@ -240,7 +240,7 @@ impl Bar {
         self.style = BarStyle::of(t);
         for it in &mut self.items {
             let mut l = modules::base(it.kind).look;
-            // спільні стани теми — поверх вбудованих, але під модульними з теми й конфігу
+            // shared theme states — above the built-in ones, but below per-module ones from the theme and config
             l.over(&Look { state: self.style.state.clone(), ..Default::default() });
             if let Some(x) = self.style.module.get(it.kind.key()) {
                 l.over(x);
@@ -255,7 +255,7 @@ impl Bar {
         }
     }
 
-    /// Висота / край / резервування змінились у стилі — перебудувати вікно.
+    /// Height / edge / reservation changed in the style — rebuild the window.
     fn ensure_geometry(&mut self, g: &Gfx) {
         let h = (self.style.strip() * self.s).round() as i32;
         let (bottom, excl) = (self.style.bottom(), self.style.exclusive);
@@ -270,7 +270,7 @@ impl Bar {
         self.register_appbar();
     }
 
-    /// Верх смуги бару на екрані.
+    /// Top of the bar strip on screen.
     fn top(&self) -> i32 {
         if self.bottom { self.mon.rect.y + self.mon.rect.h - self.h } else { self.mon.rect.y }
     }
@@ -307,7 +307,7 @@ impl Bar {
         }
     }
 
-    /// Попросити в Провідника смугу біля краю монітора і стати туди.
+    /// Ask Explorer for a strip at the monitor edge and move there.
     pub fn reposition(&mut self) {
         let mut d = self.appbar_data();
         unsafe {
@@ -361,12 +361,12 @@ impl Bar {
         self.hits.iter().find(|(r, _)| r.contains(x, y)).map(|(_, h)| *h)
     }
 
-    /// Номер цього монітора в стані ядра (1…).
+    /// This monitor's number in the core state (1…).
     pub fn core_index(&self, st: &State) -> Option<usize> {
         st.monitors.iter().position(|m| m.device == self.mon.device).map(|i| i + 1)
     }
 
-    /// Дія для кліку в точці вікна.
+    /// Action for a click at a point in the window.
     pub fn click(&self, x: i32, y: i32, b: Button) -> Action {
         let Some(hit) = self.hit(x, y) else { return Action::None };
         match hit {
@@ -390,7 +390,7 @@ impl Bar {
         }
     }
 
-    /// Дія для колеса в точці вікна.
+    /// Action for the wheel at a point in the window.
     pub fn wheel(&self, x: i32, y: i32, up: bool) -> Action {
         match self.hit(x, y) {
             Some(hit @ (Hit::Module(i) | Hit::Cell(i, _))) => {
@@ -410,7 +410,7 @@ impl Bar {
         };
         let a = modules::action(&s, it.cfg.step.unwrap_or(2));
         if it.kind == Kind::Custom {
-            // як у waybar: після дії скрипт модуля перезапускається
+            // like waybar: the module's script is restarted after an action
             match a {
                 Action::Shell(c, _) => return Action::Shell(c, Some(it.name.clone())),
                 Action::None => {}
@@ -434,7 +434,7 @@ impl Bar {
                 self.view(it, st, cur, sys, tray, store)
             })
             .collect();
-        // під мишею іконка трею чи модуль з підказкою — у центрі підказка
+        // a tray icon or a module with a tooltip under the mouse — tooltip at its center
         let tip = match self.hover {
             Some(Hit::Tray(i)) => tray.get(i).map(|t| t.tip.lines().next().unwrap_or("").to_string()),
             Some(Hit::Module(i) | Hit::Cell(i, _)) => {
@@ -466,7 +466,7 @@ impl Bar {
         }
     }
 
-    /// Дані одного модуля для кадру.
+    /// One module's data for the frame.
     fn view(&self, it: &Item, st: &State, cur: usize, sys: &Snapshot, tray: &[TrayView], store: &Store) -> View {
         let hidden = || View { body: Body::Hidden, look: Look::default(), tip: String::new() };
         let simple = |body: Body, classes: &[String]| {
@@ -689,7 +689,7 @@ impl Bar {
                 data_tip = o.tooltip.clone();
             }
         }
-        // ---- текстовий модуль ----
+        // ---- text module ----
         if let (Some(states), Some(p)) = (&it.cfg.states, pct)
             && let Some(c) = modules::state_for(states, p, inverse)
         {
@@ -719,7 +719,7 @@ impl Bar {
         View { body: Body::Text { label, icon, value, meter }, look, tip }
     }
 
-    /// Перемалювати, якщо щось змінилось (або `force`).
+    /// Repaint if anything changed (or `force`).
     #[allow(clippy::too_many_arguments)]
     pub fn render(
         &mut self,
@@ -779,9 +779,9 @@ impl Bar {
     }
 }
 
-// ---------- малювання ----------
+// ---------- drawing ----------
 
-/// Усе, що потрібно для малювання кадру.
+/// Everything needed to draw a frame.
 struct Frame<'a> {
     m: &'a Model,
     items: &'a [Item],
@@ -809,7 +809,7 @@ impl Frame<'_> {
         self.t.fill(f).into_iter().map(|(p, c)| (p, c.into())).collect()
     }
 
-    /// Заливка тексту: `fill` (градієнт) або `color`.
+    /// Text fill: `fill` (gradient) or `color`.
     fn ink(&self, l: &Look) -> Vec<(f32, Color)> {
         match &l.fill {
             Some(f) => self.stops(f),
@@ -858,7 +858,7 @@ thread_local! {
     static PNGS: RefCell<HashMap<String, Option<IWICBitmapSource>>> = RefCell::new(HashMap::new());
 }
 
-/// PNG-іконка з диска (кеш до перебудови барів).
+/// PNG icon from disk (cached until the bars are rebuilt).
 fn png(g: &Gfx, path: &str) -> Option<IWICBitmapSource> {
     if let Some(v) = PNGS.with(|p| p.borrow().get(path).cloned()) {
         return v;
@@ -884,7 +884,7 @@ fn png(g: &Gfx, path: &str) -> Option<IWICBitmapSource> {
             )?;
             g.wic.CreateBitmapFromSource(&conv, WICBitmapCacheOnLoad)?.cast()
         })()
-        .map_err(|e| crate::log::warn(format!("бар: іконка «{path}» не завантажилась: {e}")))
+        .map_err(|e| crate::log::warn(format!("bar: icon \"{path}\" failed to load: {e}")))
         .ok()
     };
     PNGS.with(|p| p.borrow_mut().insert(path.to_string(), v.clone()));
@@ -902,7 +902,7 @@ fn brackets(c: &mut gfx::Canvas, r: RectF, len: f32, col: Color, s: f32) {
     c.line(x0, y1, x0 + len * 0.6, y1, t, col.alpha(0.5));
 }
 
-/// Світіння за блоком `r`: еліпс у `size` разів ширший і трохи вищий за блок.
+/// Glow behind block `r`: an ellipse `size` times wider and slightly taller than the block.
 fn glow(c: &mut gfx::Canvas, r: RectF, col: Color, size: f32) {
     let (w, h) = (r.w * size.max(0.1) * 1.25, r.h * size.max(0.1) * 1.1);
     c.glow(RectF::new(r.x + (r.w - w) / 2.0, r.y + (r.h - h) / 2.0, w, h), col);
@@ -914,7 +914,7 @@ fn meter(c: &mut gfx::Canvas, r: RectF, frac: f32, stops: &[(f32, Color)], track
     c.fill_round(f, r.h / 2.0, paint(stops, false));
 }
 
-/// Іконка: гліф шрифтом іконок або PNG, по центру прямокутника.
+/// Icon: an icon-font glyph or a PNG, centered in the rectangle.
 fn draw_icon(c: &mut gfx::Canvas, icon: &Icon, r: RectF, font: &Font, col: Color) {
     match icon {
         Icon::Glyph(gl) => c.text(gl, font, r, Paint::Solid(col), Align::Center),
@@ -927,12 +927,12 @@ fn draw_icon(c: &mut gfx::Canvas, icon: &Icon, r: RectF, font: &Font, col: Color
     }
 }
 
-/// Внутрішні відступи модуля (px при 100%).
+/// Module padding (px at 100%).
 fn pad(l: &Look) -> (f32, f32) {
     l.padding.map(|p| p.lr()).unwrap_or((0.0, 0.0))
 }
 
-/// Ширина модуля в px (заголовок — без обмеження `max_width`, його стискає `draw`).
+/// Module width in px (title — without the `max_width` limit, `draw` shrinks it).
 fn width(c: &gfx::Canvas, f: &Frame, i: usize) -> f32 {
     let v = &f.m.views[i];
     let l = &v.look;
@@ -995,7 +995,7 @@ fn cell_width(c: &gfx::Canvas, f: &Frame, cl: &Cell) -> f32 {
 
 const BARCODE: [f32; 14] = [1.0, 2.0, 1.0, 1.0, 3.0, 1.0, 2.0, 1.0, 1.0, 2.0, 1.0, 3.0, 1.0, 1.0];
 
-/// (скільки іконок трею видно, чи є «⌃»)
+/// (how many tray icons are visible, whether there is a "⌃")
 fn tray_count(f: &Frame) -> (usize, bool) {
     let overflow = f.tray.len() > f.m.tray_max.max(1);
     let n = if overflow && !f.m.tray_open { f.m.tray_max.max(1) } else { f.tray.len() };
@@ -1030,7 +1030,7 @@ fn draw(c: &mut gfx::Canvas, f: &Frame, hits: &mut Vec<(RectF, Hit)>) {
     if let Some(fr) = &st.frame {
         super::ornament::frame(c, &fr.resolve(f.t), panel, s);
     }
-    // шлейф уздовж краю (на активному моніторі яскравіший)
+    // trail along the edge (brighter on the active monitor)
     let edge = st.accent_edge.trim().to_ascii_lowercase();
     if edge != "none" && st.accent_height > 0.0 {
         let a = if f.m.focused_mon { st.accent_alpha } else { st.accent_alpha_unfocused };
@@ -1054,7 +1054,7 @@ fn draw(c: &mut gfx::Canvas, f: &Frame, hits: &mut Vec<(RectF, Hit)>) {
     let idx =
         |sec: Sec| -> Vec<usize> { (0..f.items.len()).filter(|&i| f.items[i].sec == sec && visible(i)).collect() };
 
-    // ---- зліва направо ----
+    // ---- left to right ----
     let mut x = x0 + px(pad_l);
     for i in idx(Sec::Left) {
         let (a, b) = margin(i);
@@ -1065,7 +1065,7 @@ fn draw(c: &mut gfx::Canvas, f: &Frame, hits: &mut Vec<(RectF, Hit)>) {
     }
     let left_end = x + px(st.section_gap);
 
-    // ---- справа наліво; модулі з priority ховаються, коли бракує місця ----
+    // ---- right to left; modules with priority hide when space runs out ----
     let mut rx = x1 - px(pad_r);
     let right = idx(Sec::Right);
     let mut keep: Option<HashSet<usize>> = None;
@@ -1101,7 +1101,7 @@ fn draw(c: &mut gfx::Canvas, f: &Frame, hits: &mut Vec<(RectF, Hit)>) {
     }
     let right_start = rx;
 
-    // ---- по центру (заголовок стискається, щоб не налізти на бічні групи) ----
+    // ---- centered (the title shrinks so it doesn't overlap the side groups) ----
     let gap = px(st.center_gap);
     let avail = (right_start - left_end - 2.0 * gap).max(0.0);
     let mut center: Vec<(usize, f32)> = idx(Sec::Center).into_iter().map(|i| (i, width(c, f, i))).collect();
@@ -1165,7 +1165,7 @@ fn draw_module(c: &mut gfx::Canvas, f: &Frame, i: usize, r: RectF, cy: f32, hits
     let l = &v.look;
     let s = f.s;
     let px = |x: f32| x * s;
-    // прикраси (штрихкод, роздільник, відступ) без дій і підказки не реагують на мишу
+    // decorations (barcode, separator, spacer) with no actions and no tooltip ignore the mouse
     let decor = matches!(v.body, Body::Barcode | Body::Spacer | Body::Separator) && !interactive(&f.items[i].cfg);
     let hovered = f.m.hover == Some(Hit::Module(i)) && !decor;
     let plain_hover = !matches!(v.body, Body::Title { .. } | Body::Workspaces(_) | Body::Tray | Body::Spacer);
@@ -1430,14 +1430,14 @@ fn draw_module(c: &mut gfx::Canvas, f: &Frame, i: usize, r: RectF, cy: f32, hits
     }
 }
 
-/// Чи модуль щось робить по кліку / колесу або має підказку.
+/// Whether the module does something on click / wheel or has a tooltip.
 fn interactive(c: &ModCfg) -> bool {
     [&c.on_click, &c.on_right_click, &c.on_middle_click, &c.on_scroll_up, &c.on_scroll_down, &c.tooltip]
         .iter()
         .any(|a| a.as_deref().is_some_and(|s| !s.trim().is_empty()))
 }
 
-/// Чи на цьому моніторі зараз повноекранна програма (тоді бар ховаємо).
+/// Whether a fullscreen app is on this monitor right now (the bar is hidden then).
 pub fn fullscreen_on(mon: &MonitorInfo) -> bool {
     let fg = win::foreground();
     fg != 0 && !win::is_shell_window(fg) && win::self_fullscreen(fg, &mon.rect) && val(HWND(fg as _)) != 0

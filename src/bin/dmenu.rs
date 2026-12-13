@@ -1,5 +1,5 @@
-//! tessel-dmenu — рядки зі stdin → вибір у вікні лаунчера → stdout (як `wofi --dmenu`).
-//! Консольна програма (щоб працювали канали в PowerShell / cmd); ядро Tessel не потрібне.
+//! tessel-dmenu — lines from stdin → pick one in the launcher window → stdout (like `wofi --dmenu`).
+//! A console program (so pipes work in PowerShell / cmd); the Tessel core is not required.
 
 fn main() {
     std::process::exit(tessel::shell::dmenu::run());

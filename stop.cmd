@@ -1,7 +1,6 @@
 @echo off
-chcp 65001 >nul
-rem Штатна зупинка: Tessel поверне всі вікна і таскбар. Те саме робить Alt+Shift+E.
+rem Clean shutdown: Tessel restores all windows and the taskbar. Alt+Shift+E does the same.
 taskkill /im tessel.exe
 timeout /t 2 >nul
-tasklist /fi "imagename eq tessel.exe" | find /i "tessel.exe" >nul && echo Tessel ще працює — спробуй Alt+Shift+E або zz-restore.cmd || echo Tessel зупинено.
+tasklist /fi "imagename eq tessel.exe" | find /i "tessel.exe" >nul && echo Tessel is still running: try Alt+Shift+E or zz-restore.cmd || echo Tessel stopped.
 pause

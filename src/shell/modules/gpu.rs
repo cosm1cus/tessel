@@ -1,5 +1,5 @@
-//! Модуль gpu: NVIDIA через nvml.dll (лише якщо драйвер його поставив; інакше модуль схований).
-//! Бібліотека вантажиться динамічно з System32 або з NVSMI — жодної залежності при збиранні.
+//! gpu module: NVIDIA via nvml.dll (only if the driver installed it; otherwise the module is hidden).
+//! The library is loaded dynamically from System32 or NVSMI — no build-time dependency.
 
 use std::ffi::c_void;
 use std::sync::Arc;
@@ -76,7 +76,7 @@ impl Nvml {
             match syms() {
                 Some((init, n)) if init() == 0 => Some(n),
                 Some((_, n)) => {
-                    // без nvmlShutdown: ініціалізація не вдалась
+                    // no nvmlShutdown: initialization failed
                     let _ = FreeLibrary(n.lib);
                     std::mem::forget(n);
                     None
@@ -126,14 +126,14 @@ impl Drop for Nvml {
 
 pub fn worker(ctl: Arc<Ctl>, dev: u32, interval: Duration) {
     let Some(nv) = Nvml::load() else {
-        log::info("бар: gpu: nvml.dll не знайдено (немає NVIDIA?) — модуль схований");
+        log::info("bar: gpu: nvml.dll not found (no NVIDIA?) — module hidden");
         return;
     };
     let mut warned = false;
     loop {
         let info = nv.read(dev);
         if info.is_none() && !warned {
-            log::warn(format!("бар: gpu: пристрій {dev} не відповідає"));
+            log::warn(format!("bar: gpu: device {dev} is not responding"));
             warned = true;
         }
         if ctl.stopped() {

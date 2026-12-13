@@ -1,7 +1,7 @@
-//! Зв'язок ядра з оболонкою (бар, док, лаунчер) через іменований канал.
-//! Протокол — рядки JSON. Ядро розсилає стан після кожної зміни, оболонка шле команди.
-//! Канал доступний лише поточному користувачу; мітка цілісності Medium дозволяє
-//! звичайному (не адмінському) процесу оболонки писати в канал адмінського ядра.
+//! Core ↔ shell (bar, dock, launcher) communication over a named pipe.
+//! The protocol is JSON lines. The core broadcasts its state after every change; the shell sends commands.
+//! Only the current user can access the pipe; the Medium integrity label lets a regular
+//! (non-elevated) shell process write to the pipe of an elevated core.
 
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -23,7 +23,7 @@ use crate::win::wide;
 
 pub const PIPE: &str = r"\\.\pipe\tessel-ipc";
 
-// ---------- протокол ----------
+// ---------- protocol ----------
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct WinState {
@@ -46,7 +46,7 @@ pub struct WsState {
 pub struct MonState {
     pub device: String,
     pub rect: Rect,
-    /// Воркспейс, який показує монітор (1…9).
+    /// Workspace shown on the monitor (1…9).
     pub ws: usize,
     pub focused: bool,
 }
@@ -55,58 +55,58 @@ pub struct MonState {
 pub struct State {
     pub monitors: Vec<MonState>,
     pub workspaces: Vec<WsState>,
-    /// Активне кероване вікно.
+    /// Active managed window.
     pub focused: Option<isize>,
     pub paused: bool,
     pub game: bool,
-    /// Вікна в scratchpad і чи він зараз показаний.
+    /// Windows in the scratchpad and whether it is currently shown.
     #[serde(default)]
     pub scratch: Vec<isize>,
     #[serde(default)]
     pub scratch_shown: bool,
-    /// Активна підмапа клавіш (`submap <назва>`), None — звичайний режим.
+    /// Active key submap (`submap <name>`); None means the default mode.
     #[serde(default)]
     pub submap: Option<String>,
 }
 
-/// Знайдена папка (пошук папок у лаунчері).
+/// A found folder (folder search in the launcher).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct FolderHit {
     pub path: String,
     pub score: i32,
 }
 
-/// Ядро → оболонка.
+/// Core → shell.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "kebab-case")]
 pub enum Event {
-    /// Відповідь на FindFolders. `status` — непорожній, поки індекс будується або недоступний.
+    /// Reply to FindFolders. `status` is non-empty while the index is being built or is unavailable.
     Folders { id: u64, hits: Vec<FolderHit>, status: String },
     State(State),
-    /// Показати / сховати лаунчер (Alt+Space).
+    /// Show / hide the launcher (Alt+Space).
     Launcher,
-    /// Ядро завершується — оболонці теж час.
+    /// The core is shutting down; the shell should exit too.
     Quit,
-    // ---- події хуків: лише клієнтам, що надіслали Request::Subscribe ----
-    /// Ядро запустилось.
+    // ---- hook events: only for clients that sent Request::Subscribe ----
+    /// The core has started.
     Startup,
-    /// На моніторі `monitor` (1…) показано воркспейс `ws` (1…9).
+    /// Monitor `monitor` (1…) now shows workspace `ws` (1…9).
     Workspace { ws: usize, monitor: usize },
-    /// Фокус перейшов на кероване вікно.
+    /// Focus moved to a managed window.
     Focus { hwnd: isize, exe: String, title: String },
-    /// Ядро почало керувати новим вікном.
+    /// The core started managing a new window.
     Open { hwnd: isize, exe: String, title: String },
-    /// Вікно закрилось / більше не кероване.
+    /// A window closed / is no longer managed.
     Close { hwnd: isize },
-    /// Змінились монітори.
+    /// Monitors changed.
     Monitors,
-    /// Режим гри увімкнувся / вимкнувся.
+    /// Game mode turned on / off.
     Game { on: bool },
-    /// Пауза увімкнулась / вимкнулась.
+    /// Pause turned on / off.
     Pause { on: bool },
-    /// Активна підмапа клавіш (None — вийшли).
+    /// Active key submap (None means it was exited).
     Submap { name: Option<String> },
-    /// Відповідь на Request::Call (лише тому клієнту, що питав).
+    /// Reply to Request::Call (sent only to the client that asked).
     Reply {
         id: u64,
         ok: bool,
@@ -115,42 +115,42 @@ pub enum Event {
     },
 }
 
-/// Оболонка → ядро.
+/// Shell → core.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "kebab-case")]
 pub enum Request {
     Hello { pid: u32 },
-    /// Будь-яка команда з конфігу: "workspace 3", "exec wt.exe"…
-    /// `monitor` (1…) — виконати так, ніби активний цей монітор (клік у барі на ньому).
+    /// Any config command: "workspace 3", "exec wt.exe"…
+    /// `monitor` (1…): run as if this monitor were active (a click in the bar on it).
     Command {
         cmd: String,
         #[serde(default)]
         monitor: Option<usize>,
     },
-    /// Показати вікно: перейти на його воркспейс, розгорнути з мінімізації, дати фокус.
+    /// Show a window: switch to its workspace, restore it from minimized, focus it.
     Focus { hwnd: isize },
-    /// Знайти папки за назвою (індекс NTFS у ядрі).
+    /// Find folders by name (NTFS index in the core).
     FindFolders { id: u64, query: String },
-    /// Отримувати події хуків (workspace, focus…). Порожній список — усі.
-    /// Обробляється в потоці IPC, до WM не доходить.
+    /// Receive hook events (workspace, focus…). An empty list means all of them.
+    /// Handled in the IPC thread, never reaches the WM.
     Subscribe {
         #[serde(default)]
         events: Vec<String>,
     },
-    /// Команда з конфігу з відповіддю Event::Reply { id } (tessel-msg).
+    /// A config command answered with Event::Reply { id } (tessel-msg).
     Call {
         id: u64,
         cmd: String,
-        /// Хто питав — заповнює сервер.
+        /// Who asked; filled in by the server.
         #[serde(skip)]
         client: u64,
     },
 }
 
-// ---------- канал з перекриваним вводом-виводом ----------
+// ---------- pipe with overlapped I/O ----------
 
-/// Один кінець каналу. Читання і запис можуть іти з різних потоків одночасно
-/// (кожна операція має свій OVERLAPPED і подію).
+/// One end of the pipe. Reads and writes may run from different threads at the same time
+/// (each operation has its own OVERLAPPED and event).
 pub struct Conn {
     h: HANDLE,
 }
@@ -206,7 +206,7 @@ impl Conn {
         true
     }
 
-    /// Читає рядки, поки канал живий; кожен повний рядок віддає в `f`.
+    /// Reads lines while the pipe is alive; passes every complete line to `f`.
     pub fn read_lines(&self, mut f: impl FnMut(&str)) {
         let mut acc: Vec<u8> = vec![];
         let mut buf = vec![0u8; 64 * 1024];
@@ -222,12 +222,12 @@ impl Conn {
                 }
             }
             if acc.len() > 16 * 1024 * 1024 {
-                acc.clear(); // зламаний клієнт — не їсти пам'ять
+                acc.clear(); // broken client: don't eat memory
             }
         }
     }
 
-    /// Клієнт: під'єднатися, чекаючи до `wait`, поки канал зайнятий або ядро ще стартує.
+    /// Client: connect, waiting up to `wait` while the pipe is busy or the core is still starting.
     pub fn connect_wait(wait: Duration) -> Option<Conn> {
         let deadline = Instant::now() + wait;
         let name = wide(PIPE);
@@ -252,7 +252,7 @@ impl Conn {
                 return None;
             }
             if e.code() == ERROR_PIPE_BUSY.to_hresult() {
-                // сервер між двома екземплярами каналу — чекаємо наступний
+                // server is between two pipe instances: wait for the next one
                 unsafe {
                     let _ = WaitNamedPipeW(PCWSTR(name.as_ptr()), left.as_millis().clamp(1, 1000) as u32);
                 }
@@ -262,7 +262,7 @@ impl Conn {
         }
     }
 
-    /// Клієнт: під'єднатися до ядра.
+    /// Client: connect to the core.
     pub fn connect() -> Option<Conn> {
         unsafe {
             let name = wide(PIPE);
@@ -281,22 +281,22 @@ impl Conn {
     }
 }
 
-// ---------- сервер (ядро) ----------
+// ---------- server (core) ----------
 
 struct Client {
     id: u64,
     tx: Sender<Arc<str>>,
-    /// Підписка на події хуків: None — немає, Some(порожньо) — усі, інакше — лише ці назви.
+    /// Hook event subscription: None = none, Some(empty) = all, otherwise only these names.
     events: Option<Vec<String>>,
 }
 
 static CLIENTS: Mutex<Vec<Client>> = Mutex::new(Vec::new());
 static LAST_STATE: Mutex<Option<Arc<str>>> = Mutex::new(None);
 static NEXT_CLIENT: AtomicU64 = AtomicU64::new(1);
-/// Скільки клієнтів підписані на події хуків (щоб без підписників нічого не серіалізувати).
+/// How many clients are subscribed to hook events (so nothing is serialized without subscribers).
 static SUBSCRIBERS: AtomicUsize = AtomicUsize::new(0);
 
-/// SDDL: повний доступ системі й поточному користувачу, мітка Medium (див. опис модуля).
+/// SDDL: full access for SYSTEM and the current user, Medium label (see the module docs).
 fn security_attributes() -> Option<(SECURITY_ATTRIBUTES, PSECURITY_DESCRIPTOR)> {
     unsafe {
         let mut token = HANDLE::default();
@@ -325,14 +325,14 @@ fn security_attributes() -> Option<(SECURITY_ATTRIBUTES, PSECURITY_DESCRIPTOR)> 
     }
 }
 
-/// Запустити сервер. Кожен запит клієнта віддається в `on_request`.
+/// Start the server. Every client request is passed to `on_request`.
 pub fn start_server(on_request: impl Fn(Request) + Send + Sync + 'static) {
     let on_request = Arc::new(on_request);
     std::thread::Builder::new()
         .name("ipc".into())
         .spawn(move || {
             let Some((sa, _sd)) = security_attributes() else {
-                crate::log::error("IPC: не вдалося створити дескриптор безпеки — бар не під'єднається");
+                crate::log::error("IPC: failed to create the security descriptor, the bar will not connect");
                 return;
             };
             let name = wide(PIPE);
@@ -375,7 +375,7 @@ pub fn start_server(on_request: impl Fn(Request) + Send + Sync + 'static) {
                         Ok(Request::Subscribe { events }) => subscribe(id, events),
                         Ok(Request::Call { id: rid, cmd, .. }) => f(Request::Call { id: rid, cmd, client: id }),
                         Ok(r) => f(r),
-                        Err(e) => crate::log::warn(format!("IPC: незрозумілий запит «{line}»: {e}")),
+                        Err(e) => crate::log::warn(format!("IPC: unrecognized request \"{line}\": {e}")),
                     });
                     remove_client(id);
                     unsafe {
@@ -384,7 +384,7 @@ pub fn start_server(on_request: impl Fn(Request) + Send + Sync + 'static) {
                 });
             }
         })
-        .expect("потік IPC");
+        .expect("IPC thread");
 }
 
 fn wait_client(h: HANDLE) -> bool {
@@ -413,7 +413,7 @@ fn writer(conn: Arc<Conn>, rx: Receiver<Arc<str>>) {
     }
 }
 
-/// Розіслати подію всім клієнтам (не блокує).
+/// Broadcast an event to all clients (non-blocking).
 pub fn broadcast(ev: &Event) {
     let Ok(s) = serde_json::to_string(ev) else { return };
     let s: Arc<str> = s.into();
@@ -433,12 +433,12 @@ fn subscribe(id: u64, events: Vec<String>) {
         if c.events.is_none() {
             SUBSCRIBERS.fetch_add(1, Ordering::SeqCst);
         }
-        crate::log::debug(format!("IPC: клієнт {id} підписався на {events:?}"));
+        crate::log::debug(format!("IPC: client {id} subscribed to {events:?}"));
         c.events = Some(events.into_iter().map(|e| e.trim().to_lowercase()).collect());
     }
 }
 
-/// Клієнт від'єднався: прибрати одразу, не чекаючи наступної розсилки.
+/// A client disconnected: drop it right away instead of waiting for the next broadcast.
 fn remove_client(id: u64) {
     CLIENTS.lock().unwrap().retain(|c| {
         if c.id == id && c.events.is_some() {
@@ -452,7 +452,7 @@ fn wants(filter: &[String], name: &str) -> bool {
     filter.is_empty() || filter.iter().any(|f| f == name || f == "all")
 }
 
-/// Подія хука `name` — лише підписникам (оболонка їх не отримує, поки не підпишеться).
+/// Hook event `name`: only for subscribers (the shell does not get them until it subscribes).
 pub fn broadcast_hook(name: &str, ev: &Event) {
     if SUBSCRIBERS.load(Ordering::SeqCst) == 0 {
         return;
@@ -468,7 +468,7 @@ pub fn broadcast_hook(name: &str, ev: &Event) {
     }
 }
 
-/// Надіслати подію одному клієнту (відповідь на Request::Call).
+/// Send an event to a single client (reply to Request::Call).
 pub fn send_to(client: u64, ev: &Event) {
     let Ok(s) = serde_json::to_string(ev) else { return };
     if let Some(c) = CLIENTS.lock().unwrap().iter().find(|c| c.id == client) {
@@ -476,7 +476,7 @@ pub fn send_to(client: u64, ev: &Event) {
     }
 }
 
-/// Останній розісланий стан (JSON події `state`).
+/// Last broadcast state (JSON of the `state` event).
 pub fn last_state() -> Option<Arc<str>> {
     LAST_STATE.lock().unwrap().clone()
 }
@@ -498,7 +498,7 @@ mod tests {
 
     #[test]
     fn scripting_protocol() {
-        // клієнт не може підставити чужий client
+        // a client cannot spoof someone else's `client`
         let r: Request = serde_json::from_str(r#"{"t":"call","id":7,"cmd":"workspace 2","client":99}"#).unwrap();
         assert!(matches!(r, Request::Call { id: 7, client: 0, ref cmd } if cmd == "workspace 2"));
         let r: Request = serde_json::from_str(r#"{"t":"subscribe"}"#).unwrap();
@@ -507,7 +507,7 @@ mod tests {
         assert_eq!(s, r#"{"t":"reply","id":3,"ok":true}"#);
         let s = serde_json::to_string(&Event::Game { on: true }).unwrap();
         assert_eq!(s, r#"{"t":"game","on":true}"#);
-        // старий стан без поля submap читається
+        // an old state without the submap field still deserializes
         let st: State = serde_json::from_str(r#"{"monitors":[],"workspaces":[],"focused":null,"paused":false,"game":false}"#).unwrap();
         assert_eq!(st.submap, None);
         assert!(wants(&[], "focus"));

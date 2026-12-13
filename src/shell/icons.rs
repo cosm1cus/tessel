@@ -1,5 +1,5 @@
-//! Іконки вікон і програм. Беремо з оболонки Windows у потрібному розмірі
-//! (IShellItemImageFactory — чіткі 32/48 px), для UWP — за AppUserModelID.
+//! Window and app icons. Taken from the Windows shell at the required size
+//! (IShellItemImageFactory — crisp 32/48 px), for UWP — by AppUserModelID.
 
 use std::collections::HashMap;
 
@@ -24,7 +24,7 @@ pub struct Icons {
 }
 
 impl Icons {
-    /// Іконка за шляхом до файлу або «shell:AppsFolder\<AUMID>».
+    /// Icon by file path or "shell:AppsFolder\<AUMID>".
     pub fn for_path(&mut self, g: &Gfx, path: &str, size: i32) -> Option<IWICBitmapSource> {
         let key = (path.to_lowercase(), size);
         if let Some(v) = self.cache.get(&key) {
@@ -35,7 +35,7 @@ impl Icons {
         v
     }
 
-    /// Іконка вікна: спершу програми (exe або UWP), потім власна іконка вікна.
+    /// Window icon: the app's first (exe or UWP), then the window's own icon.
     pub fn for_window(&mut self, g: &Gfx, h: isize, size: i32) -> Option<IWICBitmapSource> {
         if let Some(id) = app_id(h).filter(|id| !id.contains('\\') && id.contains('!'))
             && let Some(i) = self.for_path(g, &format!("shell:AppsFolder\\{id}"), size) {
@@ -56,7 +56,7 @@ impl Icons {
         v
     }
 
-    /// Прибрати іконки закритих вікон.
+    /// Drop icons of closed windows.
     pub fn forget_window(&mut self, h: isize) {
         self.cache.retain(|(k, _), _| k != &format!("hwnd:{h}"));
     }
@@ -95,7 +95,7 @@ fn window_icon(h: isize) -> Option<HICON> {
     }
 }
 
-/// AppUserModelID вікна (є у UWP і в програм, що його задали самі).
+/// AppUserModelID of a window (UWP apps have one, as do apps that set it themselves).
 pub fn app_id(h: isize) -> Option<String> {
     unsafe {
         let store: IPropertyStore = SHGetPropertyStoreForWindow(hwnd(h)).ok()?;
@@ -107,7 +107,7 @@ pub fn app_id(h: isize) -> Option<String> {
     }
 }
 
-/// Повний шлях exe процесу вікна.
+/// Full exe path of the window's process.
 pub fn process_path(h: isize) -> Option<String> {
     unsafe {
         let mut pid = 0u32;

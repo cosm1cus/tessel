@@ -1,3 +1,3 @@
 @echo off
-rem Запуск Tessel з правами адміністратора (буде запит UAC). Програми з лаунчера стартуватимуть без прав.
+rem Start Tessel with admin rights (a UAC prompt appears). Apps started from the launcher run without admin rights.
 powershell -NoProfile -Command "Start-Process -Verb RunAs -FilePath '%~dp0target\release\tessel.exe'"

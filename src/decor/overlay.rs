@@ -1,12 +1,12 @@
-//! Власна рамка навколо вікна у фокусі (`[decor.border] mode = "overlay"`).
+//! Overlay border around the focused window (`[decor.border] mode = "overlay"`).
 //!
-//! Шарувате вікно ядра одразу над ціллю в Z-порядку: пропускає мишу (WS_EX_TRANSPARENT),
-//! ніколи не активується (WS_EX_NOACTIVATE), не видно в Alt+Tab (WS_EX_TOOLWINDOW).
-//! Живе в окремому потоці зі своєю чергою. За ціллю стежить WinEvent
-//! EVENT_OBJECT_LOCATIONCHANGE лише її процесу (без опитування), тож іде за вікном і під час
-//! анімацій та перетягування. Малюється програмно в 32-бітний DIB (UpdateLayeredWindow);
-//! рахуються лише пікселі смуги рамки, решта лишається прозорою. DIB тримаємо лише для
-//! обертання градієнта — інакше звільняємо одразу після оновлення.
+//! A layered core window placed right above the target in Z order: lets the mouse through (WS_EX_TRANSPARENT),
+//! never activates (WS_EX_NOACTIVATE), is hidden from Alt+Tab (WS_EX_TOOLWINDOW).
+//! It lives on its own thread with its own message queue. The target is tracked with a WinEvent
+//! EVENT_OBJECT_LOCATIONCHANGE hook for its process only (no polling), so it follows the window even during
+//! animations and dragging. Drawn in software into a 32-bit DIB (UpdateLayeredWindow);
+//! only the pixels of the border band are computed, the rest stays transparent. The DIB is kept only for
+//! gradient rotation; otherwise it is freed right after the update.
 
 use std::cell::RefCell;
 use std::ffi::c_void;
@@ -26,18 +26,18 @@ use crate::geom::Rect;
 use crate::theme::Rgba;
 use crate::win::{self, hwnd, val};
 
-/// Як малювати рамку.
+/// How to draw the border.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Style {
-    /// Товщина, px при 100% (множиться на DPI вікна).
+    /// Width, px at 100% (multiplied by the window's DPI).
     pub width: f32,
-    /// Радіус внутрішнього краю (кути вікна), px при 100%.
+    /// Radius of the inner edge (the window's corners), px at 100%.
     pub radius: f32,
-    /// Градієнт (позиція 0…1, колір).
+    /// Gradient (position 0…1, color).
     pub stops: Vec<(f32, Rgba)>,
-    /// Напрям градієнта, градуси (0 — зліва направо, 90 — згори вниз).
+    /// Gradient direction, degrees (0 = left to right, 90 = top to bottom).
     pub angle: f32,
-    /// Повний оберт градієнта за стільки мс; 0 — не обертати.
+    /// One full gradient rotation takes this many ms; 0 means no rotation.
     pub rotate_ms: u32,
 }
 
@@ -47,11 +47,11 @@ static STARTED: AtomicBool = AtomicBool::new(false);
 
 const WM_OV_UPDATE: u32 = WM_APP + 21;
 const TIMER_ROTATE: usize = 1;
-/// Кадр обертання (~30 Гц: повільне обертання плавніше не потребує).
+/// Rotation frame (~30 Hz: a slow rotation does not need to be smoother).
 const ROTATE_FRAME_MS: u32 = 33;
 
-/// Показати рамку навколо `target` (або сховати: `None`). Викликати з будь-якого потоку;
-/// нічого не робить, якщо нічого не змінилось.
+/// Show the border around `target` (or hide it: `None`). Callable from any thread;
+/// does nothing if nothing changed.
 pub fn set(want: Option<(isize, Style)>) {
     {
         let mut w = WANT.lock().unwrap();
@@ -66,14 +66,14 @@ pub fn set(want: Option<(isize, Style)>) {
         }
         STARTED.store(true, Ordering::SeqCst);
         if std::thread::Builder::new().name("border".into()).spawn(run).is_err() {
-            crate::log::error("рамка: не вдалося запустити потік");
+            crate::log::error("border: failed to start the thread");
         }
         return;
     }
     poke();
 }
 
-/// Сказати потоку рамки перечитати ціль (вікно могло змінити стан: мінімізація, cloak).
+/// Tell the border thread to re-read the target (the window may have changed state: minimized, cloaked).
 pub fn poke() {
     let h = HWND_OV.load(Ordering::SeqCst);
     if h != 0 {
@@ -83,16 +83,16 @@ pub fn poke() {
     }
 }
 
-/// Стан потоку рамки.
+/// State of the border thread.
 struct Ov {
     hwnd: HWND,
     target: isize,
     style: Option<Style>,
     hook: HWINEVENTHOOK,
     shown: bool,
-    /// Де і якого розміру зараз рамка (екранні координати).
+    /// Where the border is now and how big (screen coordinates).
     rect: Rect,
-    /// Кешований DIB (лише для обертання).
+    /// Cached DIB (only for rotation).
     dib: Option<Dib>,
     rotating: bool,
     t0: Instant,
@@ -129,8 +129,8 @@ fn run() {
             None,
         );
         let Ok(h) = h else {
-            // STARTED лишається true: не пробуємо знову на кожній пачці
-            crate::log::error("рамка: не вдалося створити вікно — власної рамки не буде");
+            // STARTED stays true: don't retry on every batch
+            crate::log::error("border: failed to create the window, no overlay border");
             return;
         };
         OV.with(|o| {
@@ -182,7 +182,7 @@ unsafe extern "system" fn on_location(_: HWINEVENTHOOK, _: u32, h: HWND, id_obj:
     }
 }
 
-/// Привести рамку у відповідність бажаному стану. `full` — перечитати ціль і стиль.
+/// Bring the border in line with the desired state. `full`: re-read the target and the style.
 fn sync(full: bool) {
     OV.with(|cell| {
         let Ok(mut guard) = cell.try_borrow_mut() else { return };
@@ -198,7 +198,7 @@ fn sync(full: bool) {
                     ov.set_target(t);
                     if ov.style.as_ref() != Some(&style) {
                         ov.style = Some(style);
-                        ov.rect = Rect::default(); // перемалювати
+                        ov.rect = Rect::default(); // redraw
                     }
                 }
             }
@@ -231,7 +231,7 @@ impl Ov {
                     WINEVENT_OUTOFCONTEXT,
                 );
                 if self.hook.is_invalid() {
-                    crate::log::debug(format!("рамка: не вдалося стежити за вікном {t:#x}"));
+                    crate::log::debug(format!("border: failed to track window {t:#x}"));
                 }
             }
         }
@@ -277,7 +277,7 @@ impl Ov {
             self.hide();
             return;
         };
-        // DPI монітора, а не вікна: для DPI-unaware застосунку GetDpiForWindow каже 96
+        // the monitor's DPI, not the window's: for a DPI-unaware app GetDpiForWindow returns 96
         let dpi = unsafe {
             let (mut x, mut y) = (96u32, 96u32);
             let m = MonitorFromWindow(hwnd(t), MONITOR_DEFAULTTONEAREST);
@@ -313,10 +313,10 @@ impl Ov {
                 render_ring(dib.pixels(), r.w, r.h, bw as f32, radius, &style.stops, angle);
                 dib.present(self.hwnd, r);
                 if !rotate {
-                    self.dib = None; // DWM тримає свою копію — нам DIB більше не потрібен
+                    self.dib = None; // DWM keeps its own copy, we no longer need the DIB
                 }
             }
-            // Z-порядок: одразу над ціллю
+            // Z order: right above the target
             let after = z_after(self.hwnd, hwnd(t));
             let mut flags = SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOOWNERZORDER;
             if !self.shown {
@@ -329,7 +329,7 @@ impl Ov {
                 flags |= SWP_NOZORDER;
             }
             if flags.contains(SWP_NOMOVE) && flags.contains(SWP_NOZORDER) && self.shown {
-                // нічого не змінилось
+                // nothing changed
             } else {
                 let _ = SetWindowPos(self.hwnd, after, r.x, r.y, 0, 0, flags);
             }
@@ -344,7 +344,7 @@ fn topmost(h: HWND) -> bool {
     win::ex_style(val(h)).contains(WS_EX_TOPMOST)
 }
 
-/// Куди вставити рамку, щоб вона була одразу над ціллю. `None` — вже там.
+/// Where to insert the border so it sits right above the target. `None`: already there.
 fn z_after(ov: HWND, target: HWND) -> Option<HWND> {
     let prev = unsafe { GetWindow(target, GW_HWNDPREV) }.ok().filter(|p| !p.is_invalid());
     if prev == Some(ov) {
@@ -354,7 +354,7 @@ fn z_after(ov: HWND, target: HWND) -> Option<HWND> {
         return Some(prev.unwrap_or(HWND_TOPMOST));
     }
     if topmost(ov) {
-        // ціль перестала бути topmost — спершу знімаємо topmost із рамки
+        // the target is no longer topmost: first remove topmost from the border
         unsafe {
             let _ = SetWindowPos(ov, Some(HWND_NOTOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         }
@@ -365,7 +365,7 @@ fn z_after(ov: HWND, target: HWND) -> Option<HWND> {
     })
 }
 
-/// 32-бітний DIB (BGRA, premultiplied), зверху вниз.
+/// 32-bit DIB (BGRA, premultiplied), top-down.
 struct Dib {
     bmp: HBITMAP,
     bits: *mut u32,
@@ -399,11 +399,11 @@ impl Dib {
     }
 
     fn pixels(&mut self) -> &mut [u32] {
-        // SAFETY: CreateDIBSection виділив w*h 32-бітних пікселів; живуть, поки живе bmp
+        // SAFETY: CreateDIBSection allocated w*h 32-bit pixels; they live as long as bmp
         unsafe { std::slice::from_raw_parts_mut(self.bits, (self.w * self.h) as usize) }
     }
 
-    /// Показати вміст у шаруватому вікні на місці `r`.
+    /// Show the contents in the layered window at `r`.
     unsafe fn present(&self, ov: HWND, r: Rect) {
         unsafe {
             let screen = GetDC(None);
@@ -444,7 +444,7 @@ impl Drop for Dib {
     }
 }
 
-/// Знакова відстань до прямокутника із заокругленими кутами (центр, половини сторін, радіус).
+/// Signed distance to a rounded rectangle (center, half sizes, radius).
 fn sd_round_rect(px: f32, py: f32, cx: f32, cy: f32, hw: f32, hh: f32, r: f32) -> f32 {
     let r = r.min(hw).min(hh).max(0.0);
     let qx = (px - cx).abs() - (hw - r);
@@ -453,7 +453,7 @@ fn sd_round_rect(px: f32, py: f32, cx: f32, cy: f32, hw: f32, hh: f32, r: f32) -
     (ox * ox + oy * oy).sqrt() + qx.max(qy).min(0.0) - r
 }
 
-/// Колір градієнта в точці `t` (0…1); кольори між позиціями — лінійно.
+/// Gradient color at `t` (0…1); colors between stops are interpolated linearly.
 fn sample(stops: &[(f32, Rgba)], t: f32) -> Rgba {
     match stops {
         [] => Rgba::default(),
@@ -475,16 +475,16 @@ fn sample(stops: &[(f32, Rgba)], t: f32) -> Rgba {
     }
 }
 
-/// Малює кільце рамки в буфер `w`×`h` (BGRA premultiplied). Внутрішній край — вікно
-/// (відступ `bw` від краю буфера, радіус `radius`), зовнішній — край буфера.
-/// Пікселі всередині вікна не чіпаються (лишаються як є — у новому DIB це нулі).
+/// Draws the border ring into a `w`×`h` buffer (BGRA premultiplied). The inner edge is the window
+/// (inset by `bw` from the buffer edge, radius `radius`), the outer edge is the buffer edge.
+/// Pixels inside the window are left untouched (as they are; in a new DIB they are zeros).
 pub fn render_ring(buf: &mut [u32], w: i32, h: i32, bw: f32, radius: f32, stops: &[(f32, Rgba)], angle: f32) {
     if w <= 0 || h <= 0 || buf.len() < (w * h) as usize {
         return;
     }
     let mut sorted: Vec<(f32, Rgba)> = stops.to_vec();
     sorted.sort_by(|a, b| a.0.total_cmp(&b.0));
-    // таблиця кольорів уздовж градієнта
+    // color table along the gradient
     let lut: Vec<Rgba> = (0..256).map(|i| sample(&sorted, i as f32 / 255.0)).collect();
     let (cx, cy) = (w as f32 / 2.0, h as f32 / 2.0);
     let (sin, cos) = angle.to_radians().sin_cos();
@@ -539,13 +539,13 @@ mod tests {
         let red = vec![(0.0, Rgba::hex(0xff0000, 1.0))];
         render_ring(&mut buf, w, h, 3.0, 8.0, &red, 0.0);
         let at = |x: i32, y: i32| buf[(y * w + x) as usize];
-        // середина верхньої смуги — повністю непрозора, червона (premultiplied BGRA)
+        // middle of the top band: fully opaque, red (premultiplied BGRA)
         assert_eq!(at(50, 1), 0xffff0000);
         assert_eq!(alpha(at(1, 30)), 255);
-        // всередині вікна — порожньо
+        // inside the window: empty
         assert_eq!(at(50, 30), 0);
         assert_eq!(at(50, 4), 0);
-        // за заокругленим кутом — порожньо
+        // beyond a rounded corner: empty
         assert_eq!(at(0, 0), 0);
     }
 
@@ -556,9 +556,9 @@ mod tests {
         let st = vec![(0.0, Rgba::hex(0x0000ff, 1.0)), (1.0, Rgba::hex(0xff0000, 1.0))];
         render_ring(&mut buf, w, h, 2.0, 0.0, &st, 0.0);
         let at = |x: i32, y: i32| buf[(y * w + x) as usize];
-        // прямі кути — кут зафарбований
+        // square corners: the corner is filled
         assert_eq!(alpha(at(0, 0)), 255);
-        // зліва синій, справа червоний
+        // blue on the left, red on the right
         assert!(at(0, 20) & 0xff > 0xf0 && (at(0, 20) >> 16) & 0xff < 0x10);
         assert!((at(39, 20) >> 16) & 0xff > 0xf0 && at(39, 20) & 0xff < 0x10);
         assert_eq!(at(20, 20), 0);

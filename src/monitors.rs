@@ -1,4 +1,4 @@
-//! Монітори: прямокутники, робоча область, DPI, стабільний ідентифікатор.
+//! Monitors: rectangles, work area, DPI, stable identifier.
 
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
@@ -10,23 +10,23 @@ use crate::win::rect_of;
 
 #[derive(Debug, Clone)]
 pub struct MonitorInfo {
-    /// Ім'я пристрою (\\.\DISPLAY1). Стабільне, поки не міняється конфігурація.
+    /// Device name (\\.\DISPLAY1). Stable as long as the display configuration doesn't change.
     pub device: String,
     pub rect: Rect,
     pub work: Rect,
     pub primary: bool,
-    /// Масштаб: 96 = 100%, 120 = 125%.
+    /// Scale: 96 = 100%, 120 = 125%.
     pub dpi: u32,
 }
 
 impl MonitorInfo {
-    /// Переводить «пікселі при 100%» у фізичні пікселі цього монітора.
+    /// Converts "pixels at 100%" into this monitor's physical pixels.
     pub fn scale(&self, px: i32) -> i32 {
         (px as i64 * self.dpi as i64 / 96) as i32
     }
 }
 
-/// Усі монітори: основний першим, далі зліва направо.
+/// All monitors: the primary first, then left to right.
 pub fn enumerate() -> Vec<MonitorInfo> {
     unsafe extern "system" fn cb(m: HMONITOR, _: HDC, _: *mut RECT, lp: LPARAM) -> BOOL {
         unsafe {

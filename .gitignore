@@ -1,11 +1,11 @@
-# збірка
+# build
 /target/
 
-# результати e2e (скріншоти, звіти) і зібрані логи — містять заголовки вікон
+# e2e results (screenshots, reports) and collected logs: they contain window titles
 /out/
 /run-logs/
 
-# редактори / ОС
+# editors / OS
 .vscode/
 .idea/
 *.swp

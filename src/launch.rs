@@ -1,6 +1,6 @@
-//! Запуск програм. Якщо ядро має права адміністратора, програми мають стартувати
-//! БЕЗ них — тому просимо Провідник запустити їх від свого імені
-//! (IShellDispatch2::ShellExecute через вікно робочого столу, техніка Raymond Chen).
+//! Launching apps. If the core runs as administrator, apps must still start
+//! WITHOUT elevation — so we ask Explorer to launch them on its behalf
+//! (IShellDispatch2::ShellExecute via the desktop window, Raymond Chen's technique).
 
 use std::mem::ManuallyDrop;
 
@@ -12,7 +12,7 @@ use windows::core::{BSTR, Interface, PCWSTR};
 
 use crate::win::wide;
 
-/// Розбиває «"C:\Program Files\x.exe" -a b» на файл і аргументи.
+/// Splits `"C:\Program Files\x.exe" -a b` into the file and its arguments.
 pub fn split_command(cmd: &str) -> (String, String) {
     let cmd = cmd.trim();
     if let Some(rest) = cmd.strip_prefix('"')
@@ -94,7 +94,7 @@ fn direct(file: &str, args: &str) -> Result<(), String> {
     unsafe { ShellExecuteExW(&mut info) }.map_err(|e| e.to_string())
 }
 
-/// Запускає команду в окремому потоці (COM STA), не блокуючи ядро.
+/// Runs the command in a separate thread (COM STA) without blocking the core.
 pub fn spawn(cmd: String, elevated: bool) {
     std::thread::spawn(move || {
         unsafe {
@@ -104,15 +104,15 @@ pub fn spawn(cmd: String, elevated: bool) {
         if elevated {
             match via_explorer(&file, &args) {
                 Ok(()) => {
-                    crate::log::info(format!("запущено через Провідник: {cmd}"));
+                    crate::log::info(format!("launched via Explorer: {cmd}"));
                     return;
                 }
-                Err(e) => crate::log::warn(format!("запуск через Провідник не вдався ({e}), запускаю напряму: {cmd}")),
+                Err(e) => crate::log::warn(format!("launch via Explorer failed ({e}), launching directly: {cmd}")),
             }
         }
         match direct(&file, &args) {
-            Ok(()) => crate::log::info(format!("запущено: {cmd}")),
-            Err(e) => crate::log::error(format!("не вдалося запустити «{cmd}»: {e}")),
+            Ok(()) => crate::log::info(format!("launched: {cmd}")),
+            Err(e) => crate::log::error(format!("failed to launch \"{cmd}\": {e}")),
         }
     });
 }

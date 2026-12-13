@@ -1,33 +1,33 @@
-# Скрипти: tessel-msg, події, хуки, підмапи
+# Scripting: tessel-msg, events, hooks, submaps
 
-Tessel можна керувати ззовні так само, як клавішами: з консолі, з PowerShell-скриптів,
-з планувальника завдань чи з інших програм. Для цього є:
+Tessel can be driven from the outside just like from the keyboard: from a console, from PowerShell scripts,
+from Task Scheduler or from other programs. The tools for that:
 
-- **`tessel-msg`** — консольна програма поруч із `tessel.exe`: надсилає команди, показує стан,
-  друкує події;
-- **хуки `[hooks]`** — ядро саме запускає твої команди на події (перемкнувся воркспейс, змінився
-  фокус, відкрилось вікно, почалась гра…);
-- **підмапи `[keys.submap.*]`** — режими клавіш, як `submap` у Hyprland (наприклад, «режим зміни
-  розміру», де `h j k l` без Alt змінюють розмір вікна).
+- **`tessel-msg`** — a console program next to `tessel.exe`: sends commands, prints the state,
+  prints events;
+- **hooks `[hooks]`** — the core runs your commands on events (workspace switched, focus
+  changed, a window opened, a game started…);
+- **submaps `[keys.submap.*]`** — key modes, like `submap` in Hyprland (for example, a "resize
+  mode" where `h j k l` without Alt resize the window).
 
-Довідник ключів конфігу — у [cli.md](cli.md).
+The config key reference is in [cli.md](cli.md).
 
 ---
 
 ## 1. tessel-msg
 
-`tessel-msg.exe` лежить у тій самій теці, що й `tessel.exe`. У хуках вона доступна без шляху
-(ядро додає свою теку на початок `PATH`). Щоб викликати її з будь-якої консолі — додай теку Tessel
-до `PATH` користувача або пиши повний шлях.
+`tessel-msg.exe` lives in the same folder as `tessel.exe`. Inside hooks it is available without a path
+(the core prepends its own folder to `PATH`). To call it from any console, add the Tessel folder
+to your user `PATH` or use the full path.
 
 ```
-tessel-msg [--compact] <команда> [аргументи…]
+tessel-msg [--compact] <command> [arguments…]
 ```
 
-### 1.1. Команди ядра
+### 1.1. Core commands
 
-Будь-яка команда, яку можна повісити на клавішу в `[keys]`, працює і тут — аргументи просто
-склеюються через пробіл:
+Any command you can bind to a key in `[keys]` works here too — the arguments are simply
+joined with spaces:
 
 ```powershell
 tessel-msg workspace 3
@@ -37,29 +37,29 @@ tessel-msg exec wt.exe -p Yazi
 tessel-msg reload
 ```
 
-На успіх друкує `ok` і виходить з кодом `0`. Якщо команда невідома або не вдалась (немає такого
-вікна, монітора, підмапи) — друкує `помилка: …` у stderr і виходить з кодом `1`.
+On success it prints `ok` and exits with code `0`. If the command is unknown or failed (no such
+window, monitor or submap), it prints `error: …` to stderr and exits with code `1`.
 
-Відповідь приходить **після** того, як ядро виконало команду і розіслало новий стан, тож
-наступний `tessel-msg state` уже бачить результат.
+The reply arrives **after** the core has executed the command and broadcast the new state, so
+the next `tessel-msg state` already sees the result.
 
-Якщо назва команди ядра збігається з назвою запиту (`state`, `windows`…), відокрем її `--`:
-`tessel-msg -- state` надішле ядру команду «state» (якої, щоправда, немає).
+If a core command name clashes with a query name (`state`, `windows`…), separate it with `--`:
+`tessel-msg -- state` sends the core the command "state" (which, admittedly, does not exist).
 
-### 1.2. Команди, корисні для скриптів
+### 1.2. Commands useful for scripts
 
-| Команда | Що робить |
+| Command | What it does |
 |---|---|
-| `focus-window <hwnd>` | Фокус на вікно за HWND: десяткове (`132456`) або `0x…` (`0x2054a`). Якщо вікно на схованому воркспейсі — перемикає туди; мінімізоване — розгортає. |
-| `focus-window <exe>` | Фокус на вікно програми: `firefox`, `Firefox.exe` (регістр і `.exe` неважливі). Повторний виклик — наступне вікно цієї ж програми (по колу). Шукає і в scratchpad. |
-| `move-to-monitor <n>` | Перенести кероване вікно у фокусі на монітор `n` (1 — головний, далі зліва направо, як у `tessel-msg monitors`). Вікно стає на воркспейс, який зараз показує той монітор. |
-| `move-to-monitor left\|right\|up\|down` | Те саме, на сусідній монітор у напрямку. |
-| `exec-shell <рядок>` | Виконати рядок через `cmd /d /s /c` **без вікна консолі** і від імені звичайного користувача (не адміністратора). Можна `&&`, `>`, `%VAR%`. Ядро не чекає завершення. |
-| `notify <текст>` | Показати плашку з текстом угорі по центру активного монітора на ~2,5 с (кольори з теми: `bg`, `ink`, `accent`). Довгий текст обрізається до 200 символів. |
-| `submap <назва>` | Увійти в підмапу клавіш (див. розділ 4). |
-| `submap reset` | Вийти з підмапи. |
+| `focus-window <hwnd>` | Focus a window by HWND: decimal (`132456`) or `0x…` (`0x2054a`). If the window is on a hidden workspace, switches there; if minimized, restores it. |
+| `focus-window <exe>` | Focus a window of a program: `firefox`, `Firefox.exe` (case and `.exe` do not matter). Calling it again cycles to the next window of the same program. Also searches the scratchpad. |
+| `move-to-monitor <n>` | Move the focused managed window to monitor `n` (1 is the primary, then left to right, as in `tessel-msg monitors`). The window lands on the workspace that monitor is currently showing. |
+| `move-to-monitor left\|right\|up\|down` | The same, to the neighbouring monitor in that direction. |
+| `exec-shell <string>` | Run the string via `cmd /d /s /c` **without a console window** and as a regular user (not administrator). `&&`, `>`, `%VAR%` all work. The core does not wait for it to finish. |
+| `notify <text>` | Show a banner with the text at the top center of the active monitor for ~2.5 s (colors from the theme: `bg`, `ink`, `accent`). Long text is cut to 200 characters. |
+| `submap <name>` | Enter a key submap (see section 4). |
+| `submap reset` | Leave the submap. |
 
-Усі вони працюють і в `[keys]`:
+All of them work in `[keys]` as well:
 
 ```toml
 [keys]
@@ -68,21 +68,21 @@ tessel-msg reload
 "alt+shift+n" = "exec-shell code %APPDATA%\\tessel\\config.toml"
 ```
 
-### 1.3. Запити стану
+### 1.3. State queries
 
-Друкують JSON з відступами; `--compact` — одним рядком. Не-ASCII символи (кирилиця в заголовках)
-екрануються як `ф`, тому вивід коректно читається з будь-якою кодовою сторінкою консолі,
-а `ConvertFrom-Json` у PowerShell повертає нормальний текст.
+These print indented JSON; `--compact` prints it on one line. Non-ASCII characters (e.g. Cyrillic in titles)
+are escaped as `\uXXXX` (`ф` → `\u0444`), so the output reads correctly with any console code page,
+and `ConvertFrom-Json` in PowerShell returns normal text.
 
-| Запит | Що друкує |
+| Query | What it prints |
 |---|---|
-| `tessel-msg state` | Повний стан ядра (формат — розділ 2.3). |
-| `tessel-msg workspaces` | Масив з 9 воркспейсів: `n`, `monitor` (номер або `null`, якщо схований), `visible`, `focused` (показаний на активному моніторі), `windows` (кількість), `focus` (HWND), `fullscreen`. |
-| `tessel-msg monitors` | Масив моніторів: `n`, `device`, `rect` (`x y w h`), `ws`, `focused`. |
-| `tessel-msg windows` | Керовані вікна: `hwnd`, `exe`, `title`, `ws`, `floating`, `minimized`, `focused`, `scratch`; вікна scratchpad мають `"ws": null, "scratch": true`. |
-| `tessel-msg focused` | Вікно у фокусі (той самий формат, що в `windows`) або `null`. |
+| `tessel-msg state` | The full core state (format in section 2.3). |
+| `tessel-msg workspaces` | An array of 9 workspaces: `n`, `monitor` (number, or `null` if hidden), `visible`, `focused` (shown on the active monitor), `windows` (count), `focus` (HWND), `fullscreen`. |
+| `tessel-msg monitors` | An array of monitors: `n`, `device`, `rect` (`x y w h`), `ws`, `focused`. |
+| `tessel-msg windows` | Managed windows: `hwnd`, `exe`, `title`, `ws`, `floating`, `minimized`, `focused`, `scratch`; scratchpad windows have `"ws": null, "scratch": true`. |
+| `tessel-msg focused` | The focused window (same format as in `windows`) or `null`. |
 
-Приклад:
+Example:
 
 ```powershell
 PS> tessel-msg focused
@@ -100,65 +100,65 @@ PS> tessel-msg focused
 PS> (tessel-msg workspaces | ConvertFrom-Json) | Where-Object windows -gt 0 | Select-Object n, monitor, windows
 ```
 
-### 1.4. Підписка на події
+### 1.4. Subscribing to events
 
 ```
-tessel-msg subscribe [подія…]
+tessel-msg subscribe [event…]
 ```
 
-Друкує події рядками JSON (по одному об'єкту на рядок), поки її не зупиниш (Ctrl+C) або поки ядро
-не завершиться. Без аргументів — усі події з розділу 2.1, крім `state` і `launcher`.
-Можна перелічити потрібні: `tessel-msg subscribe workspace focus`; `all` — геть усе, разом зі
-станом після кожної зміни.
+Prints events as JSON lines (one object per line) until you stop it (Ctrl+C) or the core
+exits. Without arguments: all events from section 2.1 except `state` and `launcher`.
+You can list the ones you need: `tessel-msg subscribe workspace focus`; `all` means everything, including
+the state after every change.
 
 ```powershell
-# показувати заголовок вікна у фокусі
+# print the title of the focused window
 tessel-msg subscribe focus | ForEach-Object {
     $e = $_ | ConvertFrom-Json
     "{0,-24} {1}" -f $e.exe, $e.title
 }
 ```
 
-Важливо: підписники отримують **кожну** зміну фокусу одразу, без «заспокоєння» (на відміну від
-хука `on_focus`, див. розділ 3).
+Note: subscribers receive **every** focus change immediately, without debouncing (unlike
+the `on_focus` hook, see section 3).
 
-### 1.5. Коди виходу
+### 1.5. Exit codes
 
-| Код | Значення |
+| Code | Meaning |
 |---|---|
-| 0 | успіх |
-| 1 | ядро повернуло помилку (невідома команда, немає вікна…) |
-| 2 | неправильні аргументи tessel-msg |
-| 3 | ядро не запущене (канал не відкрився за 1 с) або не відповіло за 5 с |
+| 0 | success |
+| 1 | the core returned an error (unknown command, no such window…) |
+| 2 | invalid tessel-msg arguments |
+| 3 | the core is not running (the pipe did not open within 1 s) or did not reply within 5 s |
 
 ---
 
-## 2. Формати JSON
+## 2. JSON formats
 
-### 2.1. Події (`tessel-msg subscribe`)
+### 2.1. Events (`tessel-msg subscribe`)
 
-Кожна подія — об'єкт з полем `"t"` (тип):
+Every event is an object with a `"t"` (type) field:
 
-| Подія | JSON | Коли |
+| Event | JSON | When |
 |---|---|---|
-| `startup` | `{"t":"startup"}` | ядро запустилось (на практиці підписник її не встигає побачити — канал відкривається трохи пізніше) |
-| `workspace` | `{"t":"workspace","ws":3,"monitor":1}` | на моніторі `monitor` (1…) показано воркспейс `ws` (1…9) |
-| `focus` | `{"t":"focus","hwnd":1312930,"exe":"firefox.exe","title":"…"}` | фокус перейшов на кероване вікно |
-| `open` | `{"t":"open","hwnd":…,"exe":"…","title":"…"}` | ядро почало керувати новим вікном |
-| `close` | `{"t":"close","hwnd":…}` | вікно закрилось або більше не кероване |
-| `monitors` | `{"t":"monitors"}` | підключили/відключили монітор, змінили роздільність чи масштаб |
-| `game` | `{"t":"game","on":true}` | повноекранна гра на передньому плані (клавіші Tessel вимкнені) / гра закрилась |
-| `pause` | `{"t":"pause","on":true}` | пауза Alt+Shift+P увімкнулась / вимкнулась |
-| `submap` | `{"t":"submap","name":"resize"}`, `{"t":"submap","name":null}` | увійшли в підмапу / вийшли |
-| `quit` | `{"t":"quit"}` | ядро завершується |
-| `launcher` | `{"t":"launcher"}` | Alt+Space (лише за явним запитом) |
-| `state` | `{"t":"state", …стан…}` | стан змінився (лише за явним запитом) |
+| `startup` | `{"t":"startup"}` | the core started (in practice a subscriber never sees it — the pipe opens a little later) |
+| `workspace` | `{"t":"workspace","ws":3,"monitor":1}` | monitor `monitor` (1…) now shows workspace `ws` (1…9) |
+| `focus` | `{"t":"focus","hwnd":1312930,"exe":"firefox.exe","title":"…"}` | focus moved to a managed window |
+| `open` | `{"t":"open","hwnd":…,"exe":"…","title":"…"}` | the core started managing a new window |
+| `close` | `{"t":"close","hwnd":…}` | a window closed or is no longer managed |
+| `monitors` | `{"t":"monitors"}` | a monitor was connected/disconnected, or resolution or scaling changed |
+| `game` | `{"t":"game","on":true}` | a fullscreen game is in the foreground (Tessel keys disabled) / the game closed |
+| `pause` | `{"t":"pause","on":true}` | the Alt+Shift+P pause was turned on / off |
+| `submap` | `{"t":"submap","name":"resize"}`, `{"t":"submap","name":null}` | entered a submap / left it |
+| `quit` | `{"t":"quit"}` | the core is shutting down |
+| `launcher` | `{"t":"launcher"}` | Alt+Space (only when explicitly requested) |
+| `state` | `{"t":"state", …state…}` | the state changed (only when explicitly requested) |
 
-### 2.2. Відповідь на команду
+### 2.2. Command reply
 
-`{"t":"reply","id":42,"ok":true}` або `{"t":"reply","id":42,"ok":false,"error":"немає вікон foo.exe"}`.
+`{"t":"reply","id":42,"ok":true}` or `{"t":"reply","id":42,"ok":false,"error":"no windows of foo.exe"}`.
 
-### 2.3. Стан (`tessel-msg state`)
+### 2.3. State (`tessel-msg state`)
 
 ```json
 {
@@ -178,28 +178,28 @@ tessel-msg subscribe focus | ForEach-Object {
 }
 ```
 
-`workspaces` завжди містить 9 елементів. `submap` — назва активної підмапи або `null`.
+`workspaces` always has 9 elements. `submap` is the name of the active submap or `null`.
 
-### 2.4. Власний клієнт (без tessel-msg)
+### 2.4. Writing your own client (without tessel-msg)
 
-Канал: `\\.\pipe\tessel-ipc`, рядки JSON (UTF-8, кожен закінчується `\n`). Після під'єднання ядро
-одразу надсилає останній стан (`{"t":"state",…}`), далі — новий стан після кожної зміни.
+Pipe: `\\.\pipe\tessel-ipc`, JSON lines (UTF-8, each terminated by `\n`). Right after you connect, the core
+sends the latest state (`{"t":"state",…}`), and then the new state after every change.
 
-| Запит | Що робить |
+| Request | What it does |
 |---|---|
-| `{"t":"call","id":1,"cmd":"workspace 2"}` | виконати команду, отримати `{"t":"reply","id":1,…}` |
-| `{"t":"command","cmd":"workspace 2"}` | виконати без відповіді (так робить бар) |
-| `{"t":"subscribe","events":["focus","workspace"]}` | отримувати події хуків (порожній список — усі) |
-| `{"t":"focus","hwnd":1312930}` | показати вікно (як клік у доці) |
+| `{"t":"call","id":1,"cmd":"workspace 2"}` | run a command and get `{"t":"reply","id":1,…}` |
+| `{"t":"command","cmd":"workspace 2"}` | run it without a reply (this is what the bar does) |
+| `{"t":"subscribe","events":["focus","workspace"]}` | receive hook events (an empty list means all) |
+| `{"t":"focus","hwnd":1312930}` | show a window (like a click in the dock) |
 
-**Не надсилай `{"t":"hello"}`** — це привітання оболонки (бару); ядро запам'ятовує з нього процес,
-якому дозволено брати фокус.
+**Do not send `{"t":"hello"}`** — that is the shell's (bar's) greeting; the core remembers the process that
+sent it as the one allowed to take focus.
 
 ---
 
-## 3. Хуки `[hooks]`
+## 3. Hooks `[hooks]`
 
-Ядро запускає твої команди на події. Кожен ключ — рядок або список рядків:
+The core runs your commands on events. Each key is a string or a list of strings:
 
 ```toml
 [hooks]
@@ -209,59 +209,59 @@ on_focus = []
 on_game = '''powershell -NoProfile -Command "if ($env:TESSEL_STATE -eq 'on') { Stop-Process -Name OneDrive -ErrorAction SilentlyContinue }"'''
 ```
 
-### 3.1. Як запускається команда
+### 3.1. How a command is run
 
-- через `cmd.exe /d /s /c "<команда>"` — тож працюють `&&`, `|`, `>`, `%TESSEL_WS%`.
-  **Але** не підставляй `%TESSEL_TITLE%` / `%TESSEL_EXE%` прямо в рядок: заголовок задає будь-яка
-  програма чи вебсторінка, і `&`, `|`, `>` у ньому стануть командами cmd. Читай їх у скрипті
-  (`$env:TESSEL_TITLE` у PowerShell) — так безпечно;
-- **без вікна консолі** (powershell, python тощо теж не блимають вікном); програми з вікнами
-  (`wt.exe`, `notepad`) показуються як звичайно;
-- **з правами звичайного користувача**, навіть коли ядро працює як адміністратор (токен Провідника),
-  як і `exec`;
-- робоча тека — тека конфігу `%APPDATA%\tessel`, тож скрипти поруч із `config.toml` можна писати
-  без повного шляху (`hooks\workspace.ps1`);
-- у `PATH` спереду — тека Tessel: `tessel-msg` доступна без шляху;
-- ядро нічого не чекає: хуки працюють в окремих потоках і не гальмують вікна;
-- команда довша за 1024 символи не запуститься (обмеження Windows для запуску з іншим токеном) —
-  винось логіку у `.ps1`.
+- via `cmd.exe /d /s /c "<command>"` — so `&&`, `|`, `>`, `%TESSEL_WS%` work.
+  **But** do not put `%TESSEL_TITLE%` / `%TESSEL_EXE%` straight into the string: any program or web page
+  sets its own title, and an `&`, `|` or `>` in it would become cmd commands. Read them inside the script
+  (`$env:TESSEL_TITLE` in PowerShell) — that is safe;
+- **without a console window** (powershell, python etc. do not flash a window either); programs with windows
+  (`wt.exe`, `notepad`) show up as usual;
+- **with regular user rights**, even when the core runs as administrator (Explorer's token),
+  just like `exec`;
+- the working folder is the config folder `%APPDATA%\tessel`, so scripts next to `config.toml` can be
+  referenced without a full path (`hooks\workspace.ps1`);
+- the Tessel folder is at the front of `PATH`: `tessel-msg` is available without a path;
+- the core does not wait for anything: hooks run on separate threads and do not slow down windows;
+- a command longer than 1024 characters will not start (a Windows limit for launching with another token) —
+  move the logic into a `.ps1`.
 
-### 3.2. Події і змінні середовища
+### 3.2. Events and environment variables
 
-| Ключ | Подія | Змінні |
+| Key | Event | Variables |
 |---|---|---|
-| `exec_once` | старт ядра (лише раз; при перечитуванні конфігу — ні) | `TESSEL_EVENT=startup` |
-| `on_workspace` | показано воркспейс | `TESSEL_WS` (1…9), `TESSEL_MONITOR` (1…) — де саме |
-| `on_focus` | фокус на кероване вікно | `TESSEL_HWND` (десяткове), `TESSEL_EXE`, `TESSEL_TITLE` |
-| `on_open` | нове кероване вікно | `TESSEL_HWND`, `TESSEL_EXE`, `TESSEL_TITLE` |
-| `on_close` | вікно закрилось | `TESSEL_HWND` |
-| `on_monitors` | змінились монітори | — |
-| `on_game` | ігровий режим | `TESSEL_STATE` = `on` / `off` |
-| `on_pause` | пауза | `TESSEL_STATE` = `on` / `off` |
-| `on_submap` | підмапа | `TESSEL_STATE` = `on` / `off`, `TESSEL_SUBMAP` (назва або порожньо) |
+| `exec_once` | core startup (only once; not on config reload) | `TESSEL_EVENT=startup` |
+| `on_workspace` | a workspace was shown | `TESSEL_WS` (1…9), `TESSEL_MONITOR` (1…) — where exactly |
+| `on_focus` | focus on a managed window | `TESSEL_HWND` (decimal), `TESSEL_EXE`, `TESSEL_TITLE` |
+| `on_open` | a new managed window | `TESSEL_HWND`, `TESSEL_EXE`, `TESSEL_TITLE` |
+| `on_close` | a window closed | `TESSEL_HWND` |
+| `on_monitors` | monitors changed | — |
+| `on_game` | game mode | `TESSEL_STATE` = `on` / `off` |
+| `on_pause` | pause | `TESSEL_STATE` = `on` / `off` |
+| `on_submap` | submap | `TESSEL_STATE` = `on` / `off`, `TESSEL_SUBMAP` (name or empty) |
 
-Завжди є `TESSEL_EVENT` (назва події: `startup`, `workspace`, `focus`, `open`, `close`, `monitors`,
-`game`, `pause`, `submap`). `TESSEL_WS` і `TESSEL_MONITOR` є й в інших подіях: якщо подія сама їх
-не містить — це воркспейс і монітор, активні на момент запуску (коли стан ядра вже відомий). Повний стан скрипт може взяти з
-`tessel-msg state`.
+`TESSEL_EVENT` is always set (the event name: `startup`, `workspace`, `focus`, `open`, `close`, `monitors`,
+`game`, `pause`, `submap`). `TESSEL_WS` and `TESSEL_MONITOR` are set for other events too: if the event itself
+does not carry them, they are the workspace and monitor active at launch time (once the core state is known).
+A script can get the full state from `tessel-msg state`.
 
-### 3.3. Захист від зливи процесів
+### 3.3. Protection against process floods
 
-- `on_focus` спрацьовує не на кожне перемикання: фокус має «заспокоїтись» на `focus_debounce_ms`
-  (150 мс). Швидка серія Alt+Tab чи `focus left/right` дасть **один** запуск — для останнього вікна;
-- інші події запускаються через ~30 мс (щоб стан ядра встиг оновитись) і не зливаються;
-- одночасно працює не більше 8 хуків; якщо всі 8 ще працюють — нова подія пропускається
-  (запис у лозі);
-- хук, що працює довше `timeout_s` (60 с), завершується разом із дочірніми процесами
-  (`taskkill /T`). `exec_once` і `exec-shell` не обмежуються. `timeout_s = 0` — без обмеження.
+- `on_focus` does not fire on every switch: focus has to settle for `focus_debounce_ms`
+  (150 ms). A quick burst of Alt+Tab or `focus left/right` gives **one** run — for the last window;
+- other events are launched after ~30 ms (so the core state has time to update) and are not merged;
+- at most 8 hooks run at once; if all 8 are still running, the new event is skipped
+  (with a log entry);
+- a hook running longer than `timeout_s` (60 s) is killed together with its child processes
+  (`taskkill /T`). `exec_once` and `exec-shell` are not limited. `timeout_s = 0` means no limit.
 
-### 3.4. Приклади (PowerShell)
+### 3.4. Examples (PowerShell)
 
-Журнал перемикань воркспейсів — `%APPDATA%\tessel\hooks\workspace.ps1`:
+Log of workspace switches — `%APPDATA%\tessel\hooks\workspace.ps1`:
 
 ```powershell
-# TESSEL_WS, TESSEL_MONITOR — від ядра
-"{0:HH:mm:ss} воркспейс {1} на моніторі {2}" -f (Get-Date), $env:TESSEL_WS, $env:TESSEL_MONITOR |
+# TESSEL_WS, TESSEL_MONITOR come from the core
+"{0:HH:mm:ss} workspace {1} on monitor {2}" -f (Get-Date), $env:TESSEL_WS, $env:TESSEL_MONITOR |
     Add-Content "$env:LOCALAPPDATA\tessel\workspaces.log"
 ```
 
@@ -270,7 +270,7 @@ on_game = '''powershell -NoProfile -Command "if ($env:TESSEL_STATE -eq 'on') { S
 on_workspace = "powershell -NoProfile -ExecutionPolicy Bypass -File hooks\\workspace.ps1"
 ```
 
-Нове вікно Telegram — одразу на воркспейс 9 і повідомлення — `hooks\open.ps1`:
+Send a new Telegram window straight to workspace 9 and show a notification — `hooks\open.ps1`:
 
 ```powershell
 if ($env:TESSEL_EXE -eq 'Telegram.exe') {
@@ -280,10 +280,10 @@ if ($env:TESSEL_EXE -eq 'Telegram.exe') {
 }
 ```
 
-(Для постійного розміщення простіше правило `[[rules]] match_exe = "Telegram" workspace = 9`;
-хук — коли потрібна логіка.)
+(For permanent placement a rule is simpler: `[[rules]] match_exe = "Telegram" workspace = 9`;
+use a hook when you need logic.)
 
-Ігровий режим: прибрати відволікання і повернути після гри — `hooks\game.ps1`:
+Game mode: remove distractions and bring them back after the game — `hooks\game.ps1`:
 
 ```powershell
 if ($env:TESSEL_STATE -eq 'on') {
@@ -293,15 +293,15 @@ if ($env:TESSEL_STATE -eq 'on') {
 }
 ```
 
-Показати назву підмапи при вході — `hooks\submap.ps1`:
+Show the submap name on entry — `hooks\submap.ps1`:
 
 ```powershell
 if ($env:TESSEL_STATE -eq 'on') {
-    tessel-msg notify "Режим: $env:TESSEL_SUBMAP (Esc — вихід)" | Out-Null
+    tessel-msg notify "Mode: $env:TESSEL_SUBMAP (Esc to exit)" | Out-Null
 }
 ```
 
-Автозапуск при старті Tessel:
+Autostart when Tessel starts:
 
 ```toml
 [hooks]
@@ -311,7 +311,7 @@ exec_once = [
 ]
 ```
 
-Довгоживучий скрипт, що реагує на події (замість хука на кожну подію) — `hooks\focus-feed.ps1`:
+A long-running script that reacts to events (instead of a hook per event) — `hooks\focus-feed.ps1`:
 
 ```powershell
 tessel-msg subscribe focus workspace | ForEach-Object {
@@ -323,35 +323,35 @@ tessel-msg subscribe focus workspace | ForEach-Object {
 }
 ```
 
-Рядок замість скрипту (у TOML — одинарні лапки `'…'`, щоб не екранувати `\` і `"`; якщо всередині
-потрібна `'` — потрійні `'''…'''`):
+An inline command instead of a script (in TOML use single quotes `'…'` so you do not have to escape `\` and `"`;
+if you need a `'` inside, use triple quotes `'''…'''`):
 
 ```toml
-on_pause = 'if "%TESSEL_STATE%"=="on" (tessel-msg notify Tessel на паузі)'
+on_pause = 'if "%TESSEL_STATE%"=="on" (tessel-msg notify Tessel is paused)'
 ```
 
-### 3.5. Діагностика
+### 3.5. Troubleshooting
 
-Лог ядра: `%LOCALAPPDATA%\tessel\tessel.log`. Помилки запуску хуків пишуться завжди
-(`ERROR хук workspace: …`), кожен запуск — лише з `verbose_log = true` у `[general]`.
+Core log: `%LOCALAPPDATA%\tessel\tessel.log`. Hook launch errors are always logged
+(`ERROR hook workspace: "…": …`); every launch is logged only with `verbose_log = true` in `[general]`.
 
 ---
 
-## 4. Підмапи клавіш (режими)
+## 4. Key submaps (modes)
 
-Підмапа — окремий набір клавіш, який діє, поки ти в ньому. Поки підмапа активна:
+A submap is a separate set of keys that is active while you are in it. While a submap is active:
 
-- спрацьовують **лише** її клавіші; глобальні Alt-комбінації не діють;
-- усе, що не прив'язане в підмапі, іде програмі як зазвичай;
-- **Esc** (без модифікаторів) виходить з підмапи, якщо Esc не перевизначено в ній самій;
-- у грі й на паузі клавіші підмапи не перехоплюються;
-- клавіші підмапи — **без обов'язкового Alt**: `"h"`, `"shift+h"`, `"ctrl+l"`, `"enter"`, `"esc"`;
-- автоповтор (утримання клавіші) працює для `focus` і `resize`.
+- **only** its keys fire; the global Alt combinations do not;
+- anything not bound in the submap goes to the program as usual;
+- **Esc** (without modifiers) leaves the submap, unless the submap itself rebinds Esc;
+- in a game and during pause, submap keys are not intercepted;
+- submap keys **do not require Alt**: `"h"`, `"shift+h"`, `"ctrl+l"`, `"enter"`, `"esc"`;
+- key repeat (holding a key) works for `focus` and `resize`.
 
-Назва активної підмапи — у стані (`"submap": "resize"`), вхід/вихід — подія `submap`
-і запис у лозі.
+The name of the active submap is in the state (`"submap": "resize"`); entering/leaving emits the `submap` event
+and a log entry.
 
-### 4.1. Приклад: режим зміни розміру
+### 4.1. Example: resize mode
 
 ```toml
 [keys]
@@ -368,12 +368,12 @@ on_pause = 'if "%TESSEL_STATE%"=="on" (tessel-msg notify Tessel на паузі)
 "shift+l" = "move right"
 "f" = "toggle-float"
 "enter" = "submap reset"
-# Esc виходить сам
+# Esc leaves on its own
 ```
 
-Alt+R → тримаєш `l`, поки вікно не стане потрібної ширини → Enter або Esc.
+Alt+R → hold `l` until the window is as wide as you want → Enter or Esc.
 
-### 4.2. Приклад: режим «запуск програм»
+### 4.2. Example: app launch mode
 
 ```toml
 [keys]
@@ -386,8 +386,8 @@ Alt+R → тримаєш `l`, поки вікно не стане потрібн
 "e" = "exec explorer.exe"
 ```
 
-Тут команди не виходять з підмапи самі — після запуску натисни Esc. Щоб виходити одразу, зроби
-рядок для cmd: `"t" = "exec-shell start \"\" wt.exe & tessel-msg submap reset"`.
+Here the commands do not leave the submap by themselves — press Esc after launching. To leave right away, make
+it a cmd string: `"t" = "exec-shell start \"\" wt.exe & tessel-msg submap reset"`.
 
-Підмапи можна вмикати й ззовні: `tessel-msg submap resize`, `tessel-msg submap reset`.
-Якщо при перечитуванні конфігу активна підмапа зникла — Tessel виходить з неї.
+Submaps can also be toggled from outside: `tessel-msg submap resize`, `tessel-msg submap reset`.
+If the active submap disappears on config reload, Tessel leaves it.

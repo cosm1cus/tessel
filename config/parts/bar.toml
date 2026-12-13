@@ -1,26 +1,26 @@
-# Бар — пропоновані секції для config/default.toml.
-# Усе, що закоментовано, — типові значення: бар і без них виглядає так само.
-# Повний довідник: docs/customization/bar.md.
+# Bar: proposed sections for config/default.toml.
+# Everything commented out is a default value: the bar looks the same without it.
+# Full reference: docs/customization/bar.md.
 
 [bar]
 enabled = true
-# Іконки трею в барі; понад tray_max — сховані під «⌃».
+# Tray icons in the bar; icons beyond tray_max are hidden under "⌃".
 tray = true
 tray_max = 8
-# На яких моніторах бар: "all", "primary", номер (1…) або ім'я ("DISPLAY2"); можна списком.
+# Which monitors get a bar: "all", "primary", a number (1…) or a name ("DISPLAY2"); a list works too.
 # monitors = "all"
-# Модулі зліва, по центру і справа (справа — у порядку зліва направо).
+# Modules on the left, centre and right (the right ones are listed left to right as well).
 # left = ["logo", "workspaces", "scratchpad"]
 # center = ["title"]
 # right = ["tray", "cpu", "mem", "battery", "net", "volume", "kbd", "clock", "barcode"]
 
-# Інший набір модулів на окремому моніторі (номер, "primary", "secondary" або ім'я):
+# A different module set on a specific monitor (number, "primary", "secondary" or name):
 # [bar.monitor."2"]
 # right = ["cpu", "mem", "clock"]
 # [bar.monitor.DISPLAY3]
 # enabled = false
 
-# Налаштування модуля: формат, дії, пороги станів, вигляд.
+# Module settings: format, actions, state thresholds, look.
 # [bar.module.cpu]
 # format = "{usage}%"
 # states = { warning = 70, critical = 90 }
@@ -28,6 +28,7 @@ tray_max = 8
 # [bar.module.cpu.state.critical]
 # color = "crit"
 
+# Day and month names are in English by default; lang "uk" switches them to Ukrainian.
 # [bar.module.clock]
 # format = "%H:%M"
 # format_date = "%a, %-d %b"
@@ -40,19 +41,19 @@ tray_max = 8
 # names = { "1" = "web", "2" = "code" }
 # icons = { "3" = "music" }
 
-# Ще модулі: disk, gpu (NVIDIA), media (що грає), text, spacer, separator.
+# More modules: disk, gpu (NVIDIA), media (now playing), text, spacer, separator.
 # [bar.module.disk]
 # path = "D:\\"
 # format = "{free}"
 
-# Власний модуль зі скрипта (PowerShell, що друкує JSON) — додати в left/center/right як "custom/miner".
+# A custom module from a script (PowerShell that prints JSON); add it to left/center/right as "custom/miner".
 # [bar.module."custom/miner"]
 # exec = "powershell -NoProfile -ExecutionPolicy Bypass -File scripts\\miner.ps1"
 # return = "json"
 # interval = 10
 # on_click = "exec notepad.exe scripts\\miner.ps1"
 
-# Вигляд самої панелі (типові значення — поточний бар):
+# The look of the panel itself (the defaults are the current bar):
 # [style.bar]
 # position = "top"
 # height = 30

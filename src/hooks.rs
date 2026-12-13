@@ -1,14 +1,14 @@
-//! Хуки: зовнішні команди на події ядра (`[hooks]` у конфігу) і автозапуск.
-//! Точки виклику вже розставлені в ядрі (wm.rs, main.rs); тут — що з ними робити.
+//! Hooks: external commands run on core events (`[hooks]` in the config) and autostart.
+//! The call sites are already in the core (wm.rs, main.rs); this module decides what to do with them.
 //!
-//! Як це працює:
-//! - `emit` викликається в потоці WM і нічого не чекає: подія одразу йде підписникам IPC
-//!   (`tessel-msg subscribe`), а команди — в окремий потік-диспетчер;
-//! - диспетчер чекає ~30 мс (щоб стан ядра встиг оновитись), а фокус — `focus_debounce_ms`:
-//!   серія швидких перемикань фокусу дає ОДИН запуск хука для останнього вікна;
-//! - команда виконується через `cmd /d /s /c` без вікна консолі. Ядро має права адміністратора,
-//!   тому процес стартує з токеном Провідника (звичайні права користувача), як і `exec`;
-//! - процес, що працює довше за `timeout_s`, завершується разом із дочірніми (taskkill /T).
+//! How it works:
+//! - `emit` is called on the WM thread and never waits: the event goes straight to IPC subscribers
+//!   (`tessel-msg subscribe`), and commands go to a separate dispatcher thread;
+//! - the dispatcher waits ~30 ms (so the core state has time to update), and focus waits `focus_debounce_ms`:
+//!   a burst of quick focus changes runs the hook ONCE, for the last window;
+//! - the command runs via `cmd /d /s /c` without a console window. The core has admin rights,
+//!   so the process starts with Explorer's token (regular user rights), just like `exec`;
+//! - a process running longer than `timeout_s` is killed together with its children (taskkill /T).
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -26,21 +26,21 @@ use windows::core::{PCWSTR, PWSTR};
 use crate::ipc::{self, Event};
 use crate::win::wide;
 
-/// Скільки хуків з таймаутом можуть працювати одночасно; решта подій пропускається.
+/// How many hooks with a timeout may run at once; further events are skipped.
 const MAX_RUNNING: usize = 8;
-/// Затримка перед запуском (крім фокусу): ядро встигає розіслати новий стан.
+/// Delay before launching (except focus): gives the core time to broadcast the new state.
 const SETTLE: Duration = Duration::from_millis(30);
 
-/// Одна команда або список: `on_focus = "..."` чи `on_focus = ["...", "..."]`.
+/// One command or a list: `on_focus = "..."` or `on_focus = ["...", "..."]`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Cmds(pub Vec<String>);
 
 impl<'de> Deserialize<'de> for Cmds {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        // поблажливо: неправильний тип — попередження в лог, а не зламаний конфіг
+        // lenient: a wrong type is a warning in the log, not a broken config
         let v = toml::Value::deserialize(d)?;
         Ok(Cmds(cmds_from_value(&v).unwrap_or_else(|e| {
-            crate::log::warn(format!("[hooks]: {e} — пропущено"));
+            crate::log::warn(format!("[hooks]: {e}, skipped"));
             vec![]
         })))
     }
@@ -52,18 +52,18 @@ fn cmds_from_value(v: &toml::Value) -> Result<Vec<String>, String> {
         toml::Value::String(s) => Ok(keep(s).into_iter().collect()),
         toml::Value::Array(a) => a
             .iter()
-            .map(|x| x.as_str().map(keep).ok_or_else(|| format!("очікується рядок, а не {x}")))
+            .map(|x| x.as_str().map(keep).ok_or_else(|| format!("expected a string, got {x}")))
             .filter_map(|r| r.transpose())
             .collect(),
-        other => Err(format!("очікується рядок або список рядків, а не {other}")),
+        other => Err(format!("expected a string or a list of strings, got {other}")),
     }
 }
 
-/// `[hooks]` у config.toml.
+/// `[hooks]` in config.toml.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
 pub struct HooksCfg {
-    /// Один раз при старті ядра (не при перечитуванні конфігу).
+    /// Once at core startup (not on config reload).
     pub exec_once: Cmds,
     pub on_workspace: Cmds,
     pub on_focus: Cmds,
@@ -73,9 +73,9 @@ pub struct HooksCfg {
     pub on_game: Cmds,
     pub on_pause: Cmds,
     pub on_submap: Cmds,
-    /// Фокус «заспокоюється» стільки мс, перш ніж запустити on_focus.
+    /// Focus must "settle" for this many ms before on_focus runs.
     pub focus_debounce_ms: u64,
-    /// Через стільки секунд хук (крім exec_once) примусово завершується; 0 — без обмеження.
+    /// After this many seconds a hook (except exec_once) is killed; 0 means no limit.
     pub timeout_s: u64,
 }
 
@@ -114,31 +114,31 @@ impl HooksCfg {
     }
 }
 
-/// Подія ядра, на яку можна повісити скрипт.
+/// A core event a script can be attached to.
 #[derive(Debug, Clone)]
 pub enum HookEvent {
-    /// Ядро запустилось (для `exec_once`).
+    /// The core has started (for `exec_once`).
     Startup,
-    /// На моніторі `monitor` (1…) показано воркспейс `ws` (1…9).
+    /// Monitor `monitor` (1…) now shows workspace `ws` (1…9).
     Workspace { ws: usize, monitor: usize },
-    /// Фокус перейшов на вікно.
+    /// Focus moved to a window.
     Focus { hwnd: isize, exe: String, title: String },
-    /// Ядро почало керувати новим вікном.
+    /// The core started managing a new window.
     Open { hwnd: isize, exe: String, title: String },
-    /// Вікно закрилось / більше не кероване.
+    /// A window closed / is no longer managed.
     Close { hwnd: isize },
-    /// Змінились монітори (підключили, відключили, змінили роздільність).
+    /// Monitors changed (connected, disconnected, resolution changed).
     Monitors,
-    /// Режим гри (повноекранна гра) увімкнувся / вимкнувся.
+    /// Game mode (a fullscreen game) turned on / off.
     Game(bool),
-    /// Пауза (Alt+Shift+P) увімкнулась / вимкнулась.
+    /// Pause (Alt+Shift+P) turned on / off.
     Pause(bool),
-    /// Увійшли в підмапу клавіш (None — вийшли).
+    /// Entered a key submap (None means it was exited).
     Submap(Option<String>),
 }
 
 impl HookEvent {
-    /// Назва події: TESSEL_EVENT і поле "t" у JSON для підписників.
+    /// Event name: TESSEL_EVENT and the "t" field in JSON for subscribers.
     pub fn name(&self) -> &'static str {
         match self {
             HookEvent::Startup => "startup",
@@ -153,7 +153,7 @@ impl HookEvent {
         }
     }
 
-    /// Подія для підписників IPC.
+    /// Event for IPC subscribers.
     pub fn to_event(&self) -> Event {
         match self.clone() {
             HookEvent::Startup => Event::Startup,
@@ -169,8 +169,8 @@ impl HookEvent {
     }
 }
 
-/// Змінні середовища для команди хука. `state` — останній стан ядра (для TESSEL_WS / TESSEL_MONITOR,
-/// якщо подія сама їх не містить).
+/// Environment variables for a hook command. `state` is the last core state (for TESSEL_WS / TESSEL_MONITOR
+/// when the event itself does not carry them).
 pub fn env_for(e: &HookEvent, state: Option<&ipc::State>) -> Vec<(String, String)> {
     let mut v: Vec<(String, String)> = vec![("TESSEL_EVENT".into(), e.name().into())];
     let mut put = |k: &str, val: String| v.push((k.into(), val));
@@ -208,12 +208,12 @@ pub fn env_for(e: &HookEvent, state: Option<&ipc::State>) -> Vec<(String, String
     v
 }
 
-// ---------- диспетчер ----------
+// ---------- dispatcher ----------
 
 struct Job {
     event: HookEvent,
     cmds: Vec<String>,
-    /// Таймаут процесу (None — не чекати і не вбивати).
+    /// Process timeout (None: don't wait and don't kill).
     timeout: Option<Duration>,
     debounce: Duration,
 }
@@ -221,7 +221,7 @@ struct Job {
 static TX: OnceLock<Sender<Job>> = OnceLock::new();
 static RUNNING: AtomicUsize = AtomicUsize::new(0);
 
-/// Викликається ядром на кожну подію. Не блокує: команди запускаються окремо.
+/// Called by the core on every event. Non-blocking: commands are launched separately.
 pub fn emit(cfg: &HooksCfg, e: HookEvent) {
     ipc::broadcast_hook(e.name(), &e.to_event());
     let cmds = cfg.cmds_for(&e);
@@ -236,14 +236,14 @@ pub fn emit(cfg: &HooksCfg, e: HookEvent) {
     let tx = TX.get_or_init(|| {
         let (tx, rx) = channel::<Job>();
         if let Err(e) = std::thread::Builder::new().name("hooks".into()).spawn(move || dispatcher(rx)) {
-            crate::log::error(format!("хуки: не вдалося запустити потік: {e}"));
+            crate::log::error(format!("hooks: failed to start the thread: {e}"));
         }
         tx
     });
     let _ = tx.send(job);
 }
 
-/// Поставити подію в чергу: фокус замінює попередній ще не запущений фокус (коалесценція).
+/// Queue an event: a focus event replaces the previous focus event that has not run yet (coalescing).
 fn schedule(queue: &mut Vec<(Instant, Job)>, job: Job, now: Instant) {
     let due = if matches!(job.event, HookEvent::Focus { .. }) {
         queue.retain(|(_, j)| !matches!(j.event, HookEvent::Focus { .. }));
@@ -288,7 +288,7 @@ fn last_state() -> Option<ipc::State> {
     }
 }
 
-/// Ядро могли запустити при вході в систему раніше за Провідник: exec_once чекає його до 30 с.
+/// The core may start at logon before Explorer: exec_once waits for it up to 30 s.
 fn wait_shell() {
     for _ in 0..60 {
         if !unsafe { GetShellWindow() }.is_invalid() {
@@ -304,8 +304,8 @@ fn run_job(mut j: Job) {
     }
     let st = last_state();
     if let HookEvent::Focus { hwnd, .. } = &j.event {
-        // Події фокусу приходять асинхронно: після серії швидких перемикань остання подія може бути
-        // застарілою. Хук має отримати вікно, яке у фокусі зараз (якщо Tessel ним керує).
+        // Focus events arrive asynchronously: after a burst of quick changes the last event may be
+        // stale. The hook must get the window that is focused now (if Tessel manages it).
         let fg = crate::win::foreground();
         let managed = |h: isize| {
             st.as_ref().is_some_and(|s| s.workspaces.iter().any(|w| w.windows.iter().any(|x| x.hwnd == h)))
@@ -318,32 +318,32 @@ fn run_job(mut j: Job) {
     let env = env_for(&j.event, st.as_ref());
     for cmd in &j.cmds {
         if j.timeout.is_some() && RUNNING.load(Ordering::SeqCst) >= MAX_RUNNING {
-            crate::log::warn(format!("хук {}: уже працює {MAX_RUNNING} хуків — «{cmd}» пропущено", j.event.name()));
+            crate::log::warn(format!("hook {}: {MAX_RUNNING} hooks running, \"{cmd}\" skipped", j.event.name()));
             continue;
         }
-        crate::log::debug(format!("хук {}: {cmd}", j.event.name()));
+        crate::log::debug(format!("hook {}: {cmd}", j.event.name()));
         if let Err(e) = run_hidden(cmd, &env, j.timeout) {
-            crate::log::error(format!("хук {}: «{cmd}»: {e}", j.event.name()));
+            crate::log::error(format!("hook {}: \"{cmd}\": {e}", j.event.name()));
         }
     }
 }
 
-/// `exec-shell`: виконати рядок через cmd без вікна, не чекаючи.
+/// `exec-shell`: run a string via cmd without a window, without waiting.
 pub fn exec_shell(cmd: String) {
     std::thread::spawn(move || match run_hidden(&cmd, &[("TESSEL_EVENT".into(), "exec".into())], None) {
         Ok(()) => crate::log::info(format!("exec-shell: {cmd}")),
-        Err(e) => crate::log::error(format!("exec-shell «{cmd}»: {e}")),
+        Err(e) => crate::log::error(format!("exec-shell \"{cmd}\": {e}")),
     });
 }
 
-// ---------- запуск процесу ----------
+// ---------- process launch ----------
 
-/// Командний рядок: `"cmd.exe" /d /s /c "<команда>"` (з /s cmd знімає лише крайні лапки).
+/// Command line: `"cmd.exe" /d /s /c "<command>"` (with /s, cmd strips only the outer quotes).
 fn cmd_line(comspec: &str, cmd: &str) -> String {
     format!("\"{comspec}\" /d /s /c \"{cmd}\"")
 }
 
-/// Блок середовища: поточне + наше, відсортоване без урахування регістру, UTF-16 з подвійним нулем.
+/// Environment block: current + ours, sorted case-insensitively, UTF-16 with a double null.
 fn env_block(base: impl IntoIterator<Item = (String, String)>, extra: &[(String, String)]) -> Vec<u16> {
     let mut map: HashMap<String, (String, String)> = HashMap::new();
     for (k, v) in base.into_iter().chain(extra.iter().cloned()) {
@@ -363,7 +363,7 @@ fn env_block(base: impl IntoIterator<Item = (String, String)>, extra: &[(String,
     out
 }
 
-/// PATH з текою tessel.exe попереду: у хуках `tessel-msg` доступний без шляху.
+/// PATH with the tessel.exe folder first: hooks can call `tessel-msg` without a path.
 fn path_with_exe_dir(base: &[(String, String)]) -> Option<String> {
     let exe = std::env::current_exe().ok()?;
     let dir = exe.parent()?.to_string_lossy().into_owned();
@@ -381,7 +381,7 @@ fn prepend_path(dir: &str, old: &str) -> String {
     }
 }
 
-/// Каталог конфігу: робоча тека хуків (скрипти поруч із config.toml можна писати без шляху).
+/// Config directory: the hooks' working folder (scripts next to config.toml can be called without a path).
 fn work_dir() -> Option<Vec<u16>> {
     let p = crate::config::config_path();
     let d = p.parent()?;
@@ -393,12 +393,12 @@ fn elevated() -> bool {
     *E.get_or_init(crate::win::self_elevated)
 }
 
-/// Первинний токен процесу Провідника (вікна робочого столу) — звичайні права користувача.
+/// Primary token of the Explorer process (desktop window): regular user rights.
 fn shell_token() -> Result<HANDLE, String> {
     unsafe {
         let hw = GetShellWindow();
         if hw.is_invalid() {
-            return Err("немає вікна робочого столу (Провідник не запущено?)".into());
+            return Err("no desktop window (is Explorer not running?)".into());
         }
         let mut pid = 0u32;
         GetWindowThreadProcessId(hw, Some(&mut pid));
@@ -417,13 +417,13 @@ fn shell_token() -> Result<HANDLE, String> {
     }
 }
 
-/// Запускає команду через cmd без вікна консолі. Якщо ядро адмінське — від імені Провідника.
-/// `timeout`: Some — окремий потік чекає процес і вбиває його (з дочірніми) по таймауту.
+/// Runs a command via cmd without a console window. If the core is elevated, runs it as Explorer.
+/// `timeout`: Some means a separate thread waits for the process and kills it (with children) on timeout.
 fn run_hidden(cmd: &str, env: &[(String, String)], timeout: Option<Duration>) -> Result<(), String> {
     let comspec = std::env::var("ComSpec").unwrap_or_else(|_| r"C:\Windows\System32\cmd.exe".into());
     let line = cmd_line(&comspec, cmd);
     if elevated() && line.encode_utf16().count() > 1024 {
-        return Err("команда довша за 1024 символи".into());
+        return Err("command is longer than 1024 characters".into());
     }
     let mut line_w = wide(&line);
     let base: Vec<(String, String)> =
@@ -482,14 +482,14 @@ fn run_hidden(cmd: &str, env: &[(String, String)], timeout: Option<Duration>) ->
         }
         return Ok(());
     };
-    // HANDLE не Send — передаємо як число
+    // HANDLE is not Send: pass it as a number
     let (hp, pid, cmd) = (pi.hProcess.0 as isize, pi.dwProcessId, cmd.to_string());
     RUNNING.fetch_add(1, Ordering::SeqCst);
     let spawned = std::thread::Builder::new().name("hook-wait".into()).spawn(move || {
         let h = HANDLE(hp as _);
         let ms = t.as_millis().min(u32::MAX as u128 - 1) as u32;
         if unsafe { WaitForSingleObject(h, ms) } == WAIT_TIMEOUT {
-            crate::log::warn(format!("хук працює довше {} с — завершую: {cmd}", t.as_secs()));
+            crate::log::warn(format!("hook running longer than {} s, killing it: {cmd}", t.as_secs()));
             kill_tree(pid);
             unsafe {
                 let _ = TerminateProcess(h, 1);
@@ -509,7 +509,7 @@ fn run_hidden(cmd: &str, env: &[(String, String)], timeout: Option<Duration>) ->
     Ok(())
 }
 
-/// Завершити процес разом із дочірніми (powershell, запущений із cmd, тощо).
+/// Kill a process together with its children (powershell started from cmd, etc.).
 fn kill_tree(pid: u32) {
     use std::os::windows::process::CommandExt;
     let _ = std::process::Command::new("taskkill.exe")
@@ -539,7 +539,7 @@ mod tests {
         assert_eq!(w.hooks.exec_once, Cmds(vec!["wt.exe".into()]));
         assert_eq!(w.hooks.on_focus, Cmds(vec!["a".into(), "b".into()]));
         assert_eq!(w.hooks.focus_debounce_ms, 50);
-        // неправильний тип не ламає конфіг
+        // a wrong type does not break the config
         assert!(w.hooks.on_game.0.is_empty());
         assert_eq!(w.hooks.timeout_s, 60);
         let w: Wrap = toml::from_str("").unwrap();

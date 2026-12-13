@@ -1,15 +1,15 @@
-# ---- Вікна: відступи, розкладки, правила, оформлення, анімації ----
-# Пропоновані доповнення до config/default.toml. Без цих ключів усе працює як раніше.
-# Повна довідка: docs/customization/windows.md
+# ---- Windows: gaps, layouts, rules, decoration, animations ----
+# Proposed additions to config/default.toml. Without these keys everything works as before.
+# Full reference: docs/customization/windows.md
 
 [gaps]
-# У пікселях при масштабі 100% (множаться на масштаб монітора).
+# In pixels at 100% scale (multiplied by the monitor scale).
 inner = 8
 outer = 8
-# Одне тайлове вікно на воркспейсі — без відступів.
+# A single tiled window on a workspace gets no gaps.
 smart_gaps = false
 
-# Відступи окремих воркспейсів і моніторів (воркспейс важливіший за монітор):
+# Gaps for individual workspaces and monitors (a workspace overrides a monitor):
 # [gaps.workspace.3]
 # inner = 0
 # outer = 0
@@ -19,34 +19,34 @@ smart_gaps = false
 [layout]
 split_ratio = 0.5
 resize_step = 0.05
-# Розкладка воркспейсів: "dwindle" (дерево, як у Hyprland) | "master" (головне вікно + стос).
+# Workspace layout: "dwindle" (a tree, like in Hyprland) | "master" (master window + stack).
 default = "dwindle"
-# Розкладка master: частка головного вікна, скільки головних, з якого боку.
+# Master layout: share of the master area, how many master windows, which side.
 master_ratio = 0.55
 master_count = 1
 master_side = "left"
 
-# Розкладка окремих воркспейсів:
+# Layout of individual workspaces:
 # [layout.workspace]
 # "2" = "master"
 
 [decor]
-# Усе в [decor] необов'язкове: не задане — не чіпаємо (вікно як у застосунку).
-# Кути: "default" | "round" | "round_small" | "square".
+# Everything in [decor] is optional: whatever is not set is left alone (the window looks as the app made it).
+# Corners: "default" | "round" | "round_small" | "square".
 # corners = "round"
-# Темний заголовок.
+# Dark title bar.
 # dark_title = true
-# Кольори заголовка: токен теми ("bg2", "accent@0.5"), "#rrggbb" або "default".
+# Title bar colors: a theme token ("bg2", "accent@0.5"), "#rrggbb" or "default".
 # caption_color = "bg2"
 # text_color = "ink"
-# Рамка DWM: вікно у фокусі (замість [border] color) і без фокусу ("none" — без рамки).
+# DWM border: focused window (replaces [border] color) and unfocused ("none" means no border).
 # active_border = "accent"
 # inactive_border = "line2"
-# Фон вікна (Windows 11 22H2+): "auto" | "none" | "mica" | "acrylic" | "tabbed".
+# Window backdrop (Windows 11 22H2+): "auto" | "none" | "mica" | "acrylic" | "tabbed".
 # backdrop = "mica"
 
 [decor.border]
-# "dwm" — колір системної рамки (як зараз); "overlay" — власна рамка з градієнтом.
+# "dwm": color the DWM border (as now); "overlay": Tessel's own overlay border with a gradient.
 mode = "dwm"
 # width = 2
 # radius = 8
@@ -57,20 +57,20 @@ mode = "dwm"
 # rotate_period = 6
 
 [decor.animations]
-# Криві cubic-bezier: назва = [x1, y1, x2, y2]. Вбудовані: default, linear, ease, ease-in, ease-out, ease-in-out.
+# cubic-bezier curves: name = [x1, y1, x2, y2]. Built-in: default, linear, ease, ease-in, ease-out, ease-in-out.
 curves = { smooth = [0.05, 0.9, 0.1, 1.05] }
-# Переміщення тайлів; ms не задано — [effects] animation_ms.
+# Tile movement; without ms, [effects] animation_ms is used.
 move = { curve = "default" }
-# Поява вікна: "none" | "fade" | "pop".
+# Window appearance: "none" | "fade" | "pop".
 open = { style = "none", ms = 160 }
-# Перемикання воркспейсу: "none" | "fade" | "slide" | "slidevert".
+# Workspace switch: "none" | "fade" | "slide" | "slidevert".
 workspace = { style = "none", ms = 220, distance = 0.2 }
 
-# Правила: match_exe / match_class / match_title — підрядок без урахування регістру
-# або регулярний вираз із префіксом "re:" (регістр не враховувати — "re:(?i)…").
-# Дії: action ("tile" | "float" | "ignore"), workspace, monitor, size, position,
+# Rules: match_exe / match_class / match_title is a case-insensitive substring
+# or a regular expression with the "re:" prefix (for case-insensitive matching use "re:(?i)…").
+# Actions: action ("tile" | "float" | "ignore"), workspace, monitor, size, position,
 # opacity_active, opacity_inactive, no_anim, no_border, no_opacity, fullscreen, decor = { … }.
-# Замість старого match_title = "Picture-in-Picture" (підрядок) — точний збіг:
+# An exact match instead of the old match_title = "Picture-in-Picture" (substring):
 [[rules]]
 match_title = "re:^Picture-in-Picture$"
 action = "float"

@@ -1,38 +1,38 @@
-# Довідник: хуки, підмапи, команди для скриптів
+# Reference: hooks, submaps, commands for scripts
 
-Ключі конфігу (`%APPDATA%\tessel\config.toml`) для скриптів і режимів клавіш. Пояснення, формати
-подій і приклади PowerShell — у [scripting.md](scripting.md).
+Config keys (`%APPDATA%\tessel\config.toml`) for scripts and key modes. Explanations, event formats and
+PowerShell examples are in [scripting.md](scripting.md).
 
-Усі секції необов'язкові: без них Tessel поводиться так само, як раніше. Помилка в цих секціях
-(неправильний тип, невідома клавіша чи команда) не ламає конфіг — лише запис `WARN` у лозі ядра
-(`%LOCALAPPDATA%\tessel\tessel.log`), решта працює.
+All sections are optional: without them Tessel behaves exactly as before. An error in these sections
+(wrong type, unknown key or command) does not break the config: it only produces a `WARN` entry in the
+core log (`%LOCALAPPDATA%\tessel\tessel.log`), and everything else keeps working.
 
 ## `[hooks]`
 
-Кожен `exec_once` / `on_*` — рядок або список рядків. Команда виконується через
-`cmd /d /s /c` без вікна консолі, з правами звичайного користувача, у теці `%APPDATA%\tessel`.
+Each `exec_once` / `on_*` is a string or a list of strings. The command runs via `cmd /d /s /c` without a
+console window, with normal user rights, in the `%APPDATA%\tessel` directory.
 
-| Ключ | Тип | Типово | Опис |
+| Key | Type | Default | Description |
 |---|---|---|---|
-| `exec_once` | рядок / список | `[]` | Один раз при старті ядра. Не обмежується таймаутом. |
-| `on_workspace` | рядок / список | `[]` | Показано воркспейс. `TESSEL_WS`, `TESSEL_MONITOR`. |
-| `on_focus` | рядок / список | `[]` | Фокус на кероване вікно (після `focus_debounce_ms`). `TESSEL_HWND`, `TESSEL_EXE`, `TESSEL_TITLE`. |
-| `on_open` | рядок / список | `[]` | Нове кероване вікно. `TESSEL_HWND`, `TESSEL_EXE`, `TESSEL_TITLE`. |
-| `on_close` | рядок / список | `[]` | Вікно закрилось / більше не кероване. `TESSEL_HWND`. |
-| `on_monitors` | рядок / список | `[]` | Змінились монітори. |
-| `on_game` | рядок / список | `[]` | Ігровий режим увімкнувся / вимкнувся. `TESSEL_STATE` = `on`/`off`. |
-| `on_pause` | рядок / список | `[]` | Пауза увімкнулась / вимкнулась. `TESSEL_STATE` = `on`/`off`. |
-| `on_submap` | рядок / список | `[]` | Вхід / вихід з підмапи. `TESSEL_STATE`, `TESSEL_SUBMAP`. |
-| `focus_debounce_ms` | число | `150` | Скільки мс фокус має не змінюватись, щоб запустити `on_focus` (серія перемикань → один запуск). |
-| `timeout_s` | число | `60` | Хук, що працює довше, завершується з дочірніми процесами. `0` — без обмеження. |
+| `exec_once` | string / list | `[]` | Once at core startup. Not subject to the timeout. |
+| `on_workspace` | string / list | `[]` | A workspace was shown. `TESSEL_WS`, `TESSEL_MONITOR`. |
+| `on_focus` | string / list | `[]` | Focus moved to a managed window (after `focus_debounce_ms`). `TESSEL_HWND`, `TESSEL_EXE`, `TESSEL_TITLE`. |
+| `on_open` | string / list | `[]` | A new managed window. `TESSEL_HWND`, `TESSEL_EXE`, `TESSEL_TITLE`. |
+| `on_close` | string / list | `[]` | A window closed / is no longer managed. `TESSEL_HWND`. |
+| `on_monitors` | string / list | `[]` | Monitors changed. |
+| `on_game` | string / list | `[]` | Game mode turned on / off. `TESSEL_STATE` = `on`/`off`. |
+| `on_pause` | string / list | `[]` | Pause turned on / off. `TESSEL_STATE` = `on`/`off`. |
+| `on_submap` | string / list | `[]` | Entering / leaving a submap. `TESSEL_STATE`, `TESSEL_SUBMAP`. |
+| `focus_debounce_ms` | number | `150` | How many ms focus must stay put before `on_focus` runs (a burst of switches → one run). |
+| `timeout_s` | number | `60` | A hook running longer than this is killed along with its child processes. `0`: no limit. |
 
-**Безпека:** заголовок вікна (`TESSEL_TITLE`) задає будь-яка програма чи вебсторінка. Не підставляй
-`%TESSEL_TITLE%` / `%TESSEL_EXE%` прямо в рядок для cmd — символи `&`, `|`, `>` у заголовку стануть
-командами. Читай їх у скрипті: `$env:TESSEL_TITLE` у PowerShell.
+**Security:** any program or web page can set a window title (`TESSEL_TITLE`). Do not substitute
+`%TESSEL_TITLE%` / `%TESSEL_EXE%` directly into a cmd string: `&`, `|`, `>` in the title would become
+commands. Read them inside the script instead: `$env:TESSEL_TITLE` in PowerShell.
 
-Змінна `TESSEL_EVENT` (назва події) є завжди; `TESSEL_WS` / `TESSEL_MONITOR` — у кожній події,
-коли стан ядра вже відомий (для `on_workspace` — з самої події). Одночасно працює не більше 8 хуків
-із таймаутом.
+The `TESSEL_EVENT` variable (the event name) is always set; `TESSEL_WS` / `TESSEL_MONITOR` are set in
+every event once the core state is known (for `on_workspace`, from the event itself). At most 8 hooks with
+a timeout run at the same time.
 
 ```toml
 [hooks]
@@ -44,15 +44,15 @@ focus_debounce_ms = 150
 timeout_s = 60
 ```
 
-## `[keys.submap.<назва>]`
+## `[keys.submap.<name>]`
 
-Підмапа клавіш: `"клавіша" = "команда"`. Клавіші — як у `[keys]`, але **Alt не обов'язковий**
-(`"h"`, `"shift+h"`, `"ctrl+l"`, `"enter"`, `"esc"`, `"f5"`…). Увійти — команда `submap <назва>`,
-вийти — `submap reset` або Esc (якщо Esc не прив'язаний у самій підмапі).
+A key submap: `"key" = "command"`. Keys work as in `[keys]`, but **Alt is not required**
+(`"h"`, `"shift+h"`, `"ctrl+l"`, `"enter"`, `"esc"`, `"f5"`…). Enter with the `submap <name>` command,
+leave with `submap reset` or Esc (unless Esc is bound in the submap itself).
 
-Поки підмапа активна, діють лише її клавіші; решта клавіш іде програмам як зазвичай.
-Порожня підмапа (`[keys.submap.idle]` без ключів) — «режим, у якому Tessel нічого не перехоплює,
-крім Esc».
+While a submap is active, only its keys apply; all other keys go to programs as usual.
+An empty submap (`[keys.submap.idle]` with no keys) is a "mode in which Tessel intercepts nothing but
+Esc".
 
 ```toml
 [keys]
@@ -66,23 +66,23 @@ timeout_s = 60
 "enter" = "submap reset"
 ```
 
-## Нові команди
+## New commands
 
-Працюють у `[keys]`, у підмапах, у `tessel-msg <команда>` і в IPC.
+They work in `[keys]`, in submaps, in `tessel-msg <command>` and over IPC.
 
-| Команда | Аргумент | Опис |
+| Command | Argument | Description |
 |---|---|---|
-| `submap <назва>` | назва з `[keys.submap]` | Увійти в підмапу. Невідома назва — помилка. |
-| `submap reset` | — | Вийти з підмапи. |
-| `focus-window <ціль>` | HWND (`132456`, `0x2054a`) або exe (`firefox`, `Code.exe`) | Фокус на вікно; для exe повторний виклик — наступне вікно програми. |
-| `move-to-monitor <ціль>` | номер (1…) або `left`/`right`/`up`/`down` | Перенести вікно у фокусі на монітор (на його поточний воркспейс). |
-| `exec-shell <рядок>` | рядок для `cmd /c` | Виконати без вікна консолі, як користувач (не адміністратор). |
-| `notify <текст>` | текст | Плашка з текстом угорі активного монітора на ~2,5 с. |
+| `submap <name>` | a name from `[keys.submap]` | Enter a submap. An unknown name is an error. |
+| `submap reset` | — | Leave the submap. |
+| `focus-window <target>` | HWND (`132456`, `0x2054a`) or exe (`firefox`, `Code.exe`) | Focus the window; for an exe, calling again moves to the app's next window. |
+| `move-to-monitor <target>` | number (1…) or `left`/`right`/`up`/`down` | Move the focused window to a monitor (onto its current workspace). |
+| `exec-shell <string>` | a string for `cmd /c` | Run without a console window, as the user (not administrator). |
+| `notify <text>` | text | A banner with the text at the top of the active monitor for ~2.5 s. |
 
-## Стан і події
+## State and events
 
-- `tessel-msg state` → поле `"submap"`: назва активної підмапи або `null`;
-- події для підписників (`tessel-msg subscribe`): `startup`, `workspace`, `focus`, `open`, `close`,
-  `monitors`, `game`, `pause`, `submap`, `quit` (+ `state`, `launcher` на вимогу).
+- `tessel-msg state` → the `"submap"` field: the name of the active submap or `null`;
+- events for subscribers (`tessel-msg subscribe`): `startup`, `workspace`, `focus`, `open`, `close`,
+  `monitors`, `game`, `pause`, `submap`, `quit` (+ `state`, `launcher` on request).
 
-Формати — у [scripting.md](scripting.md#2-формати-json).
+Formats are in [scripting.md](scripting.md#2-json-formats).

@@ -1,7 +1,7 @@
-# Tessel — тема «nocturne»: PSP XMB + готика середини 2000-х (DMC, Silent Hill, старі FF).
-# Майже чорне тло з вином, кров'яний акцент, старе золото, антиква з засічками,
-# римські цифри, XMB-хвиля на тлі, рамки з «коштовностями», м'яке світіння вибраного.
-# Увімкнути: у config.toml  theme = "nocturne"
+# Tessel: the "nocturne" theme, PSP XMB + mid-2000s gothic (DMC, Silent Hill, old FF).
+# A near-black wine-tinted background, a blood accent, old gold, a serif typeface,
+# Roman numerals, an XMB wave in the background, jewel-studded frames, a soft glow on the selection.
+# Enable it in config.toml:  theme = "nocturne"
 
 name = "nocturne"
 extends = "neon"
@@ -11,28 +11,28 @@ bg = "#0a0608@0.94"
 bg2 = "#150b11@0.96"
 line = "#c9a45c@0.16"
 line2 = "#c9a45c@0.34"
-ink = "#ece3d3"               # кістка / пергамент
+ink = "#ece3d3"               # bone / parchment
 ink_dim = "#a39383"
 ink_faint = "#5e4d4a"
-accent = "#d4314a"            # кров
-accent2 = "#c9a45c"           # старе золото
-accent3 = "#7b4a8e"           # аметист
+accent = "#d4314a"            # blood
+accent2 = "#c9a45c"           # old gold
+accent3 = "#7b4a8e"           # amethyst
 warn = "#e0a84a"
 crit = "#ff3b55"
 white = "#fff8ec"
 black = "#000000"
 panel_top = "#1b0d14"
 panel_bottom = "#060307"
-wine = "#5a0f1c"              # свій токен: темне вино
+wine = "#5a0f1c"              # custom token: dark wine
 
 [gradients]
-# «позолота» замість хрому
+# "gilding" instead of chrome
 chrome = [[0.0, "#fff2d6"], [0.5, "#d9b46a"], [1.0, "#8f6b2e"]]
 accent = [[0.0, "accent@0"], [0.5, "accent"], [1.0, "accent@0"]]
 gold = [[0.0, "accent2@0"], [0.5, "accent2@0.75"], [1.0, "accent2@0"]]
 
 [fonts]
-# антиква для тексту, римські капітелі для цифр і заголовків, чистий «цифровий» Geist для значень
+# a serif for text, Roman capitals for numerals and headings, a clean "digital" Geist for values
 sans = { family = "Cormorant Garamond", size = 15, weight = 600 }
 mono = { family = "Geist", size = 11, weight = 400 }
 display = { family = "Cinzel", size = 12, weight = 500 }
@@ -41,7 +41,7 @@ display = { family = "Cinzel", size = 12, weight = 500 }
 radius = 0
 cut = 0
 
-# ---------------- бар ----------------
+# ---------------- bar ----------------
 [bar]
 height = 32
 cut = 0
@@ -144,11 +144,11 @@ icon_color = "ink_dim"
 [bar.module.separator]
 border = "line2"
 
-# неоновий «штрихкод» сюди не пасує
+# the neon "barcode" does not fit here
 [bar.module.barcode]
 hidden = true
 
-# ---------------- лаунчер ----------------
+# ---------------- launcher ----------------
 [launcher]
 width = 720
 row_height = 52
@@ -194,7 +194,7 @@ start_scrollbar = "accent2@0.5"
 wave = { color = "accent@0.06", edge = "accent2@0.16", count = 3, amplitude = 0.1, length = 820, thickness = 0.16, y = 0.66 }
 frame = { color = "accent2@0.5", jewel = "accent", inset = 5, corner = 3.5, center = 5, flourish = 44 }
 
-# ---------------- підказка воркспейсів ----------------
+# ---------------- workspace OSD ----------------
 [osd]
 bg = "panel_bottom"
 current_bg = "panel_bottom"
@@ -213,7 +213,7 @@ duration_ms = 750
 wave = { color = "accent@0.08", edge = "accent2@0.2", count = 2, amplitude = 0.18, length = 520, thickness = 0.4, y = 0.55 }
 frame = { color = "accent2@0.5", jewel = "accent", inset = 5, corner = 3, center = 4.5, flourish = 60 }
 
-# ---------------- док (типово вимкнений) ----------------
+# ---------------- dock (off by default) ----------------
 [dock]
 panel = ["panel_top", "panel_bottom"]
 cut = 0
@@ -225,7 +225,7 @@ letter_fg = "accent2"
 letter_font = { family = "display", weight = 600 }
 label_font = { family = "sans", size = 14, weight = 600 }
 
-# ---------------- рамка вікна у фокусі ----------------
+# ---------------- focused window border ----------------
 [border]
 mode = "overlay"
 width = 2
@@ -234,7 +234,7 @@ active = [[0.0, "accent"], [0.45, "wine"], [0.75, "accent2"], [1.0, "accent"]]
 angle = 135
 inactive = "line"
 
-# ---------------- заголовки вікон (лише стандартні) ----------------
+# ---------------- window title bars (standard ones only) ----------------
 [decor]
 dark_title = true
 caption_color = "#120a0e"

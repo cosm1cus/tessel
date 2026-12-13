@@ -1,4 +1,4 @@
-//! Обгортки над Win32 для вікон: властивості, фільтр «чи керувати», позиціонування, фокус.
+//! Win32 wrappers for windows: properties, the "should we manage it" filter, positioning, focus.
 
 use std::ffi::c_void;
 
@@ -61,7 +61,7 @@ pub fn pid(h: isize) -> u32 {
     pid
 }
 
-/// Ім'я exe процесу (наприклад «chrome.exe»). Порожнє, якщо немає доступу.
+/// The process exe name (e.g. "chrome.exe"). Empty if access is denied.
 pub fn exe_of_pid(pid: u32) -> String {
     unsafe {
         let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return String::new() };
@@ -94,7 +94,7 @@ pub fn root(h: isize) -> isize {
     unsafe { val(GetAncestor(hwnd(h), GA_ROOT)) }
 }
 
-/// Прапори DWMWA_CLOAKED: 1 = APP, 2 = SHELL, 4 = INHERITED.
+/// DWMWA_CLOAKED flags: 1 = APP, 2 = SHELL, 4 = INHERITED.
 pub fn cloaked(h: isize) -> u32 {
     let mut v: u32 = 0;
     unsafe {
@@ -109,7 +109,7 @@ pub fn window_rect(h: isize) -> Option<Rect> {
     Some(rect_of(&r))
 }
 
-/// Видимі межі вікна без невидимої рамки (DWMWA_EXTENDED_FRAME_BOUNDS).
+/// Visible window bounds without the invisible frame (DWMWA_EXTENDED_FRAME_BOUNDS).
 pub fn frame_rect(h: isize) -> Option<Rect> {
     let mut r = RECT::default();
     let ok = unsafe {
@@ -123,7 +123,7 @@ pub fn frame_rect(h: isize) -> Option<Rect> {
     if ok.is_ok() { Some(rect_of(&r)) } else { window_rect(h) }
 }
 
-/// Класи, якими ніколи не керуємо (оболонка Windows, службові вікна).
+/// Classes we never manage (the Windows shell, utility windows).
 const IGNORED_CLASSES: &[&str] = &[
     "Shell_TrayWnd",
     "Shell_SecondaryTrayWnd",
@@ -138,7 +138,7 @@ const IGNORED_CLASSES: &[&str] = &[
     "Xaml_WindowedPopupClass",
     "PseudoConsoleWindow",
     "tooltips_class32",
-    "#32768", // меню
+    "#32768", // menu
     "IME",
     "MSCTFIME UI",
     "SysShadow",
@@ -155,7 +155,7 @@ const IGNORED_EXES: &[&str] = &[
     "tessel-guard.exe",
 ];
 
-/// Що відомо про вікно в момент рішення «керувати чи ні».
+/// What is known about a window when deciding whether to manage it.
 #[derive(Debug, Clone)]
 pub struct Info {
     pub hwnd: isize,
@@ -172,17 +172,17 @@ pub fn info(h: isize) -> Info {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verdict {
-    /// Звичайне вікно застосунку: тайлити.
+    /// A regular app window: tile it.
     Tile,
-    /// Вікно застосунку, але краще плаваюче (topmost, без зміни розміру).
+    /// An app window that is better floating (topmost, not resizable).
     Float,
-    /// Не наше: не чіпати.
+    /// Not ours: leave it alone.
     Ignore,
-    /// Поки що не готове (невидиме/cloaked/без заголовка) — перевірити пізніше.
+    /// Not ready yet (invisible/cloaked/untitled): check again later.
     NotYet,
 }
 
-/// Базовий фільтр без правил користувача.
+/// Base filter without user rules.
 pub fn classify(i: &Info, our_pid: u32) -> Verdict {
     let h = i.hwnd;
     if !exists(h) || root(h) != h {
@@ -204,11 +204,11 @@ pub fn classify(i: &Info, our_pid: u32) -> Verdict {
     if IGNORED_EXES.contains(&exe.as_str()) {
         return Verdict::Ignore;
     }
-    // Діалоги та інші вікна з власником тримаються над власником самі.
+    // Dialogs and other owned windows keep themselves above their owner.
     if owner(h) != 0 {
         return Verdict::Ignore;
     }
-    // Ігри без рамки (WS_POPUP без заголовка) і splash-екрани не тайлимо.
+    // Borderless games (WS_POPUP without a title bar) and splash screens are not tiled.
     let has_frame = i.style.contains(WS_CAPTION) || i.style.contains(WS_THICKFRAME);
     if !has_frame {
         return Verdict::Ignore;
@@ -230,7 +230,7 @@ pub fn classify(i: &Info, our_pid: u32) -> Verdict {
     Verdict::Tile
 }
 
-/// Верхньорівневі вікна в порядку Z (згори вниз).
+/// Top-level windows in Z order (top to bottom).
 pub fn top_level_windows() -> Vec<isize> {
     unsafe extern "system" fn cb(h: HWND, lp: LPARAM) -> BOOL {
         unsafe {
@@ -246,15 +246,15 @@ pub fn top_level_windows() -> Vec<isize> {
     v
 }
 
-/// Ставить видимі межі вікна в `target`, компенсуючи невидиму рамку.
-/// Повертає false, якщо вікно вже на місці (нічого не робили).
+/// Sets the window's visible bounds to `target`, compensating for the invisible frame.
+/// Returns false if the window is already in place (nothing was done).
 pub fn place(h: isize, target: Rect) -> bool {
     place_ex(h, target, false)
 }
 
-/// Як `place`, але окремо перемістити, потім окремо змінити розмір.
-/// Класична консоль (conhost), отримавши розмір понад свій максимум, обрізає його
-/// і при цьому ігнорує нову позицію — вікно лишається на старому місці й лізе за екран.
+/// Like `place`, but moves first and resizes separately afterwards.
+/// The classic console (conhost), when given a size above its maximum, clamps it
+/// and ignores the new position too: the window stays where it was and sticks out off screen.
 pub fn place_split(h: isize, target: Rect) -> bool {
     place_ex(h, target, true)
 }
@@ -272,7 +272,7 @@ fn place_ex(h: isize, target: Rect, split: bool) -> bool {
     if frame.near(&target, 1) {
         return false;
     }
-    // невидима рамка = різниця між GetWindowRect і видимими межами
+    // invisible frame = difference between GetWindowRect and the visible bounds
     let l = frame.x - win.x;
     let t = frame.y - win.y;
     let r = win.right() - frame.right();
@@ -284,7 +284,7 @@ fn place_ex(h: isize, target: Rect, split: bool) -> bool {
     let flags = SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS;
     unsafe {
         if split {
-            // асинхронні виклики обробляються по черзі в потоці вікна: спершу позиція, потім розмір
+            // async calls are processed in order on the window's thread: position first, then size
             let _ = SetWindowPos(hwnd(h), None, x, y, 0, 0, flags | SWP_NOSIZE);
             let _ = SetWindowPos(hwnd(h), None, 0, 0, w, hgt, flags | SWP_NOMOVE);
         } else {
@@ -294,7 +294,7 @@ fn place_ex(h: isize, target: Rect, split: bool) -> bool {
     true
 }
 
-/// Піднімає вікно над іншими без активації (для повноекранного режиму).
+/// Raises a window above the others without activating it (for fullscreen).
 pub fn raise(h: isize) {
     unsafe {
         let _ = SetWindowPos(
@@ -313,11 +313,11 @@ pub fn foreground() -> isize {
     unsafe { val(GetForegroundWindow()) }
 }
 
-/// Позначка наших власних SendInput — хук їх пропускає.
+/// Marker for our own SendInput events: the hook lets them through.
 pub const INPUT_TAG: usize = 0x5445_5353; // "TESS"
 
-/// Робить вікно активним. Windows дозволяє SetForegroundWindow лише процесу,
-/// що отримав останнє введення, тож спершу надсилаємо «порожній» рух миші (як komorebi).
+/// Makes a window active. Windows only allows SetForegroundWindow for the process
+/// that received the last input, so we first send an "empty" mouse move (like komorebi).
 pub fn focus(h: isize) -> bool {
     if foreground() == h {
         return true;
@@ -344,8 +344,8 @@ pub fn focus(h: isize) -> bool {
     }
 }
 
-/// Прибирає фокус із вікон (на робочий стіл), щоб введення не йшло в сховане вікно.
-/// Розгорнути мінімізоване вікно.
+/// Takes focus away from windows (to the desktop) so input does not go to a hidden window.
+/// Restore a minimized window.
 pub fn restore(h: isize) {
     unsafe {
         let _ = ShowWindow(hwnd(h), SW_RESTORE);
@@ -361,7 +361,7 @@ pub fn focus_desktop() {
     }
 }
 
-/// Вікна оболонки Windows (робочий стіл, Alt+Tab, Пуск, таскбар) — ніколи не «гра».
+/// Windows shell windows (desktop, Alt+Tab, Start, taskbar): never a "game".
 pub fn is_shell_window(h: isize) -> bool {
     if is_desktop(h) {
         return true;
@@ -374,7 +374,7 @@ pub fn is_shell_window(h: isize) -> bool {
     exe == "explorer.exe" || IGNORED_EXES.contains(&exe.as_str())
 }
 
-/// Робочий стіл (Progman/WorkerW): охоплює всі монітори.
+/// The desktop (Progman/WorkerW): spans all monitors.
 pub fn is_desktop(h: isize) -> bool {
     let shell = unsafe { val(GetShellWindow()) };
     h == shell || matches!(class(h).as_str(), "Progman" | "WorkerW")
@@ -400,7 +400,7 @@ pub fn set_cursor(x: i32, y: i32) {
     }
 }
 
-/// Чи вікно саме себе розгорнуло на весь монітор (гра, F11): тоді його не чіпаємо.
+/// Whether the window maximized itself over the whole monitor (a game, F11): then we leave it alone.
 pub fn self_fullscreen(h: isize, monitor: &Rect) -> bool {
     let s = style(h);
     match window_rect(h) {
@@ -415,7 +415,7 @@ pub fn self_fullscreen(h: isize, monitor: &Rect) -> bool {
     }
 }
 
-/// Стан користувача за версією Windows: 2 = повноекранний застосунок, 3 = D3D fullscreen, 4 = презентація.
+/// User state according to Windows: 2 = fullscreen app, 3 = D3D fullscreen, 4 = presentation.
 pub fn notification_state() -> i32 {
     unsafe { windows::Win32::UI::Shell::SHQueryUserNotificationState().map(|s| s.0).unwrap_or(1) }
 }
@@ -445,7 +445,7 @@ pub fn self_elevated() -> bool {
     }
 }
 
-/// Колір рамки вікна (DWMWA_BORDER_COLOR, Windows 11). None — системний.
+/// Window border color (DWMWA_BORDER_COLOR, Windows 11). None means the system color.
 pub fn set_border(h: isize, color: Option<u32>) {
     use windows::Win32::Graphics::Dwm::{DWMWA_BORDER_COLOR, DwmSetWindowAttribute};
     let v: u32 = color.unwrap_or(0xFFFF_FFFF); // DWMWA_COLOR_DEFAULT
@@ -454,14 +454,14 @@ pub fn set_border(h: isize, color: Option<u32>) {
     }
 }
 
-/// Невидима рамка вікна: (ліва, верхня, права, нижня) — різниця GetWindowRect і видимих меж.
+/// The window's invisible frame (left, top, right, bottom): GetWindowRect minus the visible bounds.
 pub fn insets(h: isize) -> Option<(i32, i32, i32, i32)> {
     let (win, frame) = (window_rect(h)?, frame_rect(h)?);
     Some((frame.x - win.x, frame.y - win.y, win.right() - frame.right(), win.bottom() - frame.bottom()))
 }
 
-/// Поставити видимі межі вікна в `target` за відомою невидимою рамкою (для кадрів анімації:
-/// без зайвих запитів до DWM). Асинхронно — завислий застосунок не блокує того, хто кличе.
+/// Set the window's visible bounds to `target` using a known invisible frame (for animation frames:
+/// no extra DWM queries). Asynchronous, so a hung app does not block the caller.
 pub fn set_frame(h: isize, target: Rect, ins: (i32, i32, i32, i32)) {
     let (l, t, r, b) = ins;
     let flags = SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS;
@@ -470,23 +470,23 @@ pub fn set_frame(h: isize, target: Rect, ins: (i32, i32, i32, i32)) {
     }
 }
 
-/// Застосунок не відповідає на повідомлення (анімувати його марно).
+/// The app does not respond to messages (no point animating it).
 pub fn hung(h: isize) -> bool {
     unsafe { IsHungAppWindow(hwnd(h)).as_bool() }
 }
 
-/// Що було з прозорістю вікна до нас — щоб повернути як було.
+/// The window's transparency before we touched it, so it can be restored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Opacity {
-    /// WS_EX_LAYERED додали ми (інакше — вікно вже було шаруватим зі своїми налаштуваннями).
+    /// We added WS_EX_LAYERED (otherwise the window was already layered with its own settings).
     pub added: bool,
     pub key: u32,
     pub alpha: u8,
     pub flags: u32,
 }
 
-/// Зробити вікно напівпрозорим (`alpha` 0…255). Повертає, що було до того, або None,
-/// якщо вікно малює себе саме через UpdateLayeredWindow — таке чіпати не можна.
+/// Make a window semi-transparent (`alpha` 0…255). Returns what it was before, or None
+/// if the window draws itself via UpdateLayeredWindow: such windows must not be touched.
 pub fn fade(h: isize, alpha: u8) -> Option<Opacity> {
     unsafe {
         let ex = GetWindowLongPtrW(hwnd(h), GWL_EXSTYLE);
@@ -498,7 +498,7 @@ pub fn fade(h: isize, alpha: u8) -> Option<Opacity> {
             SetWindowLongPtrW(hwnd(h), GWL_EXSTYLE, ex | WS_EX_LAYERED.0 as isize);
             Opacity { added: true, key: 0, alpha: 255, flags: 0 }
         };
-        // власну прозорість вікна множимо на нашу, колірний ключ (LWA_COLORKEY) зберігаємо
+        // multiply the window's own transparency by ours, keep the color key (LWA_COLORKEY)
         if !set_alpha(h, &orig, alpha) {
             unfade(h, &orig);
             return None;
@@ -507,20 +507,20 @@ pub fn fade(h: isize, alpha: u8) -> Option<Opacity> {
     }
 }
 
-/// Змінити прозорість уже затемненого вікна (`orig` — що повернула `fade`). false — не вдалося.
+/// Change the transparency of an already dimmed window (`orig` is what `fade` returned). false on failure.
 pub fn set_alpha(h: isize, orig: &Opacity, alpha: u8) -> bool {
     let a = (orig.alpha as u32 * alpha as u32 / 255) as u8;
     let flags = LAYERED_WINDOW_ATTRIBUTES_FLAGS((orig.flags & LWA_COLORKEY.0) | LWA_ALPHA.0);
     unsafe { SetLayeredWindowAttributes(hwnd(h), COLORREF(orig.key), a, flags).is_ok() }
 }
 
-/// Повернути прозорість вікна як була до `fade`.
+/// Restore the window's transparency to what it was before `fade`.
 pub fn unfade(h: isize, orig: &Opacity) {
     unsafe {
         if orig.added {
             let ex = GetWindowLongPtrW(hwnd(h), GWL_EXSTYLE);
             SetWindowLongPtrW(hwnd(h), GWL_EXSTYLE, ex & !(WS_EX_LAYERED.0 as isize));
-            // без шаруватого стилю вікно треба перемалювати
+            // without the layered style the window has to be redrawn
             let _ = windows::Win32::Graphics::Gdi::RedrawWindow(
                 Some(hwnd(h)),
                 None,
@@ -533,7 +533,7 @@ pub fn unfade(h: isize, orig: &Opacity) {
     }
 }
 
-/// Поточна прозорість вікна (для тестів): None — вікно не шарувате.
+/// Current window transparency (for tests): None if the window is not layered.
 pub fn layered_alpha(h: isize) -> Option<u8> {
     unsafe {
         let ex = GetWindowLongPtrW(hwnd(h), GWL_EXSTYLE);

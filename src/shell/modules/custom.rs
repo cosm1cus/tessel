@@ -1,9 +1,9 @@
-//! Власні модулі бару (`custom/<назва>`): скрипти у прихованій консолі.
+//! Custom bar modules (`custom/<name>`): scripts in a hidden console.
 //!
-//! Режим "interval": запуск раз на `interval` с (з `timeout`), весь вивід — одне оновлення.
-//! Режим "stream": процес живе постійно, кожен рядок — оновлення; якщо завершився —
-//! перезапуск із наростаючою паузою. Кожен процес — у своєму Job Object з
-//! KILL_ON_JOB_CLOSE: зупинка модуля чи вихід оболонки вбиває все дерево процесів.
+//! "interval" mode: runs every `interval` s (with a `timeout`); the whole output is one update.
+//! "stream" mode: the process runs continuously, each line is an update; if it exits —
+//! restart with an increasing delay. Each process runs in its own Job Object with
+//! KILL_ON_JOB_CLOSE: stopping the module or exiting the shell kills the whole process tree.
 
 use std::io::{BufRead, BufReader, Read};
 use std::os::windows::io::AsRawHandle;
@@ -21,15 +21,15 @@ use windows::core::PCWSTR;
 use super::{Ctl, Output};
 use crate::log;
 
-/// Job Object для дерева процесів скрипта.
+/// Job Object for the script's process tree.
 pub struct Job(HANDLE);
 
-// SAFETY: дескриптор ядра можна використовувати з будь-якого потоку.
+// SAFETY: a kernel handle can be used from any thread.
 unsafe impl Send for Job {}
 unsafe impl Sync for Job {}
 
 impl Job {
-    /// `kill_on_close` — закриття дескриптора (і вихід оболонки) вбиває всі процеси Job.
+    /// `kill_on_close` — closing the handle (and exiting the shell) kills all processes in the Job.
     pub fn new(kill_on_close: bool) -> Option<Job> {
         unsafe {
             let h = CreateJobObjectW(None, PCWSTR::null()).ok()?;
@@ -50,12 +50,12 @@ impl Job {
     fn assign(&self, c: &Child) {
         unsafe {
             if let Err(e) = AssignProcessToJobObject(self.0, HANDLE(c.as_raw_handle())) {
-                log::warn(format!("бар: процес скрипта не вдалося додати в Job: {e}"));
+                log::warn(format!("bar: failed to add the script process to the Job: {e}"));
             }
         }
     }
 
-    /// Вбити всі процеси.
+    /// Kill all processes.
     pub fn kill(&self) {
         unsafe {
             let _ = TerminateJobObject(self.0, 1);
@@ -71,20 +71,20 @@ impl Drop for Job {
     }
 }
 
-/// Налаштування запуску скрипта.
+/// Script launch settings.
 #[derive(Clone, Debug)]
 pub struct Spec {
     pub name: String,
     pub exec: String,
     pub stream: bool,
     pub json: bool,
-    /// None — запустити один раз (і після кліків).
+    /// None — run once (and again after clicks).
     pub interval: Option<Duration>,
     pub timeout: Duration,
     pub restart_max: Duration,
 }
 
-/// `cmd.exe /D /S /C "<exec>"` без вікна, у папці конфігу.
+/// `cmd.exe /D /S /C "<exec>"` with no window, in the config folder.
 fn command(exec: &str, name: &str) -> Command {
     let comspec = std::env::var("ComSpec").unwrap_or_else(|_| r"C:\Windows\System32\cmd.exe".into());
     let mut c = Command::new(comspec);
@@ -98,7 +98,7 @@ fn command(exec: &str, name: &str) -> Command {
     c
 }
 
-/// Байти виводу → текст: UTF-8, а якщо ні — кодова сторінка консолі (OEM).
+/// Output bytes → text: UTF-8, or else the console code page (OEM).
 pub fn decode(b: &[u8]) -> String {
     let b = b.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(b);
     if let Ok(s) = std::str::from_utf8(b) {
@@ -115,8 +115,8 @@ pub fn decode(b: &[u8]) -> String {
     }
 }
 
-/// Розібрати вивід. Текст: 1-й рядок — текст, 2-й — підказка, 3-й — клас (як у waybar).
-/// JSON: {"text", "tooltip", "class" (рядок або список), "color", "icon", "percentage", "alt"}.
+/// Parse the output. Text: line 1 — text, line 2 — tooltip, line 3 — class (like waybar).
+/// JSON: {"text", "tooltip", "class" (string or list), "color", "icon", "percentage", "alt"}.
 pub fn parse(out: &str, json: bool) -> Result<Output, String> {
     let out = out.trim_matches(|c| c == '\r' || c == '\n' || c == '\u{feff}');
     if !json {
@@ -129,7 +129,7 @@ pub fn parse(out: &str, json: bool) -> Result<Output, String> {
     if out.trim().is_empty() {
         return Ok(Output::default());
     }
-    let v: serde_json::Value = serde_json::from_str(out.trim()).map_err(|e| format!("не JSON: {e}"))?;
+    let v: serde_json::Value = serde_json::from_str(out.trim()).map_err(|e| format!("not JSON: {e}"))?;
     let str_of = |k: &str| match v.get(k) {
         Some(serde_json::Value::String(s)) => Some(s.clone()),
         Some(serde_json::Value::Number(n)) => Some(n.to_string()),
@@ -157,7 +157,7 @@ pub fn parse(out: &str, json: bool) -> Result<Output, String> {
     })
 }
 
-/// Записати результат у сховище (з позначкою помилки, якщо вивід не розібрався).
+/// Write the result into the store (marked as an error if the output couldn't be parsed).
 fn publish(name: &str, r: Result<Output, String>, last_err: &mut String) {
     let o = match r {
         Ok(o) => {
@@ -166,7 +166,7 @@ fn publish(name: &str, r: Result<Output, String>, last_err: &mut String) {
         }
         Err(e) => {
             if *last_err != e {
-                log::warn(format!("бар: модуль «{name}»: {e}"));
+                log::warn(format!("bar: module \"{name}\": {e}"));
                 *last_err = e;
             }
             Output {
@@ -184,13 +184,13 @@ fn publish(name: &str, r: Result<Output, String>, last_err: &mut String) {
     });
 }
 
-/// Один запуск з тайм-аутом; повертає вивід (None — не вдалось / тайм-аут / зупинка).
+/// One run with a timeout; returns the output (None — failed / timed out / stopped).
 fn run_once(spec: &Spec, ctl: &Ctl) -> Option<String> {
     let job = Job::new(true).map(Arc::new);
     let mut child = match command(&spec.exec, &spec.name).spawn() {
         Ok(c) => c,
         Err(e) => {
-            log::warn(format!("бар: модуль «{}»: не запустився «{}»: {e}", spec.name, spec.exec));
+            log::warn(format!("bar: module \"{}\": failed to start \"{}\": {e}", spec.name, spec.exec));
             return None;
         }
     };
@@ -207,7 +207,7 @@ fn run_once(spec: &Spec, ctl: &Ctl) -> Option<String> {
     });
     let res = rx.recv_timeout(spec.timeout);
     if res.is_err() && !ctl.stopped() {
-        log::warn(format!("бар: модуль «{}»: скрипт довше {:?} — зупиняю", spec.name, spec.timeout));
+        log::warn(format!("bar: module \"{}\": script ran longer than {:?} — stopping it", spec.name, spec.timeout));
     }
     if let Some(j) = &job {
         j.kill();
@@ -218,7 +218,7 @@ fn run_once(spec: &Spec, ctl: &Ctl) -> Option<String> {
     res.ok().map(|b| decode(&b))
 }
 
-/// Потік власного модуля.
+/// Thread of a custom module.
 pub fn worker(spec: Spec, ctl: Arc<Ctl>) {
     let mut last_err = String::new();
     if !spec.stream {
@@ -229,7 +229,7 @@ pub fn worker(spec: Spec, ctl: Arc<Ctl>) {
                 }
                 publish(&spec.name, parse(&out, spec.json), &mut last_err);
             }
-            // без interval — чекаємо лише на поштовх (клік)
+            // no interval — wait only for a nudge (click)
             let wait = spec.interval.unwrap_or(Duration::from_secs(86_400 * 365));
             if !ctl.wait(wait) {
                 break;
@@ -262,7 +262,7 @@ pub fn worker(spec: Spec, ctl: Arc<Ctl>) {
                                 if text.trim().is_empty() {
                                     continue;
                                 }
-                                // у потоці рядок — це лише текст (або цілий JSON)
+                                // in stream mode a line is just text (or a whole JSON object)
                                 let r = if spec.json {
                                     parse(&text, true)
                                 } else {
@@ -280,7 +280,7 @@ pub fn worker(spec: Spec, ctl: Arc<Ctl>) {
                 let _ = child.wait();
                 ctl.set_job(None);
             }
-            Err(e) => log::warn(format!("бар: модуль «{}»: не запустився «{}»: {e}", spec.name, spec.exec)),
+            Err(e) => log::warn(format!("bar: module \"{}\": failed to start \"{}\": {e}", spec.name, spec.exec)),
         }
         if ctl.stopped() {
             break;
@@ -288,7 +288,7 @@ pub fn worker(spec: Spec, ctl: Arc<Ctl>) {
         if started.elapsed() > Duration::from_secs(30) {
             backoff = Duration::from_secs(1);
         }
-        log::warn(format!("бар: модуль «{}»: скрипт завершився — перезапуск через {:?}", spec.name, backoff));
+        log::warn(format!("bar: module \"{}\": script exited — restarting in {:?}", spec.name, backoff));
         if !ctl.wait(backoff) {
             break;
         }
@@ -296,9 +296,9 @@ pub fn worker(spec: Spec, ctl: Arc<Ctl>) {
     }
 }
 
-/// Дія "shell …": виконати приховано і дочекатися (до 10 хв), вивід ігнорується.
-/// Job без KILL_ON_JOB_CLOSE: запущені командою програми (`start …`) живуть далі;
-/// дерево вбивається лише на тайм-аут.
+/// "shell …" action: run hidden and wait (up to 10 min); output is ignored.
+/// Job without KILL_ON_JOB_CLOSE: apps started by the command (`start …`) keep running;
+/// the tree is killed only on timeout.
 pub fn run_detached(cmd: &str) {
     let mut c = command(cmd, "shell");
     c.stdout(Stdio::null());
@@ -313,13 +313,13 @@ pub fn run_detached(cmd: &str) {
                 let _ = tx.send(child.wait());
             });
             if rx.recv_timeout(Duration::from_secs(600)).is_err() {
-                log::warn(format!("бар: «{cmd}» працює понад 10 хв — зупиняю"));
+                log::warn(format!("bar: \"{cmd}\" has been running for over 10 min — stopping it"));
                 if let Some(j) = &job {
                     j.kill();
                 }
             }
         }
-        Err(e) => log::warn(format!("бар: не запустилось «{cmd}»: {e}")),
+        Err(e) => log::warn(format!("bar: failed to start \"{cmd}\": {e}")),
     }
 }
 
@@ -329,8 +329,8 @@ mod tests {
 
     #[test]
     fn parse_text_and_json() {
-        let o = parse("42%\r\nCPU у майнері\r\nwarning hot\r\n", false).unwrap();
-        assert_eq!((o.text.as_str(), o.tooltip.as_str()), ("42%", "CPU у майнері"));
+        let o = parse("42%\r\nCPU in the miner\r\nwarning hot\r\n", false).unwrap();
+        assert_eq!((o.text.as_str(), o.tooltip.as_str()), ("42%", "CPU in the miner"));
         assert_eq!(o.classes, vec!["warning", "hot"]);
         let o = parse(r##"{"text": "61 MH/s", "tooltip": "2 GPU", "class": ["ok"], "percentage": 61, "icon": "flash", "color": "#ff0"}"##, true).unwrap();
         assert_eq!(o.text, "61 MH/s");
@@ -348,7 +348,7 @@ mod tests {
     fn decode_bytes() {
         assert_eq!(decode("Привіт".as_bytes()), "Привіт");
         assert_eq!(decode(&[0xEF, 0xBB, 0xBF, b'o', b'k']), "ok");
-        // не UTF-8 — не панікує
+        // not UTF-8 — doesn't panic
         assert!(!decode(&[0xAF, 0xE0, 0xA8]).is_empty());
     }
 

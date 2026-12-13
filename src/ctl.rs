@@ -1,59 +1,59 @@
-//! tessel-msg: розбір аргументів і подання стану ядра (чиста логіка; процес — src/bin/msg.rs).
+//! tessel-msg: argument parsing and views of the core state (pure logic; the process is src/bin/msg.rs).
 
 use serde_json::{Value, json};
 
 use crate::ipc::State;
 
-/// Коди виходу tessel-msg.
+/// tessel-msg exit codes.
 pub const EXIT_OK: u8 = 0;
-/// Ядро відповіло помилкою (невідома команда, немає вікна…).
+/// The core replied with an error (unknown command, no window…).
 pub const EXIT_FAILED: u8 = 1;
-/// Неправильні аргументи.
+/// Invalid arguments.
 pub const EXIT_USAGE: u8 = 2;
-/// Ядро не запущене або не відповіло.
+/// The core is not running or did not reply.
 pub const EXIT_NO_CORE: u8 = 3;
 
 pub const HELP: &str = "\
-tessel-msg — керування Tessel з консолі та скриптів.
+tessel-msg: control Tessel from the console and scripts.
 
-Використання:
-  tessel-msg [--compact] <команда> [аргументи…]
+Usage:
+  tessel-msg [--compact] <command> [args…]
 
-Команди ядра (те саме, що в [keys] конфігу):
-  tessel-msg workspace 3            перейти на воркспейс 3
-  tessel-msg focus-window firefox   фокус на вікно програми (повторно — наступне)
-  tessel-msg focus-window 0x1a2b    фокус на вікно за HWND
-  tessel-msg move-to-monitor 2      перенести вікно у фокусі на монітор 2 (або left/right/up/down)
-  tessel-msg exec-shell \"echo hi > %TEMP%\\t.txt\"   виконати через cmd /c без вікна
-  tessel-msg notify Збірка готова    показати повідомлення на екрані
-  tessel-msg submap resize          увійти в підмапу клавіш (submap reset — вийти)
-  Друкує «ok» і виходить з кодом 0 або друкує помилку з кодом 1.
+Core commands (the same as in the config's [keys]):
+  tessel-msg workspace 3            switch to workspace 3
+  tessel-msg focus-window firefox   focus an app's window (again: the next one)
+  tessel-msg focus-window 0x1a2b    focus a window by HWND
+  tessel-msg move-to-monitor 2      move the focused window to monitor 2 (or left/right/up/down)
+  tessel-msg exec-shell \"echo hi > %TEMP%\\t.txt\"   run via cmd /c without a window
+  tessel-msg notify Build done      show an on-screen notification
+  tessel-msg submap resize          enter a key submap (submap reset: leave it)
+  Prints \"ok\" and exits with code 0, or prints an error and exits with code 1.
 
-Запити стану (JSON, за замовчуванням з відступами; --compact — одним рядком):
-  tessel-msg state                  повний стан ядра
-  tessel-msg workspaces             воркспейси 1–9: монітор, кількість вікон, фокус
-  tessel-msg monitors               монітори: пристрій, прямокутник, воркспейс
-  tessel-msg windows                керовані вікна із заголовками (і scratchpad)
-  tessel-msg focused                вікно у фокусі або null
+State queries (JSON, indented by default; --compact: one line):
+  tessel-msg state                  full core state
+  tessel-msg workspaces             workspaces 1–9: monitor, window count, focus
+  tessel-msg monitors               monitors: device, rectangle, workspace
+  tessel-msg windows                managed windows with titles (and the scratchpad)
+  tessel-msg focused                focused window or null
 
-Події:
-  tessel-msg subscribe [подія…]     друкувати події рядками JSON, поки не зупиниш (Ctrl+C)
-    Події: startup workspace focus open close monitors game pause submap quit
-           (без аргументів — усі ці), а також state і launcher лише на вимогу; all — усі.
+Events:
+  tessel-msg subscribe [event…]     print events as JSON lines until stopped (Ctrl+C)
+    Events: startup workspace focus open close monitors game pause submap quit
+           (no arguments: all of these), plus state and launcher on request only; all: everything.
 
-Інше:
-  -h, --help     ця довідка
-  --version      версія
-  --             далі лише команда ядра (якщо вона збігається з назвою запиту)
+Other:
+  -h, --help     this help
+  --version      version
+  --             everything after is a core command (if it matches a query name)
 
-Коди виходу: 0 — успіх, 1 — ядро повернуло помилку, 2 — неправильні аргументи,
-3 — ядро не запущене або не відповіло.
-Нелатинські символи в JSON екрануються (\\uXXXX), тож вивід безпечно читати з будь-якою кодовою сторінкою.";
+Exit codes: 0 = success, 1 = the core returned an error, 2 = invalid arguments,
+3 = the core is not running or did not reply.
+Non-Latin characters in JSON are escaped (\\uXXXX), so the output is safe to read with any code page.";
 
-/// Події, які показує `subscribe` без аргументів.
+/// Events that `subscribe` shows without arguments.
 pub const DEFAULT_EVENTS: &[&str] =
     &["startup", "workspace", "focus", "open", "close", "monitors", "game", "pause", "submap", "quit"];
-/// Події, які можна назвати явно (крім усіх за замовчуванням).
+/// Events that can be named explicitly (besides all the default ones).
 const EXTRA_EVENTS: &[&str] = &["state", "launcher"];
 
 #[derive(Debug, Clone, PartialEq)]
@@ -66,7 +66,7 @@ pub enum Mode {
     Monitors,
     Windows,
     Focused,
-    /// Порожній список — DEFAULT_EVENTS; ["all"] — усі.
+    /// Empty list: DEFAULT_EVENTS; ["all"]: everything.
     Subscribe(Vec<String>),
 }
 
@@ -90,17 +90,17 @@ pub fn parse_args(args: &[String]) -> Result<Opts, String> {
                 i += 1;
                 break;
             }
-            a if a.starts_with("--") => return Err(format!("невідомий ключ «{a}»")),
+            a if a.starts_with("--") => return Err(format!("unknown option \"{a}\"")),
             _ => break,
         }
         i += 1;
     }
     let rest = &args[i..];
     let Some(head) = rest.first() else {
-        return Err("не вказано команду".into());
+        return Err("no command given".into());
     };
     let no_args =
-        |m: Mode| if rest.len() == 1 { Ok(m) } else { Err(format!("«{head}» не має аргументів")) };
+        |m: Mode| if rest.len() == 1 { Ok(m) } else { Err(format!("\"{head}\" takes no arguments")) };
     let mode = match head.as_str() {
         _ if force_cmd => Mode::Command(rest.join(" ")),
         "state" => no_args(Mode::State)?,
@@ -114,7 +114,7 @@ pub fn parse_args(args: &[String]) -> Result<Opts, String> {
                 .iter()
                 .find(|e| *e != "all" && !DEFAULT_EVENTS.contains(&e.as_str()) && !EXTRA_EVENTS.contains(&e.as_str()))
             {
-                return Err(format!("невідома подія «{bad}»"));
+                return Err(format!("unknown event \"{bad}\""));
             }
             Mode::Subscribe(evs)
         }
@@ -123,10 +123,10 @@ pub fn parse_args(args: &[String]) -> Result<Opts, String> {
     Ok(Opts { compact, mode })
 }
 
-/// Чи друкувати подію з полем "t" = `t` при фільтрі `filter`.
+/// Whether to print an event with the "t" field = `t` under the filter `filter`.
 pub fn event_wanted(filter: &[String], t: &str) -> bool {
     match t {
-        // відповіді й пошук папок — службові, не події
+        // replies and folder search are internal, not events
         "reply" | "folders" => false,
         _ if filter.iter().any(|f| f == "all") => true,
         _ if filter.is_empty() => DEFAULT_EVENTS.contains(&t),
@@ -134,7 +134,7 @@ pub fn event_wanted(filter: &[String], t: &str) -> bool {
     }
 }
 
-/// Екранує всі не-ASCII символи як \uXXXX (валідний JSON, не залежить від кодової сторінки консолі).
+/// Escapes every non-ASCII character as \uXXXX (valid JSON, independent of the console code page).
 pub fn ascii_json(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
@@ -185,7 +185,7 @@ pub fn monitors_view(s: &State) -> Value {
     Value::Array(list)
 }
 
-/// `title` / `exe` — запит заголовка та exe вікна (у процесі — через Win32, у тестах — заглушка).
+/// `title` / `exe`: look up a window's title and exe (in the process via Win32, in tests a stub).
 pub fn windows_view(s: &State, title: &dyn Fn(isize) -> String, exe: &dyn Fn(isize) -> String) -> Value {
     let mut list: Vec<Value> = vec![];
     for w in &s.workspaces {

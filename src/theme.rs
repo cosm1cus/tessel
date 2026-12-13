@@ -1,15 +1,15 @@
-//! Теми: токени (кольори, градієнти, шрифти, розміри) і стилі компонентів.
+//! Themes: tokens (colors, gradients, fonts, sizes) and component styles.
 //!
-//! Будь-який колір у стилях задається як `ColorRef`: назва токена теми (`"accent"`),
-//! токен з прозорістю (`"accent@0.5"`) або значення (`"#7fe9ff"`, `"#7fe9ff80"`).
-//! Компоненти (бар, лаунчер, OSD, рамка…) читають свої стилі через `Theme::section::<T>("bar")`:
-//! це секція `[bar]` файлу теми, поверх якої накладено `[style.bar]` з config.toml.
+//! Any color in a style is a `ColorRef`: a theme token name (`"accent"`),
+//! a token with opacity (`"accent@0.5"`) or a literal value (`"#7fe9ff"`, `"#7fe9ff80"`).
+//! Components (bar, launcher, OSD, border…) read their styles via `Theme::section::<T>("bar")`:
+//! that is the `[bar]` section of the theme file with `[style.bar]` from config.toml merged on top.
 //!
-//! Тема — спільна на процес: `theme::current()` повертає знімок (Arc), `theme::set()` міняє його.
+//! The theme is shared per process: `theme::current()` returns a snapshot (Arc), `theme::set()` replaces it.
 //!
-//! Файли тем: `themes\<назва>.toml` поруч із config.toml. Формат — `[colors]`, `[gradients]`,
-//! `[fonts]`, `[sizes]` і секції компонентів; `extends = "інша"` успадковує іншу тему.
-//! Кожна тема без `extends` успадковує «neon». Довідка: docs/customization/theme.md.
+//! Theme files: `themes\<name>.toml` next to config.toml. Format: `[colors]`, `[gradients]`,
+//! `[fonts]`, `[sizes]` and component sections; `extends = "other"` inherits another theme.
+//! Every theme without `extends` inherits "neon". Reference: docs/customization/theme.md.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::deep_merge;
 
-/// Колір RGBA, компоненти 0…1.
+/// RGBA color, components 0…1.
 #[derive(Clone, Copy, Debug, PartialEq, Default, Serialize, Deserialize)]
 pub struct Rgba {
     pub r: f32,
@@ -39,7 +39,7 @@ impl Rgba {
         Rgba { a: self.a * a, ..self }
     }
 
-    /// `#rgb`, `#rrggbb`, `#rrggbbaa` (з `#` чи без).
+    /// `#rgb`, `#rrggbb`, `#rrggbbaa` (with or without `#`).
     pub fn parse(s: &str) -> Option<Rgba> {
         let h = s.trim().trim_start_matches('#');
         if !h.chars().all(|c| c.is_ascii_hexdigit()) {
@@ -57,14 +57,14 @@ impl Rgba {
         }
     }
 
-    /// COLORREF (0x00bbggrr) для GDI / DWM.
+    /// COLORREF (0x00bbggrr) for GDI / DWM.
     pub fn colorref(self) -> u32 {
         let c = |x: f32| (x.clamp(0.0, 1.0) * 255.0).round() as u32;
         c(self.r) | (c(self.g) << 8) | (c(self.b) << 16)
     }
 }
 
-/// Колір у конфігу: токен (`"accent"`), токен з альфою (`"accent@0.5"`) або `"#rrggbb[aa]"`.
+/// A color in the config: a token (`"accent"`), a token with alpha (`"accent@0.5"`) or `"#rrggbb[aa]"`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct ColorRef(pub String);
@@ -81,7 +81,7 @@ impl From<&str> for ColorRef {
     }
 }
 
-/// Заливка: один колір, кольори рівномірно (`["accent3", "accent"]`) або з позиціями
+/// Fill: a single color, evenly spaced colors (`["accent3", "accent"]`) or colors with positions
 /// (`[[0.0, "accent3"], [1.0, "accent"]]`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
@@ -97,37 +97,37 @@ impl From<&str> for Fill {
     }
 }
 
-/// Шрифт. Порожні поля беруться з базового шрифту теми (див. `Theme::font_or`).
+/// Font. Empty fields are taken from the theme's base font (see `Theme::font_or`).
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FontSpec {
-    /// Назва сімейства або токен шрифту теми: "sans", "mono", "display", "icons".
+    /// Family name or a theme font token: "sans", "mono", "display", "icons".
     pub family: String,
-    /// Розмір у px при 100% масштабі; 0 — з базового.
+    /// Size in px at 100% scale; 0 = from the base font.
     pub size: f32,
-    /// 100…900; 0 — з базового.
+    /// 100…900; 0 = from the base font.
     pub weight: u32,
     pub italic: bool,
 }
 
-/// Тема: токени і сирі секції компонентів.
+/// Theme: tokens and raw component sections.
 #[derive(Clone, Debug)]
 pub struct Theme {
     pub name: String,
     pub colors: HashMap<String, Rgba>,
-    /// Іменовані градієнти (`"chrome"` — металевий текст).
+    /// Named gradients (`"chrome"` = metallic text).
     pub gradients: HashMap<String, Vec<(f32, Rgba)>>,
-    /// Токени шрифтів: sans, mono, display, icons.
+    /// Font tokens: sans, mono, display, icons.
     pub fonts: HashMap<String, FontSpec>,
-    /// Числові токени: radius, line, gap…
+    /// Numeric tokens: radius, line, gap…
     pub sizes: HashMap<String, f32>,
-    /// Секції компонентів ([bar], [launcher], [osd], [border]…) уже з накладеним `[style.*]` з конфігу.
+    /// Component sections ([bar], [launcher], [osd], [border]…) with `[style.*]` from the config already merged in.
     pub sections: toml::Table,
-    /// Файли, з яких складено тему (і ті, яких ще немає, але які б підхопились) — для гарячого перечитування.
+    /// Files the theme is built from (including ones that do not exist yet but would be picked up), for hot reload.
     pub files: Vec<PathBuf>,
 }
 
-/// Кольори вбудованої теми «neon» (збігаються зі старою палітрою `bar::pal`).
+/// Colors of the built-in "neon" theme (match the old `bar::pal` palette).
 const NEON: &[(&str, u32, f32)] = &[
     ("bg", 0x05070d, 0.92),
     ("bg2", 0x0c101c, 0.94),
@@ -148,7 +148,7 @@ const NEON: &[(&str, u32, f32)] = &[
 ];
 
 impl Theme {
-    /// Вбудована тема «neon» — поточний вигляд Tessel.
+    /// The built-in "neon" theme: the current look of Tessel.
     pub fn builtin() -> Theme {
         let colors = NEON.iter().map(|(k, v, a)| (k.to_string(), Rgba::hex(*v, *a))).collect();
         let mut gradients = HashMap::new();
@@ -182,7 +182,7 @@ impl Theme {
         Theme { name: BUILTIN.into(), colors, gradients, fonts, sizes, sections: toml::Table::new(), files: vec![] }
     }
 
-    /// Колір токена; невідомий токен — яскраво-рожевий, щоб помилку було видно.
+    /// Token color; an unknown token is bright pink so the mistake is visible.
     pub fn color(&self, token: &str) -> Rgba {
         self.colors.get(token).copied().unwrap_or(Rgba::hex(0xff00ff, 1.0))
     }
@@ -198,7 +198,7 @@ impl Theme {
         col.alpha(alpha)
     }
 
-    /// Заливка → список (позиція, колір). Іменований градієнт теми можна взяти як `Fill::Solid("grad:chrome")`.
+    /// Fill -> list of (position, color). A named theme gradient can be used as `Fill::Solid("grad:chrome")`.
     pub fn fill(&self, f: &Fill) -> Vec<(f32, Rgba)> {
         match f {
             Fill::Solid(c) => match c.0.strip_prefix("grad:") {
@@ -214,12 +214,12 @@ impl Theme {
         }
     }
 
-    /// Токен шрифту ("sans", "mono", "display", "icons"); невідомий — "sans".
+    /// Font token ("sans", "mono", "display", "icons"); unknown means "sans".
     pub fn font(&self, token: &str) -> FontSpec {
         self.fonts.get(token).or_else(|| self.fonts.get("sans")).cloned().unwrap_or_default()
     }
 
-    /// Шрифт зі стилю: порожні поля — з токена `base`. `family` може бути токеном.
+    /// Font from a style: empty fields come from the `base` token. `family` may be a token.
     pub fn font_or(&self, spec: &FontSpec, base: &str) -> FontSpec {
         let b = if !spec.family.is_empty() && self.fonts.contains_key(&spec.family) { self.font(&spec.family) } else { self.font(base) };
         FontSpec {
@@ -234,40 +234,40 @@ impl Theme {
         self.sizes.get(token).copied().unwrap_or(default)
     }
 
-    /// Стиль компонента: секція `[name]` теми (з накладеним `[style.name]` з конфігу).
-    /// Відсутні поля — зі `T::default()`; зламана секція — теж default (з попередженням у лозі).
+    /// Component style: the theme's `[name]` section (with `[style.name]` from the config merged in).
+    /// Missing fields come from `T::default()`; a broken section is default too (with a warning in the log).
     pub fn section<T: DeserializeOwned + Default>(&self, name: &str) -> T {
         match self.sections.get(name) {
             Some(v) => v.clone().try_into().unwrap_or_else(|e| {
-                crate::log::warn(format!("тема «{}»: секція [{name}] не розібралась: {e}", self.name));
+                crate::log::warn(format!("theme \"{}\": section [{name}] failed to parse: {e}", self.name));
                 T::default()
             }),
             None => T::default(),
         }
     }
 
-    /// Як `section`, але помилку розбору повертає, а не ковтає (для `tessel --check`).
+    /// Like `section`, but returns the parse error instead of swallowing it (for `tessel --check`).
     pub fn try_section<T: DeserializeOwned + Default>(&self, name: &str) -> Result<T, String> {
         match self.sections.get(name) {
-            Some(v) => v.clone().try_into().map_err(|e| format!("секція [{name}]: {}", e.to_string().trim().replace('\n', " "))),
+            Some(v) => v.clone().try_into().map_err(|e| format!("section [{name}]: {}", e.to_string().trim().replace('\n', " "))),
             None => Ok(T::default()),
         }
     }
 
-    /// Як `resolve`, але невідомий токен чи зламане значення — помилка, а не рожевий колір.
+    /// Like `resolve`, but an unknown token or a broken value is an error, not a pink color.
     pub fn try_resolve(&self, c: &ColorRef) -> Result<Rgba, String> {
         let s = c.0.trim();
         let (base, alpha) = match s.rsplit_once('@') {
             Some((b, a)) => {
-                let a = a.trim().parse::<f32>().map_err(|_| format!("«{s}»: прозорість після @ має бути числом"))?;
+                let a = a.trim().parse::<f32>().map_err(|_| format!("\"{s}\": opacity after @ must be a number"))?;
                 (b.trim(), a)
             }
             None => (s, 1.0),
         };
         let col = if base.starts_with('#') {
-            Rgba::parse(base).ok_or_else(|| format!("«{s}»: колір має бути #rgb, #rrggbb або #rrggbbaa"))?
+            Rgba::parse(base).ok_or_else(|| format!("\"{s}\": a color must be #rgb, #rrggbb or #rrggbbaa"))?
         } else {
-            *self.colors.get(base).ok_or_else(|| format!("«{s}»: невідомий токен кольору «{base}»"))?
+            *self.colors.get(base).ok_or_else(|| format!("\"{s}\": unknown color token \"{base}\""))?
         };
         Ok(col.alpha(alpha))
     }
@@ -275,7 +275,7 @@ impl Theme {
 
 static CURRENT: RwLock<Option<Arc<Theme>>> = RwLock::new(None);
 
-/// Поточна тема (вбудована, поки нічого не завантажено).
+/// Current theme (the built-in one until something is loaded).
 pub fn current() -> Arc<Theme> {
     if let Some(t) = CURRENT.read().unwrap().as_ref() {
         return t.clone();
@@ -292,16 +292,16 @@ pub fn set(t: Theme) {
     GENERATION.fetch_add(1, Ordering::Relaxed);
 }
 
-/// Лічильник змін теми: компоненти кешують розібрані стилі, доки він не зміниться.
+/// Theme change counter: components cache parsed styles until it changes.
 pub fn generation() -> u64 {
     GENERATION.load(Ordering::Relaxed)
 }
 
-/// Вбудована тема — основа для всіх інших.
+/// The built-in theme: the base for all others.
 pub const BUILTIN: &str = "neon";
 
-/// Теми з комплекту: копіюються в каталог тем, якщо їх там немає, і доступні,
-/// навіть коли файл видалили. `neon.toml` збігається з вбудованою темою до біта (є тест).
+/// Shipped themes: copied into the themes directory if missing there, and available
+/// even when the file was deleted. `neon.toml` matches the built-in theme bit for bit (there is a test).
 pub const SHIPPED: &[(&str, &str)] = &[
     ("neon", include_str!("../config/themes/neon.toml")),
     ("nord", include_str!("../config/themes/nord.toml")),
@@ -309,16 +309,16 @@ pub const SHIPPED: &[(&str, &str)] = &[
     ("nocturne", include_str!("../config/themes/nocturne.toml")),
 ];
 
-/// Каталог тем користувача: `themes` поруч із config.toml.
+/// The user's themes directory: `themes` next to config.toml.
 pub fn themes_dir() -> PathBuf {
     let cfg = crate::config::config_path();
     cfg.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from(".")).join("themes")
 }
 
-/// Скопіювати в `dir` теми з комплекту, яких там ще немає. Файли користувача не перезаписуються.
+/// Copy shipped themes that are not there yet into `dir`. User files are never overwritten.
 pub fn install_shipped(dir: &Path) {
     if let Err(e) = std::fs::create_dir_all(dir) {
-        crate::log::warn(format!("тема: не вдалося створити {}: {e}", dir.display()));
+        crate::log::warn(format!("theme: failed to create {}: {e}", dir.display()));
         return;
     }
     for (name, text) in SHIPPED {
@@ -326,12 +326,12 @@ pub fn install_shipped(dir: &Path) {
         if !p.exists()
             && let Err(e) = std::fs::write(&p, text)
         {
-            crate::log::warn(format!("тема «{name}»: не вдалося записати {}: {e}", p.display()));
+            crate::log::warn(format!("theme \"{name}\": failed to write {}: {e}", p.display()));
         }
     }
 }
 
-/// Усі доступні теми: з комплекту і файли `*.toml` з каталогу тем (за абеткою).
+/// All available themes: shipped ones plus `*.toml` files from the themes directory (alphabetical).
 pub fn list() -> Vec<String> {
     list_in(Some(&themes_dir()))
 }
@@ -353,8 +353,8 @@ fn list_in(dir: Option<&Path>) -> Vec<String> {
     v
 }
 
-/// Сирі таблиці ланцюжка `extends`: від самої теми до найдальшого предка.
-/// Тема без `extends` успадковує «neon»; `extends = "none"` — лише вбудовані значення.
+/// Raw tables of the `extends` chain: from the theme itself to its most distant ancestor.
+/// A theme without `extends` inherits "neon"; `extends = "none"` means built-in values only.
 fn chain(name: &str, dir: Option<&Path>, files: &mut Vec<PathBuf>, warnings: &mut Vec<String>) -> Vec<toml::Table> {
     let mut out = vec![];
     let mut seen: HashSet<String> = HashSet::new();
@@ -364,11 +364,11 @@ fn chain(name: &str, dir: Option<&Path>, files: &mut Vec<PathBuf>, warnings: &mu
             break;
         }
         if !seen.insert(n.to_lowercase()) {
-            warnings.push(format!("тема «{n}»: цикл у extends — далі не успадковую"));
+            warnings.push(format!("theme \"{n}\": cycle in extends, stopping inheritance here"));
             break;
         }
         if n.contains(['/', '\\', ':']) || n.contains("..") {
-            warnings.push(format!("тема «{n}»: потрібна назва, а не шлях (файл <назва>.toml у каталозі тем)"));
+            warnings.push(format!("theme \"{n}\": expected a name, not a path (file <name>.toml in the themes directory)"));
             break;
         }
         let mut text = None;
@@ -376,24 +376,24 @@ fn chain(name: &str, dir: Option<&Path>, files: &mut Vec<PathBuf>, warnings: &mu
             let p = dir.join(format!("{n}.toml"));
             match std::fs::read_to_string(&p) {
                 Ok(t) => text = Some((t, p.display().to_string())),
-                Err(e) if p.exists() => warnings.push(format!("тема «{n}»: не вдалося прочитати {}: {e}", p.display())),
+                Err(e) if p.exists() => warnings.push(format!("theme \"{n}\": failed to read {}: {e}", p.display())),
                 Err(_) => {}
             }
             files.push(p);
         }
         let shipped = || {
             let (_, t) = SHIPPED.iter().find(|(s, _)| s.eq_ignore_ascii_case(&n))?;
-            Some((t.to_string(), "з комплекту".to_string()))
+            Some((t.to_string(), "shipped".to_string()))
         };
         let Some((text, src)) = text.or_else(shipped) else {
             let place = dir.map(|d| format!(" ({}\\{n}.toml)", d.display())).unwrap_or_default();
-            warnings.push(format!("тему «{n}» не знайдено{place} — беру вбудовану «{BUILTIN}»"));
+            warnings.push(format!("theme \"{n}\" not found{place}, using the built-in \"{BUILTIN}\""));
             break;
         };
         let mut t: toml::Table = match toml::from_str(&text) {
             Ok(t) => t,
             Err(e) => {
-                warnings.push(format!("тема «{n}» ({src}): помилка TOML: {e}"));
+                warnings.push(format!("theme \"{n}\" ({src}): TOML error: {e}"));
                 break;
             }
         };
@@ -401,7 +401,7 @@ fn chain(name: &str, dir: Option<&Path>, files: &mut Vec<PathBuf>, warnings: &mu
         cur = match t.remove("extends") {
             Some(toml::Value::String(s)) => Some(s),
             Some(v) => {
-                warnings.push(format!("тема «{n}»: extends має бути рядком, а не {v}"));
+                warnings.push(format!("theme \"{n}\": extends must be a string, not {v}"));
                 None
             }
             None if !n.eq_ignore_ascii_case(BUILTIN) => Some(BUILTIN.to_string()),
@@ -412,8 +412,8 @@ fn chain(name: &str, dir: Option<&Path>, files: &mut Vec<PathBuf>, warnings: &mu
     out
 }
 
-/// Колір токена з сирої таблиці `[colors]`: значення може посилатися на інший токен.
-/// Посилання на токен, що саме визначається (на себе чи по колу), бере значення з основи.
+/// Token color from the raw `[colors]` table: a value may reference another token.
+/// A reference to the token being defined (to itself or in a loop) takes the value from the base.
 fn resolve_token(
     key: &str,
     raw: &toml::Table,
@@ -427,7 +427,7 @@ fn resolve_token(
     }
     let Some(v) = raw.get(key) else { return base.get(key).copied() };
     let toml::Value::String(s) = v else {
-        warnings.push(format!("[colors] {key}: потрібен рядок, а не {v}"));
+        warnings.push(format!("[colors] {key}: expected a string, not {v}"));
         return base.get(key).copied();
     };
     let s = s.trim();
@@ -437,16 +437,16 @@ fn resolve_token(
     };
     stack.push(key.to_string());
     let col = match alpha {
-        None => Err("прозорість після @ має бути числом".to_string()),
+        None => Err("opacity after @ must be a number".to_string()),
         Some(a) if b.starts_with('#') => {
-            Rgba::parse(b).map(|c| c.alpha(a)).ok_or_else(|| "колір має бути #rgb, #rrggbb або #rrggbbaa".to_string())
+            Rgba::parse(b).map(|c| c.alpha(a)).ok_or_else(|| "a color must be #rgb, #rrggbb or #rrggbbaa".to_string())
         }
         Some(a) if stack.iter().any(|x| x == b) => {
-            base.get(b).map(|c| c.alpha(a)).ok_or_else(|| format!("цикл посилань через «{b}»"))
+            base.get(b).map(|c| c.alpha(a)).ok_or_else(|| format!("reference cycle through \"{b}\""))
         }
         Some(a) => resolve_token(b, raw, base, done, stack, warnings)
             .map(|c| c.alpha(a))
-            .ok_or_else(|| format!("невідомий токен «{b}»")),
+            .ok_or_else(|| format!("unknown token \"{b}\"")),
     };
     stack.pop();
     let c = col.unwrap_or_else(|e| {
@@ -457,7 +457,7 @@ fn resolve_token(
     Some(c)
 }
 
-/// Часткове перевизначення шрифту в `[fonts]`.
+/// Partial font override in `[fonts]`.
 #[derive(Deserialize, Default)]
 #[serde(default)]
 struct FontPatch {
@@ -467,12 +467,12 @@ struct FontPatch {
     italic: Option<bool>,
 }
 
-/// Таблиця секції з файлу теми (або порожня з попередженням).
+/// Section table from the theme file (or an empty one with a warning).
 fn take_table(raw: &mut toml::Table, key: &str, warnings: &mut Vec<String>) -> toml::Table {
     match raw.remove(key) {
         Some(toml::Value::Table(t)) => t,
         Some(v) => {
-            warnings.push(format!("[{key}] має бути таблицею, а не {v}"));
+            warnings.push(format!("[{key}] must be a table, not {v}"));
             toml::Table::new()
         }
         None => toml::Table::new(),
@@ -480,18 +480,18 @@ fn take_table(raw: &mut toml::Table, key: &str, warnings: &mut Vec<String>) -> t
 }
 
 impl Theme {
-    /// Як `fill`, але з помилкою на невідомий токен чи градієнт.
+    /// Like `fill`, but errors on an unknown token or gradient.
     pub fn try_fill(&self, f: &Fill) -> Result<Vec<(f32, Rgba)>, String> {
         match f {
             Fill::Solid(c) => match c.0.strip_prefix("grad:") {
                 Some(name) => {
                     let name = name.trim();
-                    self.gradients.get(name).cloned().ok_or_else(|| format!("невідомий градієнт «{name}»"))
+                    self.gradients.get(name).cloned().ok_or_else(|| format!("unknown gradient \"{name}\""))
                 }
                 None => Ok(vec![(0.0, self.try_resolve(c)?)]),
             },
-            Fill::Even(cs) if cs.is_empty() => Err("порожній список кольорів".into()),
-            Fill::Stops(st) if st.is_empty() => Err("порожній список кольорів".into()),
+            Fill::Even(cs) if cs.is_empty() => Err("empty color list".into()),
+            Fill::Stops(st) if st.is_empty() => Err("empty color list".into()),
             Fill::Even(cs) => {
                 cs.iter().try_for_each(|c| self.try_resolve(c).map(|_| ()))?;
                 Ok(self.fill(f))
@@ -503,16 +503,17 @@ impl Theme {
         }
     }
 
-    /// Зібрати тему поверх вбудованої: `layers` — сирі таблиці ланцюжка від найдальшого предка до самої теми.
+    /// Build a theme on top of the built-in one: `layers` are the raw chain tables, from the most distant
+    /// ancestor to the theme itself.
     fn from_layers(name: &str, layers: Vec<toml::Table>, warnings: &mut Vec<String>) -> Theme {
         let mut t = Theme::builtin();
         t.name = name.to_string();
         let mut w = vec![];
 
-        // Кольори — рівень за рівнем: посилання на інші токени беруть остаточні значення
-        // (зміна accent у нащадку змінює й токени предка, що на нього посилаються), а посилання
-        // на себе — значення батьківського рівня. Попередження — лише з останнього рівня
-        // (там уже всі чинні записи), щоб не дублювати.
+        // Colors go level by level: references to other tokens take the final values
+        // (changing accent in a descendant also changes ancestor tokens that reference it), while
+        // self-references take the parent level's value. Warnings come only from the last level
+        // (it already holds all effective entries), to avoid duplicates.
         let mut raw = toml::Table::new();
         let mut colors = toml::Table::new();
         let mut parent = t.colors.clone();
@@ -545,16 +546,16 @@ impl Theme {
                 toml::Value::String(family) => Ok(FontPatch { family: Some(family), ..Default::default() }),
                 toml::Value::Table(tb) => {
                     for unknown in tb.keys().filter(|x| !["family", "size", "weight", "italic"].contains(&x.as_str())) {
-                        w.push(format!("[fonts] {k}: невідоме поле «{unknown}» (є family, size, weight, italic)"));
+                        w.push(format!("[fonts] {k}: unknown field \"{unknown}\" (valid: family, size, weight, italic)"));
                     }
                     toml::Value::Table(tb).try_into::<FontPatch>().map_err(|e| e.to_string())
                 }
-                v => Err(format!("потрібна назва шрифту або {{ family, size, weight, italic }}, а не {v}")),
+                v => Err(format!("expected a font name or {{ family, size, weight, italic }}, not {v}")),
             };
             match patch {
                 Ok(p) => {
                     if let Some(fam) = p.family {
-                        // family може бути іншим токеном шрифту теми
+                        // family may be another theme font token
                         f.family = match t.fonts.get(&fam) {
                             Some(other) if fam != k => other.family.clone(),
                             _ => fam,
@@ -577,7 +578,7 @@ impl Theme {
                 toml::Value::Float(x) => {
                     t.sizes.insert(k, x as f32);
                 }
-                v => w.push(format!("[sizes] {k}: потрібне число, а не {v}")),
+                v => w.push(format!("[sizes] {k}: expected a number, not {v}")),
             }
         }
 
@@ -586,17 +587,17 @@ impl Theme {
                 toml::Value::Table(_) => {
                     t.sections.insert(k, v);
                 }
-                v => w.push(format!("невідомий ключ «{k}» = {v} (секції компонентів — це таблиці [{k}])")),
+                v => w.push(format!("unknown key \"{k}\" = {v} (component sections are tables [{k}])")),
             }
         }
-        warnings.extend(w.into_iter().map(|x| format!("тема «{name}»: {x}")));
+        warnings.extend(w.into_iter().map(|x| format!("theme \"{name}\": {x}")));
         t
     }
 }
 
-/// Тема за конфігом із каталогу тем `dir` (None — лише теми з комплекту),
-/// потім `[style.*]` з конфігу глибоко злито поверх секцій теми. Ніколи не падає:
-/// усе зламане — попередження і вбудовані значення.
+/// Theme from the config, looked up in the themes directory `dir` (None = shipped themes only),
+/// then `[style.*]` from the config deep-merged over the theme sections. Never fails:
+/// anything broken becomes a warning plus built-in values.
 pub fn load_from(cfg: &crate::config::Config, dir: Option<&Path>) -> (Theme, Vec<String>) {
     let mut warnings = vec![];
     let mut files = vec![];
@@ -611,9 +612,9 @@ pub fn load_from(cfg: &crate::config::Config, dir: Option<&Path>) -> (Theme, Vec
 
 static INSTALL: Once = Once::new();
 
-/// Тема за конфігом і попередження. Перший виклик копіює теми з комплекту в каталог тем.
+/// Theme from the config, plus warnings. The first call copies shipped themes into the themes directory.
 pub fn load_report(cfg: &crate::config::Config) -> (Theme, Vec<String>) {
-    // у модульних тестах — лише теми з комплекту: каталог користувача не чіпаємо
+    // in unit tests only shipped themes are used: the user's directory is left alone
     if cfg!(test) {
         return load_from(cfg, None);
     }
@@ -622,24 +623,24 @@ pub fn load_report(cfg: &crate::config::Config) -> (Theme, Vec<String>) {
     load_from(cfg, Some(&dir))
 }
 
-/// Завантажити тему за конфігом: `theme = "назва"` (файл теми поверх вбудованої) + `[style.*]` поверх.
-/// Попередження пишуться в лог; помилкою не завершується — зламане замінюється вбудованим.
+/// Load the theme from the config: `theme = "name"` (theme file over the built-in one) + `[style.*]` on top.
+/// Warnings go to the log; it never fails: anything broken is replaced by the built-in values.
 pub fn load(cfg: &crate::config::Config) -> Result<Theme, String> {
     let (t, warnings) = load_report(cfg);
     for w in warnings {
-        crate::log::warn(format!("тема: {w}"));
+        crate::log::warn(format!("theme: {w}"));
     }
     Ok(t)
 }
 
-/// Завантажити й зробити поточною; помилка — лишається попередня тема.
+/// Load and make current; on error the previous theme stays.
 pub fn apply(cfg: &crate::config::Config) -> Result<(), String> {
     let t = load(cfg)?;
     set(t);
     Ok(())
 }
 
-/// Чи схожий рядок на посилання на колір: `#…`, `токен@0.5` (а не, скажімо, `user@host`).
+/// Whether a string looks like a color reference: `#…`, `token@0.5` (and not, say, `user@host`).
 fn looks_like_color(s: &str) -> bool {
     let s = s.trim();
     if s.starts_with('#') {
@@ -655,13 +656,13 @@ fn looks_like_color(s: &str) -> bool {
     }
 }
 
-/// Перевірити кольори й градієнти в секціях компонентів (те, що схоже на колір).
+/// Check colors and gradients in component sections (whatever looks like a color).
 fn lint_value(path: &str, v: &toml::Value, t: &Theme, out: &mut Vec<String>) {
     match v {
         toml::Value::String(s) => {
             if let Some(g) = s.strip_prefix("grad:") {
                 if !t.gradients.contains_key(g.trim()) {
-                    out.push(format!("{path} = «{s}»: невідомий градієнт «{}»", g.trim()));
+                    out.push(format!("{path} = \"{s}\": unknown gradient \"{}\"", g.trim()));
                 }
             } else if looks_like_color(s)
                 && let Err(e) = t.try_resolve(&ColorRef::new(s))
@@ -683,8 +684,8 @@ fn lint_value(path: &str, v: &toml::Value, t: &Theme, out: &mut Vec<String>) {
     }
 }
 
-/// `tessel --check`: перевірити конфіг (з include) і тему, нічого не змінюючи.
-/// Повертає рядки звіту і код виходу: 0 — усе гаразд, 1 — є попередження, 2 — є помилки.
+/// `tessel --check`: check the config (with includes) and the theme without changing anything.
+/// Returns report lines and an exit code: 0 = all good, 1 = warnings, 2 = errors.
 pub fn check() -> (Vec<String>, i32) {
     check_at(&crate::config::config_path(), &themes_dir())
 }
@@ -693,26 +694,26 @@ fn check_at(path: &Path, dir: &Path) -> (Vec<String>, i32) {
     use crate::config::{Config, DEFAULT};
     let mut out = vec![];
     let (mut warns, mut errors) = (0usize, 0usize);
-    out.push(format!("Конфіг: {}", path.display()));
+    out.push(format!("Config: {}", path.display()));
     let parsed = match std::fs::read_to_string(path) {
         Err(_) if !path.exists() => {
-            out.push("  файлу ще немає — під час запуску буде створено типовий".into());
+            out.push("  file does not exist yet; a default one will be created on startup".into());
             Config::parse(DEFAULT).map(|(c, _)| c).ok()
         }
         Err(e) => {
-            out.push(format!("  ПОМИЛКА: не вдалося прочитати: {e}"));
+            out.push(format!("  ERROR: failed to read: {e}"));
             errors += 1;
             None
         }
         Ok(text) => match Config::parse_at(&text, Some(path)) {
             Ok((c, w)) => {
-                out.extend(w.iter().map(|x| format!("  попередження: {x}")));
+                out.extend(w.iter().map(|x| format!("  warning: {x}")));
                 warns += w.len();
                 Some(c)
             }
             Err(e) => {
-                out.push(format!("  ПОМИЛКА: {e}"));
-                out.push("  (з таким конфігом Tessel запуститься з типовим)".into());
+                out.push(format!("  ERROR: {e}"));
+                out.push("  (with this config Tessel will start with the default one)".into());
                 errors += 1;
                 None
             }
@@ -722,10 +723,10 @@ fn check_at(path: &Path, dir: &Path) -> (Vec<String>, i32) {
         for f in cfg.files.iter().skip(1) {
             out.push(format!("  include: {}", f.display()));
         }
-        out.push(format!("Тема: «{}» (каталог тем: {})", cfg.theme, dir.display()));
+        out.push(format!("Theme: \"{}\" (themes directory: {})", cfg.theme, dir.display()));
         let (t, w) = load_from(&cfg, Some(dir));
         for f in t.files.iter().filter(|f| f.exists()) {
-            out.push(format!("  файл: {}", f.display()));
+            out.push(format!("  file: {}", f.display()));
         }
         let mut lint = w;
         for (k, v) in &t.sections {
@@ -737,14 +738,14 @@ fn check_at(path: &Path, dir: &Path) -> (Vec<String>, i32) {
         if let Err(e) = t.try_section::<crate::shell::dock::DockStyle>("dock") {
             lint.push(e);
         }
-        out.extend(lint.iter().map(|x| format!("  попередження: {x}")));
+        out.extend(lint.iter().map(|x| format!("  warning: {x}")));
         warns += lint.len();
     }
-    out.push(format!("Доступні теми: {}", list_in(Some(dir)).join(", ")));
+    out.push(format!("Available themes: {}", list_in(Some(dir)).join(", ")));
     out.push(match (errors, warns) {
-        (0, 0) => "Усе гаразд.".to_string(),
-        (0, w) => format!("Попереджень: {w}."),
-        (e, w) => format!("Помилок: {e}, попереджень: {w}."),
+        (0, 0) => "All good.".to_string(),
+        (0, w) => format!("Warnings: {w}."),
+        (e, w) => format!("Errors: {e}, warnings: {w}."),
     });
     (out, if errors > 0 { 2 } else if warns > 0 { 1 } else { 0 })
 }
@@ -788,7 +789,7 @@ mod tests {
         assert_eq!(missing.height, 0.0);
     }
 
-    /// Тимчасовий каталог тем для тесту (прибирається в кінці).
+    /// Temporary themes directory for a test (removed at the end).
     struct TmpDir(PathBuf);
 
     impl TmpDir {
@@ -823,7 +824,7 @@ mod tests {
         assert_eq!(t.gradients, b.gradients);
         assert_eq!(t.fonts, b.fonts);
         assert_eq!(t.sizes, b.sizes);
-        assert!(t.sections.is_empty(), "у neon.toml секції лише закоментовані");
+        assert!(t.sections.is_empty(), "neon.toml has only commented-out sections");
     }
 
     #[test]
@@ -837,7 +838,7 @@ mod tests {
                 assert_ne!(t.color("accent"), neon.color("accent"), "{name}");
                 assert_ne!(t.color("bg"), neon.color("bg"), "{name}");
                 assert_ne!(t.gradients["accent"], neon.gradients["accent"], "{name}");
-                // стилі компонентів розбираються без помилок
+                // component styles parse without errors
                 t.try_section::<crate::osd::OsdStyle>("osd").unwrap();
                 t.try_section::<crate::shell::dock::DockStyle>("dock").unwrap();
                 t.try_section::<crate::shell::bar_cfg::BarStyle>("bar").unwrap();
@@ -868,9 +869,9 @@ mod tests {
         assert_eq!(t.color("accent"), Rgba::hex(0xff0000, 1.0));
         assert_eq!(t.color("surface"), Rgba::hex(0xff0000, 0.5));
         assert_eq!(t.color("ink"), Rgba::hex(0xff0000, 0.5));
-        // посилання на себе — значення з батьківського рівня
+        // self-reference: the value from the parent level
         assert_eq!(t.color("accent2"), Rgba::hex(0x4f7dff, 0.5));
-        // незмінене — з neon
+        // unchanged: from neon
         assert_eq!(t.color("warn"), Rgba::hex(0xffb547, 1.0));
         assert_eq!(t.size("radius", 0.0), 4.0);
         assert_eq!(t.size("cut", 0.0), 14.0);
@@ -878,16 +879,16 @@ mod tests {
         assert_eq!((t.fonts["sans"].family.as_str(), t.fonts["sans"].size), ("Inter", 13.0));
         assert_eq!(t.fonts["display"].family, "Geist Mono");
         assert_eq!(t.gradients["glow"].len(), 2);
-        // градієнти neon.toml з токенів ідуть за кольорами теми
+        // neon.toml gradients built from tokens follow the theme colors
         assert_eq!(t.gradients["accent"][3].1, Rgba::hex(0xff0000, 1.0));
-        // [style.dock] глибоко злито поверх [dock] теми
+        // [style.dock] deep-merged over the theme's [dock]
         let dock = t.sections["dock"].as_table().unwrap();
         assert_eq!(dock["cut"].as_integer(), Some(4));
         assert_eq!(dock["radius"].as_integer(), Some(9));
         let lf = dock["label_font"].as_table().unwrap();
         assert_eq!((lf["size"].as_integer(), lf["weight"].as_integer()), (Some(10), Some(700)));
         assert!(t.files.contains(&d.0.join("mine.toml")) && t.files.contains(&d.0.join("base.toml")));
-        assert!(t.files.contains(&d.0.join("neon.toml")), "відсутній neon.toml теж стежимо");
+        assert!(t.files.contains(&d.0.join("neon.toml")), "a missing neon.toml is watched too");
     }
 
     #[test]
@@ -896,9 +897,9 @@ mod tests {
         d.write("child.toml", "extends = \"nord\"\n[colors]\naccent = \"accent@0.5\"\n");
         let (t, w) = load_from(&cfg("theme = \"child\""), Some(&d.0));
         assert!(w.is_empty(), "{w:?}");
-        // accent з nord (#88c0d0), не з neon
+        // accent from nord (#88c0d0), not from neon
         assert_eq!(t.color("accent"), Rgba::hex(0x88c0d0, 0.5));
-        // градієнт nord з токена accent іде за новим значенням
+        // nord gradient built from the accent token follows the new value
         assert_eq!(t.gradients["accent"][2].1, Rgba::hex(0x88c0d0, 0.5));
     }
 
@@ -909,24 +910,24 @@ mod tests {
         d.write("b.toml", "extends = \"a\"\n");
         d.write("bad.toml", "[colors\naccent = 1");
         d.write("typos.toml", "[colors]\naccent = \"#12345\"\nink = \"nope@0.5\"\nbg = \"accent@x\"\nfoo = 3\n[sizes]\ngap = \"wide\"\n");
-        // цикл: попередження, але тема працює
+        // cycle: a warning, but the theme works
         let (t, w) = load_from(&cfg("theme = \"a\""), Some(&d.0));
-        assert!(w.iter().any(|x| x.contains("цикл")), "{w:?}");
+        assert!(w.iter().any(|x| x.contains("cycle")), "{w:?}");
         assert_eq!(t.color("accent"), Rgba::hex(0x00ff00, 1.0));
-        // зламаний TOML і невідома тема — вбудована
+        // broken TOML and unknown theme: built-in one
         for name in ["bad", "nope", "../x"] {
             let (t, w) = load_from(&cfg(&format!("theme = \"{name}\"")), Some(&d.0));
             assert_eq!(w.len(), 1, "{name}: {w:?}");
             assert_eq!(t.name, "neon");
             assert_eq!(t.colors, Theme::builtin().colors);
         }
-        // помилки в значеннях — попередження і значення з основи
+        // errors in values: warnings and values from the base
         let (t, w) = load_from(&cfg("theme = \"typos\""), Some(&d.0));
         assert_eq!(w.len(), 5, "{w:?}");
         assert_eq!(t.color("accent"), Rgba::hex(0x7fe9ff, 1.0));
         assert_eq!(t.color("ink"), Rgba::hex(0xe3eaf6, 1.0));
         assert_eq!(t.size("gap", 0.0), 8.0);
-        // без каталогу тем — лише комплект
+        // without a themes directory: shipped themes only
         let (_, w) = load_from(&cfg("theme = \"a\""), None);
         assert_eq!(w.len(), 1);
     }
@@ -934,11 +935,11 @@ mod tests {
     #[test]
     fn install_and_list() {
         let d = TmpDir::new("install");
-        d.write("nord.toml", "# моя\n");
+        d.write("nord.toml", "# mine\n");
         d.write("custom.toml", "");
         d.write("notes.txt", "");
         install_shipped(&d.0);
-        assert_eq!(std::fs::read_to_string(d.0.join("nord.toml")).unwrap(), "# моя\n", "файл користувача не чіпаємо");
+        assert_eq!(std::fs::read_to_string(d.0.join("nord.toml")).unwrap(), "# mine\n", "the user's file is left alone");
         assert_eq!(std::fs::read_to_string(d.0.join("neon.toml")).unwrap(), SHIPPED[0].1);
         assert_eq!(list_in(Some(&d.0)), ["custom", "neon", "nocturne", "nord", "paper"]);
         assert_eq!(list_in(None), ["neon", "nocturne", "nord", "paper"]);
@@ -974,7 +975,7 @@ mod tests {
         std::fs::create_dir_all(d.0.join("themes")).unwrap();
         let cfgp = d.0.join("config.toml");
         let themes = d.0.join("themes");
-        // файлу немає — типовий, усе гаразд
+        // no file: defaults, all good
         let (out, code) = check_at(&cfgp, &themes);
         assert_eq!(code, 0, "{out:?}");
         d.write("config.toml", "include = [\"nope.toml\"]\ntheme = \"mine\"\n[style.dock]\nhover = \"acent@0.2\"\n");

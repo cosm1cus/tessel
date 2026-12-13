@@ -1,6 +1,6 @@
-//! Список програм для лаунчера і доку: папка «Програми» оболонки (shell:AppsFolder) —
-//! там і класичні ярлики з меню «Пуск», і UWP. Читаємо у фоновому потоці.
-//! Історія запусків — %LOCALAPPDATA%\tessel\launcher-history.json.
+//! App list for the launcher and dock: the shell's "Apps" folder (shell:AppsFolder) —
+//! it holds both classic Start menu shortcuts and UWP apps. Read on a background thread.
+//! Launch history — %LOCALAPPDATA%\tessel\launcher-history.json.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -15,12 +15,12 @@ use crate::log;
 #[derive(Clone, Debug)]
 pub struct App {
     pub name: String,
-    /// Ім'я розбору в AppsFolder: AUMID для UWP, шлях або {GUID}\шлях для класичних.
+    /// Parsing name in AppsFolder: AUMID for UWP, a path or {GUID}\path for classic apps.
     pub id: String,
 }
 
 impl App {
-    /// Шлях, яким запускати і за яким брати іконку.
+    /// Path used to launch the app and to get its icon.
     pub fn target(&self) -> String {
         format!("shell:AppsFolder\\{}", self.id)
     }
@@ -35,12 +35,12 @@ struct Catalog {
 
 static CATALOG: Mutex<Catalog> = Mutex::new(Catalog { apps: Vec::new(), loaded: None, loading: false });
 
-/// Поточний список (може бути порожнім, поки не завантажився).
+/// Current list (may be empty until it has loaded).
 pub fn list() -> Vec<App> {
     CATALOG.lock().unwrap().apps.clone()
 }
 
-/// Перечитати у фоні, якщо список старший за 60 с. `done` викликається з фонового потоку.
+/// Reload in the background if the list is older than 60 s. `done` is called from the background thread.
 pub fn refresh(done: impl FnOnce() + Send + 'static) {
     {
         let mut c = CATALOG.lock().unwrap();
@@ -66,7 +66,7 @@ pub fn refresh(done: impl FnOnce() + Send + 'static) {
             c.loaded = Some(Instant::now());
             c.loading = false;
         }
-        log::info(format!("лаунчер: {n} програм за {} мс", t.elapsed().as_millis()));
+        log::info(format!("launcher: {n} apps in {} ms", t.elapsed().as_millis()));
         done();
     });
 }
@@ -117,11 +117,11 @@ unsafe fn enumerate() -> Vec<App> {
     out
 }
 
-// ---------- історія ----------
+// ---------- history ----------
 
 #[derive(Default, Serialize, Deserialize, Clone)]
 pub struct History {
-    /// ключ → (скільки разів, коли востаннє, секунди від 1970)
+    /// key → (launch count, last launch, seconds since 1970)
     pub runs: HashMap<String, (u32, u64)>,
 }
 
@@ -152,7 +152,7 @@ impl History {
         }
     }
 
-    /// Бонус до оцінки: часто й нещодавно запускані — вище.
+    /// Score bonus: frequently and recently launched apps rank higher.
     pub fn bonus(&self, key: &str) -> i32 {
         let Some((n, last)) = self.runs.get(key) else { return 0 };
         let age_h = now_secs().saturating_sub(*last) / 3600;

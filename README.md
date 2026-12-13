@@ -1,191 +1,195 @@
-# Tessel v0.3: тайлінговий WM і оболонка для Windows 11
+# Tessel v0.3: a tiling WM and shell for Windows 11
 
-Два процеси:
-- **ядро** `tessel.exe`: тайлінг, 9 воркспейсів, scratchpad, рамка фокусу, схований таскбар;
-- **оболонка** `tessel-shell.exe` (запускає ядро, без прав адміністратора): бар з треєм, лаунчер і док (типово вимкнений).
-  Вона говорить з ядром через іменований канал `\\.\pipe\tessel-ipc` (JSON-рядки).
+Two processes:
+- **core** `tessel.exe`: tiling, 9 workspaces, scratchpad, focus border, hidden taskbar;
+- **shell** `tessel-shell.exe` (starts the core, no admin rights needed): bar with tray, launcher and dock (off by default).
+  It talks to the core over the named pipe `\\.\pipe\tessel-ipc` (JSON lines).
 
-Архітектура: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+Architecture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-## Запуск і зупинка
+## Starting and stopping
 
-| Файл | Що робить |
+| File | What it does |
 |---|---|
-| `list.cmd` | **Нічого не змінює.** Показує монітори і те, якими вікнами Tessel керуватиме |
-| `run.cmd` | Запуск без прав адміністратора: над Диспетчером задач та іншими вікнами адміністратора гарячі клавіші не працюють |
-| `run-admin.cmd` | Запуск з правами адміністратора (з'явиться запит UAC) |
-| `stop.cmd` або **Alt+Shift+E** | Штатна зупинка: усі вікна і таскбар повертаються |
-| `restart.cmd` | Після змін у коді: зупинити, зібрати (`cargo build --release`) і запустити з правами адміністратора |
-| `zz-restore.cmd` | **Аварійно:** вбити Tessel і показати все, що він сховав |
-| `logs.cmd` | Відкрити лог і конфіг |
+| `list.cmd` | **Changes nothing.** Shows the monitors and which windows Tessel would manage |
+| `run.cmd` | Start without admin rights: hotkeys do not work over Task Manager and other elevated windows |
+| `run-admin.cmd` | Start with admin rights (a UAC prompt appears) |
+| `stop.cmd` or **Alt+Shift+E** | Clean shutdown: all windows and the taskbar come back |
+| `restart.cmd` | After code changes: stop, build (`cargo build --release`) and start with admin rights |
+| `zz-restore.cmd` | **Emergency:** kill Tessel and show everything it has hidden |
+| `logs.cmd` | Open the log and the config |
 
-Якщо Tessel упаде, окремий процес-охоронець (`tessel-guard.exe`) сам поверне сховані вікна і таскбар.
+If Tessel crashes, a separate guard process (`tessel-guard.exe`) restores hidden windows and the taskbar on its own.
 
-Файли:
-- конфіг: `%APPDATA%\tessel\config.toml` (створюється при першому запуску, перечитується через Alt+Shift+R);
-- логи: `%LOCALAPPDATA%\tessel\tessel.log` (ядро) і `tessel-shell.log` (оболонка);
-- історія лаунчера: `%LOCALAPPDATA%\tessel\launcher-history.json`.
+Files:
+- config: `%APPDATA%\tessel\config.toml` (created on first start, reloaded with Alt+Shift+R);
+- logs: `%LOCALAPPDATA%\tessel\tessel.log` (core) and `tessel-shell.log` (shell);
+- launcher history: `%LOCALAPPDATA%\tessel\launcher-history.json`.
 
-- теми: `%APPDATA%\tessel\themes\*.toml` (neon, nord, paper, nocturne копіюються туди при першому старті; свої файли не перезаписуються).
+- themes: `%APPDATA%\tessel\themes\*.toml` (neon, nord, paper and nocturne are copied there on first start; your own files are never overwritten).
 
-Оболонка сама перечитує конфіг, файли з `include` і тему, щойно вони змінились на диску (~2 с).
-Ядро (правила, клавіші, оформлення вікон, OSD) — за Alt+Shift+R. Перевірити конфіг: `tessel.exe --check`.
+The shell reloads the config, `include` files and the theme by itself as soon as they change on disk (~2 s).
+The core (rules, keys, window decoration, OSD) reloads on Alt+Shift+R. To validate the config: `tessel.exe --check`.
 
-## Клавіші (лише **лівий** Alt; розкладка не важлива)
+## Keys (**left** Alt only; keyboard layout does not matter)
 
-| Клавіші | Дія |
+| Keys | Action |
 |---|---|
-| Alt + H / J / K / L | фокус ліворуч / вниз / вгору / праворуч (між моніторами теж) |
-| Alt + Shift + H/J/K/L | перемістити вікно в цьому напрямку (на інший монітор теж) |
-| Alt + Ctrl + H/J/K/L | змінити розмір |
-| Alt + 1…9 | воркспейс 1…9, як в i3/Hyprland: кожен живе на своєму моніторі. Якщо він на іншому моніторі — туди йдуть фокус і курсор; порожній відкривається там, де ти зараз. На тому моніторі на мить з'являється рядок 1–9 |
-| Alt + Ctrl + Shift + H/J/K/L | перенести поточний воркспейс на сусідній монітор (той віддає свій сюди) |
-| Alt + Shift + 1…9 | перенести вікно на воркспейс (фокус лишається на поточному) |
-| Alt + [ / ] | попередній / наступний непорожній воркспейс цього монітора |
-| Alt + V | змінити напрям поділу (поруч ↔ одне над одним) |
-| Alt + F | на весь монітор / назад |
-| Alt + Shift + Space | плаваюче / тайлове |
-| Alt + Q | закрити вікно |
-| Alt + Space | лаунчер (ще раз — сховати) |
-| Alt + S | показати / сховати scratchpad (вікна поверх усього, по центру монітора) |
-| Alt + Shift + S | сховати вікно в scratchpad; у scratchpad — повернути на поточний воркспейс |
+| Alt + H / J / K / L | focus left / down / up / right (across monitors too) |
+| Alt + Shift + H/J/K/L | move the window in that direction (to another monitor too) |
+| Alt + Ctrl + H/J/K/L | resize |
+| Alt + 1…9 | workspace 1…9, like in i3/Hyprland: each one lives on its own monitor. If it is on another monitor, focus and cursor go there; an empty one opens where you are now. A 1–9 strip briefly appears on that monitor |
+| Alt + Ctrl + Shift + H/J/K/L | move the current workspace to the neighbouring monitor (that one hands its workspace over here) |
+| Alt + Shift + 1…9 | move the window to a workspace (focus stays on the current one) |
+| Alt + [ / ] | previous / next non-empty workspace on this monitor |
+| Alt + V | toggle split direction (side by side ↔ stacked) |
+| Alt + F | fullscreen on the monitor / back |
+| Alt + Shift + Space | floating / tiled |
+| Alt + Q | close the window |
+| Alt + Space | launcher (press again to hide) |
+| Alt + S | show / hide the scratchpad (windows on top of everything, centred on the monitor) |
+| Alt + Shift + S | send the window to the scratchpad; inside the scratchpad, bring it back to the current workspace |
 | Alt + Shift + Enter | Windows Terminal |
-| Alt + M | розкладка воркспейсу: dwindle ↔ master (Alt+Ctrl+M / Alt+Ctrl+Shift+M — більше / менше головних вікон) |
-| Alt + R | режим зміни розміру: H/J/K/L без Alt (Shift — перемістити), Esc або Enter — вийти |
-| Alt + Shift + R | перечитати конфіг |
-| Alt + Shift + P | пауза (усі клавіші знову працюють як звичайно) |
-| Alt + Shift + E | вийти з Tessel |
+| Alt + M | workspace layout: dwindle ↔ master (Alt+Ctrl+M / Alt+Ctrl+Shift+M: more / fewer master windows) |
+| Alt + R | resize mode: H/J/K/L without Alt (Shift moves), Esc or Enter exits |
+| Alt + Shift + R | reload config |
+| Alt + Shift + P | pause (all keys work normally again) |
+| Alt + Shift + E | quit Tessel |
 
-Свідомо не зайняті:
-- Win і всі стандартні комбінації з Win;
-- Alt+Tab і Alt+F4;
-- Alt+стрілки: у браузері це «назад/вперед»;
-- Alt+Enter: у Excel це новий рядок у клітинці.
+Deliberately left free:
+- Win and all standard Win combinations;
+- Alt+Tab and Alt+F4;
+- Alt+arrows: back/forward in browsers;
+- Alt+Enter: new line inside a cell in Excel.
 
-Мишею:
-- якщо перетягнути тайлове вікно на інше, вони поміняються місцями;
-- якщо перетягнути вікно на інший монітор, воно перейде на воркспейс того монітора.
+With the mouse:
+- drag a tiled window onto another one and they swap places;
+- drag a window to another monitor and it moves to that monitor's workspace.
 
-## Ефекти (`[effects]`)
+## Effects (`[effects]`)
 
-- `animation_ms = 180` — тайли плавно перепливають на нове місце (0 — вимкнено). Кадри синхронні
-  з частотою монітора; повільний застосунок пропускає проміжні кадри, а не гальмує анімацію.
-- `inactive_opacity = 0.9` — вікна без фокусу трохи прозорі (1.0 — вимкнено). Непрозорі завжди:
-  вікно у фокусі, повноекранне, програми з `opacity_ignore`; у режимі гри й на паузі — усі.
-  Якщо вікно вже мало власну прозорість (консолі), вона множиться на нашу і потім повертається.
-  Після аварії охоронець повертає прозорість з журналу.
+- `animation_ms = 180`: tiles glide smoothly to their new place (0 disables it). Frames are synced to the
+  monitor refresh rate; a slow app skips intermediate frames instead of slowing the animation down.
+- `inactive_opacity = 0.9`: unfocused windows are slightly transparent (1.0 disables it). Always opaque:
+  the focused window, fullscreen windows, apps listed in `opacity_ignore`; in game mode and while paused, all windows.
+  If a window already had its own transparency (consoles), it is multiplied by ours and restored afterwards.
+  After a crash the guard restores transparency from the journal.
 
-## Бар
+## Bar
 
-Зверху на кожному моніторі; місце під ним резервується (AppBar), тайли його не займають.
+At the top of every monitor; the space under it is reserved (AppBar), so tiles never cover it.
 
-- Ліворуч: ромб (клік — лаунчер, правий клік — меню «Пуск»; бурштиновий — пауза Alt+Shift+P,
-  пурпуровий — режим гри),
-  воркспейси 01–09 (поточний у дужках, синій — видно на іншому моніторі, крапка — є вікна; клік — перейти,
-  колесо — сусідній), `S·n` — вікна у scratchpad.
-- По центру: вікно у фокусі. Над іконкою трею — її підказка.
-- Справа: трей (лише на головному моніторі; понад `tray_max` — під стрілкою), процесор і пам'ять
-  (клік — Диспетчер задач), мережа (клік — Win+A), гучність (колесо ±2, правий клік — без звуку),
-  розкладка (клік — Win+Space), годинник (клік — Win+N).
-- Ховається, коли на моніторі повноекранна гра.
+- Left: the diamond (click opens the launcher, right click opens the Start menu; amber means paused with Alt+Shift+P,
+  purple means game mode),
+  workspaces 01–09 (the current one in brackets, blue means visible on another monitor, a dot means it has windows;
+  click to switch, scroll for the neighbouring one), `S·n`: windows in the scratchpad.
+- Centre: the focused window. Hovering a tray icon shows its tooltip here.
+- Right: tray (primary monitor only; icons beyond `tray_max` go under an arrow), CPU and memory
+  (click opens Task Manager), network (click: Win+A), volume (scroll ±2, right click mutes),
+  keyboard layout (click: Win+Space), clock (click: Win+N; English day and month names by default,
+  `lang = "uk"` in `[bar.module.clock]` for Ukrainian).
+- Hides when a fullscreen game is running on the monitor.
 
-## Док
+## Dock
 
-**Типово вимкнений** (`[dock] enabled = false`). Якщо увімкнути — знизу на кожному моніторі (`monitors = "primary"` — лише на головному). Спершу закріплені програми
-з `[dock] pinned`, після роздільника — решта відкритих, згруповані за програмою.
+**Off by default** (`[dock] enabled = false`). When enabled, it sits at the bottom of every monitor
+(`monitors = "primary"`: primary monitor only). First come the pinned apps from `[dock] pinned`, then, after a
+separator, the remaining open apps grouped by program.
 
-- Клік: немає вікон — запустити; є — перейти до останнього активного; ще клік — наступне вікно цієї програми.
-- Правий клік — попереднє вікно; середня кнопка або Shift+клік — нове вікно.
-- Під іконкою: риска — у фокусі, крапки — скільки вікон (тьмяні — на схованих воркспейсах).
-- `autohide = true` — док ховається і виїжджає, коли миша біля нижнього краю (місце не резервується).
+- Click: no windows, launch it; has windows, switch to the most recently active one; click again for the next window
+  of that app.
+- Right click: previous window; middle click or Shift+click: new window.
+- Under the icon: a bar means focused, dots show how many windows (dim ones are on hidden workspaces).
+- `autohide = true`: the dock hides and slides out when the mouse is near the bottom edge (no space is reserved).
 
-## Лаунчер (Alt+Space)
+## Launcher (Alt+Space)
 
-Три вкладки: **Програми / Папки / Start**. Перемикання — Ctrl+Tab (назад — Ctrl+Shift+Tab) або клік.
-Лаунчер завжди відкривається на «Програмах».
+Three tabs: **Apps / Folders / Start**. Switch with Ctrl+Tab (back with Ctrl+Shift+Tab) or a click.
+The launcher always opens on "Apps".
 
-### Програми
-- Програми з меню «Пуск» (і класичні, і з Microsoft Store), нечіткий пошук: `vsc` → Visual Studio Code.
-  Розуміє запит, набраний не в тій розкладці (`срк` → Chrome), і транслітерацію (`тел` → Telegram).
-- Часто й нещодавно запущені — вище; без запиту — історія.
-- Відкриті вікна: пошук за заголовком, Enter — перейти до вікна.
-- `2*(3+4)` або `= …` — калькулятор, Enter копіює результат.
-- `> команда` — виконати; `? запит` — пошук у Google.
-- ↑↓, Tab, Ctrl+J/K — вибір; Enter — запустити; Ctrl+Shift+Enter — від адміністратора; Esc — закрити.
-- Рядок вводу — як звичайне поле: ←/→, Home/End, Shift — виділити, Ctrl — по словах; Ctrl+A / C / X / V;
-  Backspace / Delete (з Ctrl — ціле слово); друк замінює виділене. Так само в `tessel-dmenu`.
+### Apps
+- Apps from the Start menu (both classic and Microsoft Store), fuzzy search: `vsc` → Visual Studio Code.
+  Understands queries typed in the wrong keyboard layout (`срк` → Chrome) and transliteration (`тел` → Telegram).
+- Frequently and recently launched apps rank higher; with an empty query you get the history.
+- Open windows: search by title, Enter switches to the window.
+- `2*(3+4)` or `= …`: calculator, Enter copies the result.
+- `> command`: run it; `? query`: Google search.
+- ↑↓, Tab, Ctrl+J/K: select; Enter: launch; Ctrl+Shift+Enter: run as administrator; Esc: close.
+- The input line behaves like a normal text field: ←/→, Home/End, Shift selects, Ctrl moves by words;
+  Ctrl+A / C / X / V; Backspace / Delete (with Ctrl, a whole word); typing replaces the selection.
+  The same applies in `tessel-dmenu`.
 
-### Папки
-- Папки на всіх NTFS-дисках, як в Everything: ядро читає MFT і далі стежить за журналом змін (USN), тож
-  нові й перейменовані папки з'являються за ~2 с. Потрібні права адміністратора (`run-admin.cmd`);
-  без них вкладка так і скаже.
-- `/` першим символом у «Програмах» — одразу сюди. Можна кілька слів: `tessel src`.
-- Без запиту — нещодавно відкриті папки, Робочий стіл, Завантаження, Документи.
-- Enter — відкрити в Провіднику; Ctrl+Enter — Windows Terminal у цій папці; Shift+Enter — копіювати шлях.
+### Folders
+- Folders on all NTFS drives, like Everything: the core reads the MFT and then follows the change journal (USN),
+  so new and renamed folders show up within ~2 s. Requires admin rights (`run-admin.cmd`);
+  without them the tab says so.
+- `/` as the first character in "Apps" jumps straight here. Several words work: `tessel src`.
+- With an empty query: recently opened folders, Desktop, Downloads, Documents.
+- Enter opens in Explorer; Ctrl+Enter opens Windows Terminal in that folder; Shift+Enter copies the path.
 
 ### Start
-- Як меню «Пуск»: зверху сітка закріплених програм (у тому самому порядку, що в «Пуску»), нижче — усі
-  програми за абеткою з літерами.
-- Стрілки — по сітці й списку, коліщатко — прокрутка, Enter — запустити.
-- Почати друкувати — перехід до пошуку в «Програмах».
-- Закріплені читаються через `Export-StartLayout` і кешуються в `%LOCALAPPDATA%\tessel\start-layout.json`;
-  перечитуються, лише коли ти змінив закріплені в «Пуску».
+- Like the Start menu: a grid of pinned apps on top (in the same order as in Start), below it all
+  apps alphabetically with letter headers.
+- Arrows move through the grid and the list, the wheel scrolls, Enter launches.
+- Start typing to jump to search in "Apps".
+- Pinned apps are read via `Export-StartLayout` and cached in `%LOCALAPPDATA%\tessel\start-layout.json`;
+  they are re-read only when you change the pinned apps in Start.
 
-## Кастомізація
+## Customization
 
-Усе налаштовується в `config.toml` (типові значення — у `config\default.toml`, повні довідники —
-у `docs\customization\`). Без нових ключів усе виглядає і працює як раніше.
+Everything is configured in `config.toml` (defaults are in `config\default.toml`, full references
+in `docs\customization\`). Without new keys everything looks and works as before.
 
-| Що | Де | Довідник |
+| What | Where | Reference |
 |---|---|---|
-| Тема: кольори-токени, градієнти, шрифти, розміри, стилі бару / лаунчера / OSD / доку / рамки | `theme = "nord"`, `themes\<назва>.toml`, точкові зміни — `[style.<секція>]`; `include = [...]` розбиває конфіг на файли | [theme.md](docs/customization/theme.md) |
-| Бар як waybar: модулі зліва / по центру / справа, окремі набори на моніторах, формати, дії на клік і колесо, пороги станів, вигляд кожного модуля; media, battery, disk, gpu (NVIDIA), text; **свої модулі-скрипти** (`custom/<назва>`, текст або JSON, за інтервалом або потоком) | `[bar]`, `[bar.module.*]`, `[style.bar]` | [bar.md](docs/customization/bar.md) |
-| Лаунчер як wofi/rofi: розміри й вигляд, вкладки, джерела, дії клавіш, **власні записи**, **префікси** (`yt запит`), **власні вкладки** (теки, записи або скрипт у режимі rofi), виключення з пошуку папок | `[launcher]`, `[[launcher.entry]]`, `[[launcher.prefix]]`, `[[launcher.tab]]`, `[style.launcher]` | [launcher.md](docs/customization/launcher.md) |
-| `tessel-dmenu`: рядки зі stdin → вибір → stdout (як `wofi --dmenu`) | `"a`nb" \| tessel-dmenu -p "Вибір"` | [launcher.md](docs/customization/launcher.md) |
-| `tessel-msg`: команди, стан у JSON, підписка на події | `tessel-msg workspace 3`, `tessel-msg state`, `tessel-msg subscribe` | [scripting.md](docs/customization/scripting.md) |
-| Хуки на події (воркспейс, фокус, нове / закрите вікно, монітори, гра, пауза), автозапуск; підмапи клавіш | `[hooks]`, `[keys.submap.<назва>]` | [scripting.md](docs/customization/scripting.md) |
-| Вікна: правила з regex, розмір / позиція / прозорість / без анімації / без рамки; DWM-кути, темний заголовок, кольори, Mica / Acrylic; власна градієнтна рамка; bezier-анімації, поява вікна, ковзання воркспейсів; розкладка master; відступи по воркспейсах, smart gaps | `[[rules]]`, `[decor]`, `[decor.border]`, `[decor.animations]`, `[layout]`, `[gaps]` | [windows.md](docs/customization/windows.md) |
+| Theme: color tokens, gradients, fonts, sizes, styles of the bar / launcher / OSD / dock / border | `theme = "nord"`, `themes\<name>.toml`, targeted overrides in `[style.<section>]`; `include = [...]` splits the config into files | [theme.md](docs/customization/theme.md) |
+| A waybar-style bar: modules on the left / centre / right, separate sets per monitor, formats, click and scroll actions, state thresholds, per-module styling; media, battery, disk, gpu (NVIDIA), text; **custom script modules** (`custom/<name>`, text or JSON, on an interval or streaming) | `[bar]`, `[bar.module.*]`, `[style.bar]` | [bar.md](docs/customization/bar.md) |
+| A wofi/rofi-style launcher: size and look, tabs, sources, key actions, **custom entries**, **prefixes** (`yt query`), **custom tabs** (folders, entries or a script in rofi mode), exclusions for folder search | `[launcher]`, `[[launcher.entry]]`, `[[launcher.prefix]]`, `[[launcher.tab]]`, `[style.launcher]` | [launcher.md](docs/customization/launcher.md) |
+| `tessel-dmenu`: lines from stdin → pick one → stdout (like `wofi --dmenu`) | `"a`nb" \| tessel-dmenu -p "Pick"` | [launcher.md](docs/customization/launcher.md) |
+| `tessel-msg`: commands, state as JSON, event subscription | `tessel-msg workspace 3`, `tessel-msg state`, `tessel-msg subscribe` | [scripting.md](docs/customization/scripting.md) |
+| Event hooks (workspace, focus, window opened / closed, monitors, game, pause), autostart; key submaps | `[hooks]`, `[keys.submap.<name>]` | [scripting.md](docs/customization/scripting.md) |
+| Windows: regex rules, size / position / opacity / no animation / no border; DWM corners, dark title bar, colors, Mica / Acrylic; a custom gradient overlay border; bezier animations, window pop-in, workspace slide; master layout; per-workspace gaps, smart gaps | `[[rules]]`, `[decor]`, `[decor.border]`, `[decor.animations]`, `[layout]`, `[gaps]` | [windows.md](docs/customization/windows.md) |
 
-Усе, що Tessel змінює у вікнах (прозорість, оформлення DWM), повертається при виході, а після аварії — охоронцем.
+Everything Tessel changes on windows (opacity, DWM decoration) is restored on exit, and after a crash by the guard.
 
-### Тема «nocturne» (готика + PSP)
+### The "nocturne" theme (gothic + PSP)
 
-Темне вино, кров і старе золото, антиква Cormorant Garamond, римські цифри Cinzel, XMB-хвиля
-і рамки з ромбами на бару, лаунчері й підказці воркспейсів, градієнтна рамка вікна у фокусі.
-Увімкнути — `theme = "nocturne"` у `config.toml`. Шпалери до неї генеруються локально
-(у git їх немає):
+Dark wine, blood and old gold, Cormorant Garamond for text, Cinzel for Roman numerals, an XMB wave
+and diamond-studded frames on the bar, launcher and workspace OSD, a gradient border on the focused window.
+Enable it with `theme = "nocturne"` in `config.toml`. Its wallpapers are generated locally
+(they are not in git):
 
 ```powershell
 cargo run --release --example wallpaper
 ```
 
-Файли з'являться в `assets\wallpapers\` (2560×1440 і 1080×1920; інші розміри —
+The files appear in `assets\wallpapers\` (2560×1440 and 1080×1920; for other sizes use
 `cargo run --release --example wallpaper -- 3840x2160`).
 
-## Збірка
+## Building
 ```
 cargo build --release
 cargo test --release
 ```
 
-Автотест на живому столі (~1,5 хв, не чіпати клавіатуру й мишу; Tessel має бути зупинений):
+Live-desktop autotest (~1.5 min; do not touch the keyboard or mouse; Tessel must be stopped):
 
 ```
 .\target\release\tessel-e2e.exe
 ```
 
-Створює кольорові вікна A–D, натискає клавіші, після кожного кроку робить скріншот і перевіряє стан.
-Звіт зі скріншотами — `out\e2e\report.md`.
+It creates colored windows A–D, presses keys, takes a screenshot after every step and checks the state.
+The report with screenshots is `out\e2e\report.md`.
 
-Тест оболонки (~3 хв): бар, док, трей, IPC, лаунчер і його вкладки, Alt+F, рамка фокусу, scratchpad.
-Пошук папок перевіряється, лише якщо тест запущено з адмінського терміналу. Звіт — `out\shell\report.md`.
+Shell test (~3 min): bar, dock, tray, IPC, the launcher and its tabs, Alt+F, focus border, scratchpad.
+Folder search is only tested when the test is started from an elevated terminal. Report: `out\shell\report.md`.
 
 ```
 .\target\release\tessel-e2e.exe --shell
 ```
 
-Тест кастомізації: власний конфіг через `include`, теми, `tessel-msg`, хуки, підмапи, правила, master, оформлення DWM,
-модулі бару, записи й вкладки лаунчера, `tessel-dmenu`. Звіт — `out\e2e-custom\report.md`.
+Customization test: custom config via `include`, themes, `tessel-msg`, hooks, submaps, rules, master, DWM decoration,
+bar modules, launcher entries and tabs, `tessel-dmenu`. Report: `out\e2e-custom\report.md`.
 
 ```
 .\target\release\tessel-e2e.exe --custom

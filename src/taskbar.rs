@@ -1,6 +1,6 @@
-//! Таскбар Windows (тест 2): ховаємо лише разом з автоприховуванням,
-//! інакше 60 px внизу лишаються зарезервованими. Explorer іноді показує його знову —
-//! сторож на EVENT_OBJECT_SHOW (у потоці подій) ховає назад.
+//! Windows taskbar (test 2): hide it only together with auto-hide,
+//! otherwise 60 px at the bottom stay reserved. Explorer sometimes shows it again —
+//! a watchdog on EVENT_OBJECT_SHOW (in the event thread) hides it back.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -13,7 +13,7 @@ use crate::win::{val, wide};
 
 const ABS_AUTOHIDE: u32 = 1;
 
-/// Чи має сторож ховати таскбар (вмикає ядро).
+/// Whether the watchdog should hide the taskbar (enabled by the core).
 pub static KEEP_HIDDEN: AtomicBool = AtomicBool::new(false);
 
 pub fn is_taskbar_class(class: &str) -> bool {
@@ -40,7 +40,7 @@ pub fn taskbar_windows() -> Vec<HWND> {
     out
 }
 
-/// Справжній таскбар Explorer (а не чийсь перехоплювач трею з тим самим класом).
+/// The real Explorer taskbar (not some tray interceptor using the same class).
 pub fn explorer_tray() -> Option<HWND> {
     taskbar_windows().into_iter().find(|h| {
         crate::win::class(val(*h)) == "Shell_TrayWnd"
@@ -63,7 +63,7 @@ pub fn set_autohide_state(state: u32) {
     unsafe { SHAppBarMessage(ABM_SETSTATE, &mut abd) };
 }
 
-/// Ховає всі таскбари. Повертає початковий стан автоприховування.
+/// Hides all taskbars. Returns the original auto-hide state.
 pub fn hide() -> u32 {
     let orig = autohide_state();
     if orig & ABS_AUTOHIDE == 0 {
@@ -74,7 +74,7 @@ pub fn hide() -> u32 {
     orig
 }
 
-/// Ховає вікна таскбару (без зміни автоприховування) — для сторожа.
+/// Hides the taskbar windows (without touching auto-hide) — for the watchdog.
 pub fn hide_windows() {
     for h in taskbar_windows() {
         unsafe {
@@ -85,7 +85,7 @@ pub fn hide_windows() {
     }
 }
 
-/// Повертає таскбар і початковий стан автоприховування.
+/// Restores the taskbar and the original auto-hide state.
 pub fn restore(orig: Option<u32>) {
     KEEP_HIDDEN.store(false, Ordering::SeqCst);
     set_autohide_state(orig.unwrap_or(0));

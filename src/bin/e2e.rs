@@ -1,11 +1,11 @@
-//! tessel-e2e — автотест на живому робочому столі.
-//! Запускає tessel.exe з тестовим конфігом, створює кольорові тестові вікна A–D,
-//! натискає гарячі клавіші через SendInput, після кожного кроку робить скріншот
-//! і перевіряє стан (сховані/видимі, на якому моніторі, чи не накладаються).
-//! Результат: out/e2e/report.md + step_XX.png. Під час тесту не чіпати клавіатуру й мишу.
-//! `--shell` — оболонка (бар, док, лаунчер, IPC) → out/shell/.
-//! `--custom` — налаштування: теми, include, --check, tessel-msg, хуки, підмапи, правила, DWM,
-//! рамка-оверлей, анімації, master, відступи, бар з модулями, лаунчер, tessel-dmenu → out/e2e-custom/.
+//! tessel-e2e — automated test on the live desktop.
+//! Starts tessel.exe with a test config, creates coloured test windows A–D,
+//! presses hotkeys via SendInput, takes a screenshot after every step
+//! and checks the state (hidden/visible, which monitor, no overlaps).
+//! Output: out/e2e/report.md + step_XX.png. Do not touch the keyboard or mouse during the test.
+//! `--shell` — shell (bar, dock, launcher, IPC) → out/shell/.
+//! `--custom` — customization: themes, include, --check, tessel-msg, hooks, submaps, rules, DWM,
+//! overlay border, animations, master, gaps, bar with modules, launcher, tessel-dmenu → out/e2e-custom/.
 
 use std::collections::HashMap;
 use std::ffi::c_void;
@@ -25,13 +25,13 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{PCWSTR, w};
 
-// ---------- тестові вікна ----------
+// ---------- test windows ----------
 
 const COLORS: [(u8, u8, u8); 4] = [(220, 60, 60), (60, 170, 80), (60, 110, 220), (220, 170, 40)];
 
-/// Скільки разів тестові вікна отримали TaskbarCreated (його розсилають усім вікнам верхнього рівня).
+/// How many times the test windows received TaskbarCreated (it is broadcast to all top-level windows).
 static TB_CREATED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-/// Скільки символів (WM_CHAR) отримали тестові вікна — чи дійшла клавіша до програми.
+/// How many characters (WM_CHAR) the test windows received — whether a key reached the app.
 static CHARS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 unsafe extern "system" fn victim_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -96,7 +96,7 @@ fn spawn_victim(idx: usize) -> isize {
     spawn_victim_titled(idx, &format!("TESSEL-E2E {}", (b'A' + idx as u8) as char))
 }
 
-/// Тестове вікно з власним заголовком (для правил `match_title`).
+/// Test window with a custom title (for `match_title` rules).
 fn spawn_victim_titled(idx: usize, title: &str) -> isize {
     let title = title.to_string();
     let (tx, rx) = channel();
@@ -127,7 +127,7 @@ fn spawn_victim_titled(idx: usize, title: &str) -> isize {
             Some(hinst),
             None,
         )
-        .expect("вікно");
+        .expect("window");
         SetWindowLongPtrW(h, GWLP_USERDATA, idx as isize);
         let _ = ShowWindow(h, SW_SHOW);
         let _ = tx.send(h.0 as isize);
@@ -140,7 +140,7 @@ fn spawn_victim_titled(idx: usize, title: &str) -> isize {
     rx.recv().unwrap()
 }
 
-// ---------- клавіші ----------
+// ---------- keys ----------
 
 const LALT: (u16, u16) = (0xA4, 0x38);
 const LSHIFT: (u16, u16) = (0xA0, 0x2A);
@@ -164,7 +164,7 @@ fn send(i: INPUT) {
     std::thread::sleep(Duration::from_millis(25));
 }
 
-/// Клавіша за символом: (vk, scan).
+/// Key for a character: (vk, scan).
 fn k(c: char) -> (u16, u16) {
     match c {
         '1'..='9' => (0x31 + (c as u16 - '1' as u16), 0x02 + (c as u16 - '1' as u16)),
@@ -181,7 +181,7 @@ fn k(c: char) -> (u16, u16) {
         ' ' => (0x20, 0x39),
         '\t' => (0x09, 0x0F),
         '\r' => (0x0D, 0x1C),
-        _ => panic!("клавіша {c}"),
+        _ => panic!("key {c}"),
     }
 }
 
@@ -197,7 +197,7 @@ fn chord(mods: &[(u16, u16)], c: char) {
     }
 }
 
-/// Надрукувати текст як Unicode-введення (не залежить від розкладки).
+/// Type text as Unicode input (independent of the keyboard layout).
 fn type_text(t: &str) {
     for u in t.encode_utf16() {
         for up in [false, true] {
@@ -218,7 +218,7 @@ fn tap_vk(vk: u16) {
     send(key_input(vk, 0, true));
 }
 
-/// Модифікатори + клавіша за VK (стрілки, Home, літери для Ctrl+A/C/X).
+/// Modifiers + key by VK (arrows, Home, letters for Ctrl+A/C/X).
 fn chord_vk(mods: &[(u16, u16)], vk: u16) {
     for m in mods {
         send(key_input(m.0, m.1, false));
@@ -253,7 +253,7 @@ fn clipboard_text() -> String {
     }
 }
 
-/// Пікселі екрана (BGRA); `blt` — з CAPTUREBLT чи без.
+/// Screen pixels (BGRA); `blt` — with or without CAPTUREBLT.
 fn grab(x: i32, y: i32, w: i32, h: i32, blt: bool) -> Vec<u8> {
     unsafe {
         let screen = GetDC(None);
@@ -294,7 +294,7 @@ fn launcher_window() -> Option<isize> {
     win::top_level_windows().into_iter().find(|h| win::class(*h) == "TesselLauncher" && win::visible(*h))
 }
 
-/// Закрити лаунчер, якщо лишився відкритим (щоб Alt+Space його відкрив, а не сховав).
+/// Close the launcher if it was left open (so Alt+Space opens it instead of hiding it).
 fn launcher_closed() {
     if launcher_window().is_some() {
         tap_vk(0x1B);
@@ -308,7 +308,7 @@ fn release_all() {
     }
 }
 
-// ---------- скріншот ----------
+// ---------- screenshot ----------
 
 fn screenshot(path: &Path, scale: i32) {
     unsafe {
@@ -364,7 +364,7 @@ fn screenshot_region(path: &Path, x: i32, y: i32, w: i32, h: i32, scale: i32) {
     }
 }
 
-// ---------- стан ----------
+// ---------- state ----------
 
 #[derive(Default)]
 struct Dump {
@@ -427,11 +427,11 @@ impl T {
         let _ = writeln!(self.report, "\n## {:02}. {title}\n", self.step);
         let _ = writeln!(self.report, "![]({png})\n");
         let mons: Vec<String> =
-            d.mon_ws.iter().enumerate().map(|(i, w)| format!("монітор {} → ws {w}", i + 1)).collect();
+            d.mon_ws.iter().enumerate().map(|(i, w)| format!("monitor {} → ws {w}", i + 1)).collect();
         let fg = win::foreground();
         let _ = writeln!(
             self.report,
-            "- стан: {}; активний монітор {}; передній план: «{}»",
+            "- state: {}; active monitor {}; foreground: \"{}\"",
             mons.join(", "),
             d.focused_mon,
             self.name(fg)
@@ -440,16 +440,16 @@ impl T {
         vs.sort();
         for (c, h) in vs {
             if !win::exists(h) {
-                let _ = writeln!(self.report, "- {c}: закрите");
+                let _ = writeln!(self.report, "- {c}: closed");
                 continue;
             }
             let r = win::frame_rect(h).unwrap_or_default();
             let ws = d.ws_tiled.iter().chain(d.ws_floating.iter()).find(|(_, l)| l.contains(&h)).map(|(n, _)| *n);
             let _ = writeln!(
                 self.report,
-                "- {c}: ws {}, {}, монітор {}, {:?}",
+                "- {c}: ws {}, {}, monitor {}, {:?}",
                 ws.map(|n| n.to_string()).unwrap_or("-".into()),
-                if win::cloaked(h) != 0 { "СХОВАНЕ" } else { "видиме" },
+                if win::cloaked(h) != 0 { "HIDDEN" } else { "visible" },
                 self.mon_of(&r),
                 r
             );
@@ -477,7 +477,7 @@ impl T {
         let rs: Vec<Rect> = hs.iter().filter_map(|h| win::frame_rect(*h)).collect();
         for i in 0..rs.len() {
             for j in i + 1..rs.len() {
-                // допускаємо 2 px (тіні/округлення)
+                // allow 2 px (shadows/rounding)
                 let a = rs[i].shrink(2, 2, 2, 2);
                 if a.area_overlap(&rs[j]) > 0 {
                     return false;
@@ -505,7 +505,7 @@ fn main() {
     let exe = root.join("target").join("release").join("tessel.exe");
 
     if find_tessel_events().is_some() {
-        println!("Tessel уже запущено — зупини його (Alt+Shift+E) і запусти тест знову.");
+        println!("Tessel is already running — stop it (Alt+Shift+E) and run the test again.");
         return;
     }
     if std::env::args().any(|a| a == "--shell") {
@@ -521,20 +521,20 @@ fn main() {
         look_test(&root, &exe, &theme);
         return;
     }
-    println!("Автотест Tessel: ~1,5 хв. НЕ ЧІПАЙ клавіатуру і мишу.");
+    println!("Tessel e2e test: ~1.5 min. DO NOT touch the keyboard or mouse.");
     std::thread::sleep(Duration::from_secs(3));
 
     let mut t = T {
         out: out.clone(),
         dump: dump.clone(),
-        report: String::from("# Автотест Tessel\n"),
+        report: String::from("# Tessel e2e test\n"),
         step: 0,
         fails: 0,
         mons: monitors::enumerate(),
         names: HashMap::new(),
     };
     for (i, m) in t.mons.iter().enumerate() {
-        let _ = writeln!(t.report, "- монітор {}: {} {:?} dpi {}", i + 1, m.device, m.rect, m.dpi);
+        let _ = writeln!(t.report, "- monitor {}: {} {:?} dpi {}", i + 1, m.device, m.rect, m.dpi);
     }
 
     let mut child = std::process::Command::new(&exe)
@@ -543,11 +543,11 @@ fn main() {
         .spawn()
         .expect("tessel.exe");
     std::thread::sleep(Duration::from_millis(2500));
-    let d0 = t.snap("Tessel запущено");
-    t.check(find_tessel_events().is_some(), "tessel працює");
-    t.check(d0.mon_ws.len() == t.mons.len(), "кожен монітор має воркспейс");
+    let d0 = t.snap("Tessel started");
+    t.check(find_tessel_events().is_some(), "tessel is running");
+    t.check(d0.mon_ws.len() == t.mons.len(), "every monitor has a workspace");
 
-    // 1. три вікна
+    // 1. three windows
     let mut v = vec![];
     for i in 0..3 {
         let h = spawn_victim(i);
@@ -556,7 +556,7 @@ fn main() {
         std::thread::sleep(Duration::from_millis(700));
     }
     let (a, b, c) = (v[0], v[1], v[2]);
-    let d = t.snap("Відкрито A, B, C");
+    let d = t.snap("Opened A, B, C");
     let ws_w = d.ws_tiled.iter().find(|(_, l)| l.contains(&a)).map(|(n, _)| *n).unwrap_or(0);
     let mon_m = d.mon_ws.iter().position(|w| *w == ws_w).map(|i| i + 1).unwrap_or(0);
     let mon_o = if mon_m == 1 { 2 } else { 1 };
@@ -564,36 +564,36 @@ fn main() {
     let ws_h = (1..=9).find(|n| !d.mon_ws.contains(n)).unwrap();
     t.check(
         ws_w != 0 && [b, c].iter().all(|h| d.ws_tiled[&ws_w].contains(h)),
-        &format!("A, B, C на одному воркспейсі ({ws_w})"),
+        &format!("A, B, C on the same workspace ({ws_w})"),
     );
     t.check(
         [a, b, c].iter().all(|h| t.visible(*h) && t.on_monitor(*h, mon_m)),
-        &format!("A, B, C видимі на моніторі {mon_m}"),
+        &format!("A, B, C visible on monitor {mon_m}"),
     );
-    t.check(t.no_overlap(&[a, b, c]), "A, B, C не накладаються");
+    t.check(t.no_overlap(&[a, b, c]), "A, B, C do not overlap");
 
-    // 2. порожній воркспейс
+    // 2. empty workspace
     chord(&[LALT], char::from_digit(ws_h as u32, 10).unwrap());
     std::thread::sleep(Duration::from_millis(200));
     screenshot(&out.join("osd.png"), 2);
-    let _ = writeln!(t.report, "\nПідказка з номером воркспейсу (0,2 с після Alt+{ws_h}):\n\n![](osd.png)");
-    let d = t.snap(&format!("Alt+{ws_h}: порожній воркспейс"));
-    t.check(d.mon_ws.get(mon_m - 1) == Some(&ws_h), &format!("монітор {mon_m} показує ws {ws_h}"));
-    t.check([a, b, c].iter().all(|h| !t.visible(*h)), "A, B, C сховані");
-    t.check(d.mon_ws.get(mon_o - 1) == Some(&ws_o), "інший монітор не змінився");
+    let _ = writeln!(t.report, "\nWorkspace number OSD (0.2 s after Alt+{ws_h}):\n\n![](osd.png)");
+    let d = t.snap(&format!("Alt+{ws_h}: empty workspace"));
+    t.check(d.mon_ws.get(mon_m - 1) == Some(&ws_h), &format!("monitor {mon_m} shows ws {ws_h}"));
+    t.check([a, b, c].iter().all(|h| !t.visible(*h)), "A, B, C hidden");
+    t.check(d.mon_ws.get(mon_o - 1) == Some(&ws_o), "the other monitor did not change");
 
-    // 3. нове вікно на порожньому
+    // 3. new window on an empty workspace
     let dd = spawn_victim(3);
     t.names.insert(dd, 'D');
-    let d = t.snap("Відкрито D на порожньому воркспейсі");
-    t.check(d.ws_tiled.get(&ws_h).map(|l| l.contains(&dd)).unwrap_or(false), &format!("D на ws {ws_h}"));
-    t.check(t.visible(dd) && t.on_monitor(dd, mon_m), "D видиме на тому ж моніторі");
+    let d = t.snap("Opened D on the empty workspace");
+    t.check(d.ws_tiled.get(&ws_h).map(|l| l.contains(&dd)).unwrap_or(false), &format!("D on ws {ws_h}"));
+    t.check(t.visible(dd) && t.on_monitor(dd, mon_m), "D visible on the same monitor");
 
-    // 4. назад
+    // 4. back
     chord(&[LALT], char::from_digit(ws_w as u32, 10).unwrap());
-    let d = t.snap(&format!("Alt+{ws_w}: назад"));
-    t.check(d.mon_ws.get(mon_m - 1) == Some(&ws_w), &format!("монітор {mon_m} знову показує ws {ws_w}"));
-    t.check([a, b, c].iter().all(|h| t.visible(*h)) && !t.visible(dd), "A, B, C видимі, D сховане");
+    let d = t.snap(&format!("Alt+{ws_w}: back"));
+    t.check(d.mon_ws.get(mon_m - 1) == Some(&ws_w), &format!("monitor {mon_m} shows ws {ws_w} again"));
+    t.check([a, b, c].iter().all(|h| t.visible(*h)) && !t.visible(dd), "A, B, C visible, D hidden");
 
     let cursor_mon = |t: &T| {
         let (x, y) = win::cursor_pos();
@@ -601,64 +601,64 @@ fn main() {
     };
     let digit = |n: usize| char::from_digit(n as u32, 10).unwrap();
 
-    // 5. воркспейс, що видно на іншому моніторі → лише фокус туди (i3/Hyprland)
+    // 5. workspace visible on another monitor → only move focus there (i3/Hyprland)
     chord(&[LALT], digit(ws_o));
-    let d = t.snap(&format!("Alt+{ws_o}: воркспейс видно на іншому моніторі — фокус туди"));
+    let d = t.snap(&format!("Alt+{ws_o}: workspace is visible on another monitor — focus moves there"));
     t.check(
         d.mon_ws.get(mon_m - 1) == Some(&ws_w) && d.mon_ws.get(mon_o - 1) == Some(&ws_o),
-        "монітори не помінялись воркспейсами",
+        "monitors did not swap workspaces",
     );
-    t.check(d.focused_mon == mon_o, &format!("активний монітор — {mon_o}"));
-    t.check(cursor_mon(&t) == mon_o, &format!("курсор перейшов на монітор {mon_o}"));
-    t.check([a, b, c].iter().all(|h| t.visible(*h) && t.on_monitor(*h, mon_m)), &format!("A, B, C лишились на моніторі {mon_m}"));
+    t.check(d.focused_mon == mon_o, &format!("active monitor is {mon_o}"));
+    t.check(cursor_mon(&t) == mon_o, &format!("cursor moved to monitor {mon_o}"));
+    t.check([a, b, c].iter().all(|h| t.visible(*h) && t.on_monitor(*h, mon_m)), &format!("A, B, C stayed on monitor {mon_m}"));
 
-    // 6. з іншого монітора відкрити схований непорожній воркспейс — він з'являється на своєму моніторі
+    // 6. from the other monitor, open a hidden non-empty workspace — it appears on its own monitor
     chord(&[LALT], digit(ws_h));
-    let d = t.snap(&format!("Alt+{ws_h} з монітора {mon_o}: ws {ws_h} живе на моніторі {mon_m}"));
-    t.check(d.mon_ws.get(mon_m - 1) == Some(&ws_h), &format!("ws {ws_h} показано на моніторі {mon_m}, а не {mon_o}"));
-    t.check(d.mon_ws.get(mon_o - 1) == Some(&ws_o), &format!("монітор {mon_o} і далі показує ws {ws_o}"));
-    t.check(t.visible(dd) && t.on_monitor(dd, mon_m), &format!("D видиме на моніторі {mon_m}"));
-    t.check(d.focused_mon == mon_m, &format!("фокус повернувся на монітор {mon_m}"));
+    let d = t.snap(&format!("Alt+{ws_h} from monitor {mon_o}: ws {ws_h} lives on monitor {mon_m}"));
+    t.check(d.mon_ws.get(mon_m - 1) == Some(&ws_h), &format!("ws {ws_h} shown on monitor {mon_m}, not {mon_o}"));
+    t.check(d.mon_ws.get(mon_o - 1) == Some(&ws_o), &format!("monitor {mon_o} still shows ws {ws_o}"));
+    t.check(t.visible(dd) && t.on_monitor(dd, mon_m), &format!("D visible on monitor {mon_m}"));
+    t.check(d.focused_mon == mon_m, &format!("focus returned to monitor {mon_m}"));
     chord(&[LALT], digit(ws_w));
-    let d = t.snap(&format!("Alt+{ws_w}: назад"));
-    t.check(d.mon_ws.get(mon_m - 1) == Some(&ws_w) && [a, b, c].iter().all(|h| t.visible(*h)), "A, B, C знову видимі");
+    let d = t.snap(&format!("Alt+{ws_w}: back"));
+    t.check(d.mon_ws.get(mon_m - 1) == Some(&ws_w) && [a, b, c].iter().all(|h| t.visible(*h)), "A, B, C visible again");
 
-    // 7. порожній воркспейс відкривається на моніторі, де ти зараз
+    // 7. an empty workspace opens on the monitor you are on
     let ws_e = (1..=9).find(|n| *n != ws_w && *n != ws_o && *n != ws_h).unwrap();
     chord(&[LALT], digit(ws_o));
     std::thread::sleep(Duration::from_millis(400));
     chord(&[LALT], digit(ws_e));
-    let d = t.snap(&format!("Alt+{ws_o}, потім Alt+{ws_e}: порожній воркспейс на моніторі {mon_o}"));
-    t.check(d.mon_ws.get(mon_o - 1) == Some(&ws_e), &format!("ws {ws_e} відкрився на моніторі {mon_o}"));
-    t.check(d.mon_ws.get(mon_m - 1) == Some(&ws_w) && t.no_overlap(&[a, b, c]), &format!("монітор {mon_m} не змінився"));
+    let d = t.snap(&format!("Alt+{ws_o}, then Alt+{ws_e}: empty workspace on monitor {mon_o}"));
+    t.check(d.mon_ws.get(mon_o - 1) == Some(&ws_e), &format!("ws {ws_e} opened on monitor {mon_o}"));
+    t.check(d.mon_ws.get(mon_m - 1) == Some(&ws_w) && t.no_overlap(&[a, b, c]), &format!("monitor {mon_m} did not change"));
     chord(&[LALT], digit(ws_o));
-    let d = t.snap(&format!("Alt+{ws_o}: монітор {mon_o} знову показує свій воркспейс"));
-    t.check(d.mon_ws.get(mon_o - 1) == Some(&ws_o), &format!("монітор {mon_o} → ws {ws_o}"));
+    let d = t.snap(&format!("Alt+{ws_o}: monitor {mon_o} shows its own workspace again"));
+    t.check(d.mon_ws.get(mon_o - 1) == Some(&ws_o), &format!("monitor {mon_o} → ws {ws_o}"));
 
-    // 8. Alt+Ctrl+Shift+напрям — перенести воркспейс на сусідній монітор
+    // 8. Alt+Ctrl+Shift+direction — move the workspace to the neighbouring monitor
     let (cm, co) = (t.mons[mon_m - 1].rect.center(), t.mons[mon_o - 1].rect.center());
     let (to_o, to_m) = if co.0 < cm.0 { ('h', 'l') } else { ('l', 'h') };
     chord(&[LALT], digit(ws_w));
     std::thread::sleep(Duration::from_millis(400));
     chord(&[LALT, LCTRL, LSHIFT], to_o);
-    let d = t.snap(&format!("Alt+Ctrl+Shift+{}: ws {ws_w} → монітор {mon_o}", to_o.to_ascii_uppercase()));
+    let d = t.snap(&format!("Alt+Ctrl+Shift+{}: ws {ws_w} → monitor {mon_o}", to_o.to_ascii_uppercase()));
     t.check(
         d.mon_ws.get(mon_o - 1) == Some(&ws_w) && d.mon_ws.get(mon_m - 1) == Some(&ws_o),
-        &format!("ws {ws_w} на моніторі {mon_o}, ws {ws_o} на моніторі {mon_m}"),
+        &format!("ws {ws_w} on monitor {mon_o}, ws {ws_o} on monitor {mon_m}"),
     );
-    t.check([a, b, c].iter().all(|h| t.visible(*h) && t.on_monitor(*h, mon_o)) && t.no_overlap(&[a, b, c]), &format!("A, B, C переїхали на монітор {mon_o} і не накладаються"));
+    t.check([a, b, c].iter().all(|h| t.visible(*h) && t.on_monitor(*h, mon_o)) && t.no_overlap(&[a, b, c]), &format!("A, B, C moved to monitor {mon_o} and do not overlap"));
     chord(&[LALT, LCTRL, LSHIFT], to_m);
-    let d = t.snap(&format!("Alt+Ctrl+Shift+{}: назад", to_m.to_ascii_uppercase()));
+    let d = t.snap(&format!("Alt+Ctrl+Shift+{}: back", to_m.to_ascii_uppercase()));
     t.check(
         d.mon_ws.get(mon_m - 1) == Some(&ws_w) && d.mon_ws.get(mon_o - 1) == Some(&ws_o),
-        "монітори повернулись",
+        "monitors are back",
     );
-    t.check([a, b, c].iter().all(|h| t.on_monitor(*h, mon_m)) && t.no_overlap(&[a, b, c]), "A, B, C на місці і не накладаються");
+    t.check([a, b, c].iter().all(|h| t.on_monitor(*h, mon_m)) && t.no_overlap(&[a, b, c]), "A, B, C in place and do not overlap");
 
-    // 7. фокус
+    // 7. focus
     win::focus(a);
     std::thread::sleep(Duration::from_millis(300));
-    // напрямок — туди, де від A справді є B або C (розкладка залежить і від вікон користувача)
+    // direction — towards where B or C actually is relative to A (the layout also depends on the user's windows)
     let ra = win::frame_rect(a).unwrap_or_default();
     let centers: Vec<(i32, i32)> = [b, c].iter().filter_map(|h| win::frame_rect(*h)).map(|r| r.center()).collect();
     let (go, back) = if centers.iter().any(|p| p.0 >= ra.right()) {
@@ -672,54 +672,54 @@ fn main() {
     };
     let before = win::foreground();
     chord(&[LALT], go);
-    t.snap(&format!("Фокус на A, потім Alt+{}", go.to_ascii_uppercase()));
+    t.snap(&format!("Focus on A, then Alt+{}", go.to_ascii_uppercase()));
     let after = win::foreground();
-    t.check(before == a && after != a, &format!("фокус перейшов з A на «{}»", t.name(after)));
+    t.check(before == a && after != a, &format!("focus moved from A to \"{}\"", t.name(after)));
     chord(&[LALT], back);
     t.snap(&format!("Alt+{}", back.to_ascii_uppercase()));
-    t.check(win::foreground() == a, &format!("Alt+{} повернув фокус на A", back.to_ascii_uppercase()));
-    // прозорість вікон без фокусу ([effects] inactive_opacity = 0.9 → альфа 230)
+    t.check(win::foreground() == a, &format!("Alt+{} returned focus to A", back.to_ascii_uppercase()));
+    // opacity of unfocused windows ([effects] inactive_opacity = 0.9 → alpha 230)
     let (la, lb, lc) = (win::layered_alpha(a), win::layered_alpha(b), win::layered_alpha(c));
-    println!("  ..   прозорість: A {la:?}, B {lb:?}, C {lc:?}");
-    t.check(la.is_none(), "вікно у фокусі (A) непрозоре");
-    t.check(lb == Some(230) && lc == Some(230), "вікна без фокусу (B, C) напівпрозорі");
+    println!("  ..   opacity: A {la:?}, B {lb:?}, C {lc:?}");
+    t.check(la.is_none(), "focused window (A) is opaque");
+    t.check(lb == Some(230) && lc == Some(230), "unfocused windows (B, C) are translucent");
     chord(&[LALT], go);
     std::thread::sleep(Duration::from_millis(400));
     let now = win::foreground();
     t.check(
         win::layered_alpha(now).is_none() && win::layered_alpha(a) == Some(230),
-        &format!("фокус на «{}»: воно непрозоре, A стало напівпрозорим", t.name(now)),
+        &format!("focus on \"{}\": it is opaque, A became translucent", t.name(now)),
     );
     chord(&[LALT], back);
     std::thread::sleep(Duration::from_millis(400));
 
-    // 8. перенести C на інший воркспейс
+    // 8. move C to another workspace
     win::focus(c);
     std::thread::sleep(Duration::from_millis(300));
     chord(&[LALT, LSHIFT], char::from_digit(ws_h as u32, 10).unwrap());
-    let d = t.snap(&format!("Alt+Shift+{ws_h} на C"));
+    let d = t.snap(&format!("Alt+Shift+{ws_h} on C"));
     t.check(
         !t.visible(c) && d.ws_tiled.get(&ws_h).map(|l| l.contains(&c)).unwrap_or(false),
-        &format!("C сховане і на ws {ws_h}"),
+        &format!("C hidden and on ws {ws_h}"),
     );
-    t.check(t.visible(a) && t.visible(b) && t.no_overlap(&[a, b]), "A і B лишились і не накладаються");
-    t.check(d.mon_ws.get(mon_m - 1) == Some(&ws_w), "воркспейс не перемкнувся");
+    t.check(t.visible(a) && t.visible(b) && t.no_overlap(&[a, b]), "A and B stayed and do not overlap");
+    t.check(d.mon_ws.get(mon_m - 1) == Some(&ws_w), "workspace did not switch");
 
-    // 9. піти за ним
+    // 9. follow it
     chord(&[LALT], char::from_digit(ws_h as u32, 10).unwrap());
     t.snap(&format!("Alt+{ws_h}"));
-    t.check(t.visible(c) && t.visible(dd) && t.no_overlap(&[c, dd]), "C і D видимі й не накладаються");
+    t.check(t.visible(c) && t.visible(dd) && t.no_overlap(&[c, dd]), "C and D visible and do not overlap");
 
     // 10. Alt+V
     win::focus(dd);
     std::thread::sleep(Duration::from_millis(300));
     let r0 = (win::frame_rect(c), win::frame_rect(dd));
     chord(&[LALT], 'v');
-    t.snap("Alt+V: змінити напрям поділу");
+    t.snap("Alt+V: change split direction");
     let r1 = (win::frame_rect(c), win::frame_rect(dd));
-    t.check(r0 != r1 && t.no_overlap(&[c, dd]), "розкладка змінилась і вікна не накладаються");
+    t.check(r0 != r1 && t.no_overlap(&[c, dd]), "layout changed and windows do not overlap");
 
-    // 10б. анімація: Alt+V ще раз, стежимо за D кожні кілька мілісекунд
+    // 10b. animation: Alt+V once more, sample D every few milliseconds
     let start_r = win::frame_rect(dd).unwrap_or_default();
     chord(&[LALT], 'v');
     let t0 = Instant::now();
@@ -734,38 +734,38 @@ fn main() {
     }
     let end_r = *seen.last().unwrap();
     let mid = seen.iter().filter(|r| **r != start_r && **r != end_r).count();
-    println!("  ..   анімація D: {} проміжних кадрів, {:?} → {:?}", mid, start_r, end_r);
-    t.check(mid >= 3, &format!("Alt+V: D пливе через проміжні позиції ({mid} кадрів)"));
-    t.snap("Alt+V ще раз (з анімацією)");
+    println!("  ..   D animation: {} intermediate frames, {:?} → {:?}", mid, start_r, end_r);
+    t.check(mid >= 3, &format!("Alt+V: D glides through intermediate positions ({mid} frames)"));
+    t.snap("Alt+V again (animated)");
     t.check(
         win::frame_rect(dd).map(|r| r.near(&end_r, 2)).unwrap_or(false) && t.no_overlap(&[c, dd]),
-        "після анімації D стоїть на місці і не налазить на C",
+        "after the animation D settles in place and does not overlap C",
     );
 
     // 11. Alt+F
     chord(&[LALT], 'f');
-    t.snap("Alt+F: на весь монітор");
+    t.snap("Alt+F: fullscreen on the monitor");
     let m = t.mons[mon_m - 1].rect;
-    t.check(win::frame_rect(dd).map(|r| r.near(&m, 2)).unwrap_or(false), "D займає весь монітор");
+    t.check(win::frame_rect(dd).map(|r| r.near(&m, 2)).unwrap_or(false), "D fills the whole monitor");
     chord(&[LALT], 'f');
-    t.snap("Alt+F ще раз");
+    t.snap("Alt+F again");
     t.check(
         t.no_overlap(&[c, dd]) && win::frame_rect(dd).map(|r| !r.near(&m, 2)).unwrap_or(false),
-        "D повернулось у тайл",
+        "D is tiled again",
     );
 
-    // 12. плаваюче
+    // 12. floating
     chord(&[LALT, LSHIFT], ' ');
-    let d = t.snap("Alt+Shift+Space: плаваюче");
-    t.check(d.ws_floating.get(&ws_h).map(|l| l.contains(&dd)).unwrap_or(false), "D плаваюче");
+    let d = t.snap("Alt+Shift+Space: floating");
+    t.check(d.ws_floating.get(&ws_h).map(|l| l.contains(&dd)).unwrap_or(false), "D floating");
     chord(&[LALT, LSHIFT], ' ');
-    let d = t.snap("Alt+Shift+Space: знову тайл");
+    let d = t.snap("Alt+Shift+Space: tiled again");
     t.check(
         d.ws_tiled.get(&ws_h).map(|l| l.contains(&dd)).unwrap_or(false) && t.no_overlap(&[c, dd]),
-        "D знову в тайлі",
+        "D tiled again",
     );
 
-    // 13. затиснуте Alt+W (автоповтор) — один перехід
+    // 13. held Alt+W (auto-repeat) — a single switch
     send(key_input(LALT.0, LALT.1, false));
     let (vk, sc) = k(char::from_digit(ws_w as u32, 10).unwrap());
     for _ in 0..6 {
@@ -774,31 +774,31 @@ fn main() {
     }
     send(key_input(vk, sc, true));
     send(key_input(LALT.0, LALT.1, true));
-    let d = t.snap(&format!("Затиснуте Alt+{ws_w} (автоповтор)"));
-    t.check(d.mon_ws.get(mon_m - 1) == Some(&ws_w), &format!("один перехід на ws {ws_w}"));
+    let d = t.snap(&format!("Held Alt+{ws_w} (auto-repeat)"));
+    t.check(d.mon_ws.get(mon_m - 1) == Some(&ws_w), &format!("a single switch to ws {ws_w}"));
 
     // 14. Alt+Q
     win::focus(b);
     std::thread::sleep(Duration::from_millis(300));
     chord(&[LALT], 'q');
     std::thread::sleep(Duration::from_millis(500));
-    t.snap("Alt+Q на B");
-    t.check(!win::exists(b), "B закрите");
-    t.check(t.visible(a), "A лишилось видимим (фокус не стрибнув на інший воркспейс)");
+    t.snap("Alt+Q on B");
+    t.check(!win::exists(b), "B closed");
+    t.check(t.visible(a), "A stayed visible (focus did not jump to another workspace)");
 
-    // 15. вихід
+    // 15. exit
     chord(&[LALT, LSHIFT], 'e');
     let deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < deadline && child.try_wait().ok().flatten().is_none() {
         std::thread::sleep(Duration::from_millis(100));
     }
-    t.snap("Alt+Shift+E: вихід");
-    t.check(child.try_wait().ok().flatten().is_some(), "tessel завершився");
+    t.snap("Alt+Shift+E: exit");
+    t.check(child.try_wait().ok().flatten().is_some(), "tessel exited");
     let alive: Vec<isize> = t.names.keys().copied().filter(|h| win::exists(*h)).collect();
-    t.check(alive.iter().all(|h| win::cloaked(*h) == 0), "усі тестові вікна видимі після виходу");
-    t.check(alive.iter().all(|h| win::layered_alpha(*h).is_none()), "після виходу прозорість знято з усіх вікон");
+    t.check(alive.iter().all(|h| win::cloaked(*h) == 0), "all test windows visible after exit");
+    t.check(alive.iter().all(|h| win::layered_alpha(*h).is_none()), "after exit, transparency removed from all windows");
     let tray = tessel::taskbar::taskbar_windows();
-    t.check(!tray.is_empty() && tray.iter().all(|h| unsafe { IsWindowVisible(*h).as_bool() }), "таскбар повернувся");
+    t.check(!tray.is_empty() && tray.iter().all(|h| unsafe { IsWindowVisible(*h).as_bool() }), "taskbar is back");
 
     release_all();
     for h in alive {
@@ -807,12 +807,12 @@ fn main() {
     if child.try_wait().ok().flatten().is_none() {
         let _ = child.kill();
     }
-    let _ = writeln!(t.report, "\n**Підсумок: {} помилок**", t.fails);
+    let _ = writeln!(t.report, "\n**Summary: {} failures**", t.fails);
     std::fs::write(out.join("report.md"), &t.report).unwrap();
-    println!("\nГотово: {} помилок. Звіт: {}", t.fails, out.join("report.md").display());
+    println!("\nDone: {} failures. Report: {}", t.fails, out.join("report.md").display());
 }
 
-// ---------- оболонка: бар, IPC ----------
+// ---------- shell: bar, IPC ----------
 
 fn work_area(m: &MonitorInfo) -> Rect {
     monitors::enumerate().into_iter().find(|x| x.device == m.device).map(|x| x.work).unwrap_or_default()
@@ -841,12 +841,12 @@ fn shell_test(root: &Path, exe: &Path) {
     let out = root.join("out").join("shell");
     let _ = std::fs::remove_dir_all(&out);
     std::fs::create_dir_all(&out).unwrap();
-    println!("Тест оболонки: ~40 с. НЕ ЧІПАЙ клавіатуру і мишу.");
+    println!("Shell test: ~40 s. DO NOT touch the keyboard or mouse.");
     std::thread::sleep(Duration::from_secs(2));
     let mut t = T {
         out: out.clone(),
         dump: out.join("state.json"),
-        report: String::from("# Тест оболонки Tessel\n"),
+        report: String::from("# Tessel shell test\n"),
         step: 0,
         fails: 0,
         mons: monitors::enumerate(),
@@ -860,7 +860,7 @@ fn shell_test(root: &Path, exe: &Path) {
         .expect("tessel.exe");
     std::thread::sleep(Duration::from_millis(4500));
     let bars = bar_windows();
-    t.check(bars.len() == t.mons.len(), &format!("бар на кожному моніторі ({} з {})", bars.len(), t.mons.len()));
+    t.check(bars.len() == t.mons.len(), &format!("bar on every monitor ({} of {})", bars.len(), t.mons.len()));
     let dock_on = std::fs::read_to_string(root.join("config").join("default.toml"))
         .ok()
         .and_then(|s| tessel::config::Config::parse(&s).ok())
@@ -869,15 +869,15 @@ fn shell_test(root: &Path, exe: &Path) {
     let docks: Vec<isize> =
         win::top_level_windows().into_iter().filter(|h| win::class(*h) == "TesselDock" && win::visible(*h)).collect();
     if dock_on {
-        t.check(docks.len() == t.mons.len(), &format!("док на кожному моніторі ({} з {})", docks.len(), t.mons.len()));
+        t.check(docks.len() == t.mons.len(), &format!("dock on every monitor ({} of {})", docks.len(), t.mons.len()));
     } else {
-        t.check(docks.is_empty(), "док вимкнений у конфігу — його немає");
+        t.check(docks.is_empty(), "dock disabled in the config — not present");
     }
     let deadline = Instant::now() + Duration::from_secs(3);
     while tray_owner_is_explorer() != Some(false) && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(100));
     }
-    t.check(tray_owner_is_explorer() == Some(false), "трей: наше Shell_TrayWnd перше у FindWindow");
+    t.check(tray_owner_is_explorer() == Some(false), "tray: our Shell_TrayWnd comes first in FindWindow");
     let mons = t.mons.clone();
     for (i, m) in mons.iter().enumerate() {
         let s = m.dpi as f32 / 96.0;
@@ -885,38 +885,38 @@ fn shell_test(root: &Path, exe: &Path) {
         let wa = work_area(m);
         t.check(
             wa.y >= m.rect.y + bar_h - 1,
-            &format!("монітор {}: робоча область починається під баром (y {} ≥ {})", i + 1, wa.y, m.rect.y + bar_h),
+            &format!("monitor {}: work area starts below the bar (y {} ≥ {})", i + 1, wa.y, m.rect.y + bar_h),
         );
         let dock_res = ((40.0 + 22.0 + 8.0) * s).round() as i32;
         let dock_res = if dock_on { dock_res } else { 0 };
         t.check(
             wa.bottom() <= m.rect.bottom() - dock_res + 1,
-            &format!("монітор {}: робоча область закінчується над доком ({} ≤ {})", i + 1, wa.bottom(), m.rect.bottom() - dock_res),
+            &format!("monitor {}: work area ends above the dock ({} ≤ {})", i + 1, wa.bottom(), m.rect.bottom() - dock_res),
         );
         let png = format!("bar_m{}.png", i + 1);
         screenshot_region(&out.join(&png), m.rect.x, m.rect.y, m.rect.w, bar_h + 8, 1);
-        let _ = writeln!(t.report, "\nМонітор {} (бар крупно):\n\n![]({png})", i + 1);
+        let _ = writeln!(t.report, "\nMonitor {} (bar close-up):\n\n![]({png})", i + 1);
     }
     let a = spawn_victim(0);
     t.names.insert(a, 'A');
     std::thread::sleep(Duration::from_millis(1200));
-    t.snap("Відкрито A");
+    t.snap("Opened A");
     let r = win::frame_rect(a).unwrap_or_default();
     let mi = t.mon_of(&r).max(1) - 1;
     let bar_bottom = t.mons[mi].rect.y + (40.0 * t.mons[mi].dpi as f32 / 96.0).round() as i32;
-    t.check(r.y >= bar_bottom, &format!("A не залазить під бар (верх {} ≥ {})", r.y, bar_bottom));
-    std::thread::sleep(Duration::from_millis(1500)); // каталог програм для закріплених іконок
+    t.check(r.y >= bar_bottom, &format!("A does not go under the bar (top {} ≥ {})", r.y, bar_bottom));
+    std::thread::sleep(Duration::from_millis(1500)); // app catalog for the pinned icons
     for (i, m) in t.mons.clone().iter().enumerate().filter(|_| dock_on) {
         let s = m.dpi as f32 / 96.0;
         let dh = ((40.0 + 22.0 + 8.0 + 14.0 + 34.0) * s).round() as i32;
         let png = format!("dock_m{}.png", i + 1);
         screenshot_region(&out.join(&png), m.rect.x, m.rect.bottom() - dh, m.rect.w, dh, 1);
-        let _ = writeln!(t.report, "\nДок, монітор {}:\n\n![]({png})", i + 1);
+        let _ = writeln!(t.report, "\nDock, monitor {}:\n\n![]({png})", i + 1);
     }
 
-    // IPC: під'єднатись як клієнт, отримати стан і надіслати команду
+    // IPC: connect as a client, receive the state and send a command
     let conn = tessel::ipc::Conn::connect();
-    t.check(conn.is_some(), "IPC: канал ядра відкривається");
+    t.check(conn.is_some(), "IPC: the core's pipe opens");
     if let Some(c) = conn {
         let c = std::sync::Arc::new(c);
         let (tx, rx) = std::sync::mpsc::channel::<String>();
@@ -925,24 +925,24 @@ fn shell_test(root: &Path, exe: &Path) {
             let _ = tx.send(l.to_string());
         }));
         let first = rx.recv_timeout(Duration::from_secs(2)).unwrap_or_default();
-        t.check(first.starts_with(r#"{"t":"state""#), "IPC: одразу приходить стан");
+        t.check(first.starts_with(r#"{"t":"state""#), "IPC: state arrives immediately");
         c.write_line(r#"{"t":"command","cmd":"workspace 5","monitor":1}"#);
         std::thread::sleep(Duration::from_millis(900));
         let d = read_dump(&out.join("state.json"));
-        t.check(d.mon_ws.first() == Some(&5), "IPC: команда «workspace 5» на моніторі 1 виконалась");
+        t.check(d.mon_ws.first() == Some(&5), "IPC: command `workspace 5` on monitor 1 succeeded");
         let m0 = t.mons[0].clone();
         screenshot_region(&out.join("bar_ws5.png"), m0.rect.x, m0.rect.y, m0.rect.w, (48.0 * m0.dpi as f32 / 96.0) as i32, 1);
-        let _ = writeln!(t.report, "\nПісля «workspace 5»:\n\n![](bar_ws5.png)");
+        let _ = writeln!(t.report, "\nAfter `workspace 5`:\n\n![](bar_ws5.png)");
         c.write_line(r#"{"t":"command","cmd":"workspace 1","monitor":1}"#);
         std::thread::sleep(Duration::from_millis(700));
     }
-    // ---- лаунчер ----
+    // ---- launcher ----
     win::focus(a);
     std::thread::sleep(Duration::from_millis(400));
     chord(&[LALT], ' ');
     std::thread::sleep(Duration::from_millis(900));
     let lw = launcher_window();
-    // смуга праворуч у рядках лаунчера, де нічого не малюється: має бути непрозора
+    // strip on the right of launcher rows where nothing is drawn: must be opaque
     if let Some(r) = lw.and_then(win::frame_rect) {
         let sc = r.w as f32 / 680.0;
         let probe = (r.x + r.w - (60.0 * sc) as i32, r.y + ((60.0 + 6.0 + 3.0 * 48.0) * sc) as i32, (40.0 * sc) as i32, (4.0 * 48.0 * sc) as i32);
@@ -952,16 +952,16 @@ fn shell_test(root: &Path, exe: &Path) {
         std::thread::sleep(Duration::from_millis(500));
         let bg = grab(probe.0, probe.1, probe.2, probe.3, false);
         let (sb, sf, sf2) = (luma_std(&bg), luma_std(&fg), luma_std(&fg2));
-        println!("  ..   σ фону {sb:.1}; з лаунчером {sf:.1} (CAPTUREBLT: {sf2:.1})");
-        t.check(sb < 8.0 || sf < sb * 0.15, &format!("лаунчер непрозорий (σ фону {sb:.1} → {sf:.1})"));
+        println!("  ..   background σ {sb:.1}; with launcher {sf:.1} (CAPTUREBLT: {sf2:.1})");
+        t.check(sb < 8.0 || sf < sb * 0.15, &format!("launcher is opaque (background σ {sb:.1} → {sf:.1})"));
         win::focus(a);
         std::thread::sleep(Duration::from_millis(300));
         chord(&[LALT], ' ');
         std::thread::sleep(Duration::from_millis(900));
     }
-    t.check(lw.is_some(), "Alt+Space відкриває лаунчер");
-    t.check(lw.is_some() && win::foreground() == lw.unwrap(), "лаунчер отримав фокус вводу");
-    std::thread::sleep(Duration::from_millis(1500)); // каталог програм
+    t.check(lw.is_some(), "Alt+Space opens the launcher");
+    t.check(lw.is_some() && win::foreground() == lw.unwrap(), "launcher got input focus");
+    std::thread::sleep(Duration::from_millis(1500)); // app catalog
     type_text("note");
     std::thread::sleep(Duration::from_millis(500));
     let shot = |t: &mut T, name: &str, caption: &str| {
@@ -970,27 +970,27 @@ fn shell_test(root: &Path, exe: &Path) {
             let _ = writeln!(t.report, "\n{caption}:\n\n![]({name})");
         }
     };
-    shot(&mut t, "launcher_search.png", "Лаунчер, «note»");
+    shot(&mut t, "launcher_search.png", "Launcher, `note`");
     tap_vk(0x1B); // Esc
     std::thread::sleep(Duration::from_millis(500));
-    t.check(launcher_window().is_none(), "Esc закриває лаунчер");
-    t.check(win::foreground() == a, "фокус повернувся на A");
+    t.check(launcher_window().is_none(), "Esc closes the launcher");
+    t.check(win::foreground() == a, "focus returned to A");
 
     chord(&[LALT], ' ');
     std::thread::sleep(Duration::from_millis(800));
-    // Ctrl+A + друк замінює весь запит
+    // Ctrl+A + typing replaces the whole query
     type_text("1+1");
     chord_vk(&[LCTRL], 0x41); // Ctrl+A
     type_text("6*7+0,5");
     std::thread::sleep(Duration::from_millis(400));
-    shot(&mut t, "launcher_calc.png", "Лаунчер, калькулятор");
+    shot(&mut t, "launcher_calc.png", "Launcher, calculator");
     tap_vk(0x0D); // Enter
     std::thread::sleep(Duration::from_millis(500));
-    t.check(launcher_window().is_none(), "Enter закриває лаунчер");
+    t.check(launcher_window().is_none(), "Enter closes the launcher");
     let clip = clipboard_text();
-    t.check(clip == "42.5", &format!("Ctrl+A замінив запит; результат у буфері обміну («{clip}»)"));
+    t.check(clip == "42.5", &format!("Ctrl+A replaced the query; result in the clipboard (`{clip}`)"));
 
-    // редагування рядка: Home + вставка, Ctrl+Shift+← + Ctrl+C, Ctrl+A + Ctrl+X
+    // line editing: Home + insert, Ctrl+Shift+← + Ctrl+C, Ctrl+A + Ctrl+X
     chord(&[LALT], ' ');
     std::thread::sleep(Duration::from_millis(800));
     type_text("7*8");
@@ -1000,17 +1000,17 @@ fn shell_test(root: &Path, exe: &Path) {
     tap_vk(0x0D);
     std::thread::sleep(Duration::from_millis(500));
     let clip = clipboard_text();
-    t.check(clip == "136", &format!("Home + «1» перед «7*8» → 17*8 = 136 («{clip}»)"));
+    t.check(clip == "136", &format!("Home + `1` before `7*8` → 17*8 = 136 (`{clip}`)"));
     chord(&[LALT], ' ');
     std::thread::sleep(Duration::from_millis(800));
     type_text("abc def");
-    chord_vk(&[LCTRL, LSHIFT], 0x25); // Ctrl+Shift+← — виділити слово
+    chord_vk(&[LCTRL, LSHIFT], 0x25); // Ctrl+Shift+← — select a word
     std::thread::sleep(Duration::from_millis(200));
-    shot(&mut t, "launcher_select.png", "Лаунчер: виділене слово (Ctrl+Shift+←)");
+    shot(&mut t, "launcher_select.png", "Launcher: selected word (Ctrl+Shift+←)");
     chord_vk(&[LCTRL], 0x43); // Ctrl+C
     std::thread::sleep(Duration::from_millis(300));
     let clip = clipboard_text();
-    t.check(clip == "def" && launcher_window().is_some(), &format!("Ctrl+Shift+← і Ctrl+C копіюють слово, лаунчер відкритий («{clip}»)"));
+    t.check(clip == "def" && launcher_window().is_some(), &format!("Ctrl+Shift+← and Ctrl+C copy the word, launcher stays open (`{clip}`)"));
     chord_vk(&[LCTRL], 0x41);
     chord_vk(&[LCTRL], 0x58); // Ctrl+X
     std::thread::sleep(Duration::from_millis(300));
@@ -1020,16 +1020,16 @@ fn shell_test(root: &Path, exe: &Path) {
     tap_vk(0x0D);
     std::thread::sleep(Duration::from_millis(500));
     let res = clipboard_text();
-    t.check(clip == "abc def" && res == "6", &format!("Ctrl+A, Ctrl+X вирізають увесь запит («{clip}»), далі «2*3» → «{res}»"));
+    t.check(clip == "abc def" && res == "6", &format!("Ctrl+A, Ctrl+X cut the whole query (`{clip}`), then `2*3` → `{res}`"));
 
     chord(&[LALT], ' ');
     std::thread::sleep(Duration::from_millis(800));
-    shot(&mut t, "launcher_empty.png", "Лаунчер без запиту (історія)");
+    shot(&mut t, "launcher_empty.png", "Launcher with no query (history)");
     chord(&[LALT], ' ');
     std::thread::sleep(Duration::from_millis(500));
-    t.check(launcher_window().is_none(), "повторний Alt+Space ховає лаунчер");
+    t.check(launcher_window().is_none(), "a second Alt+Space hides the launcher");
 
-    // ---- вкладки лаунчера: папки і Start ----
+    // ---- launcher tabs: folders and Start ----
     let lshot = |t: &mut T, name: &str, caption: &str| {
         if let Some(r) = launcher_window().and_then(win::frame_rect) {
             screenshot_region(&t.out.join(name), r.x, r.y, r.w, r.h, 1);
@@ -1040,9 +1040,9 @@ fn shell_test(root: &Path, exe: &Path) {
     std::thread::sleep(Duration::from_millis(700));
     chord(&[LCTRL], '\t');
     std::thread::sleep(Duration::from_millis(500));
-    lshot(&mut t, "launcher_folders_empty.png", "Вкладка «Папки» без запиту");
+    lshot(&mut t, "launcher_folders_empty.png", "\"Folders\" tab with no query");
     if win::self_elevated() {
-        // індекс будується у фоні з запуску ядра — чекаємо, поки знайдеться ця тека
+        // the index is built in the background since the core started — wait until this folder shows up
         let want = root.to_string_lossy().to_lowercase();
         let mut got = String::new();
         let deadline = Instant::now() + Duration::from_secs(40);
@@ -1052,15 +1052,15 @@ fn shell_test(root: &Path, exe: &Path) {
             if launcher_window().is_none() {
                 break;
             }
-            // Shift+Enter копіює шлях першого результату й закриває лаунчер
-            lshot(&mut t, "launcher_folders.png", "Вкладка «Папки», «tessel»");
+            // Shift+Enter copies the path of the first result and closes the launcher
+            lshot(&mut t, "launcher_folders.png", "\"Folders\" tab, `tessel`");
             chord(&[LSHIFT], '\r');
             std::thread::sleep(Duration::from_millis(500));
             got = clipboard_text();
             if got.to_lowercase() == want {
                 break;
             }
-            // ще не готово — відкрити знову й повторити
+            // not ready yet — reopen and retry
             launcher_closed();
             chord(&[LALT], ' ');
             std::thread::sleep(Duration::from_millis(600));
@@ -1068,59 +1068,59 @@ fn shell_test(root: &Path, exe: &Path) {
             std::thread::sleep(Duration::from_millis(300));
             type_text("tessel");
         }
-        t.check(got.to_lowercase() == want, &format!("пошук папок: «tessel» → {got}"));
+        t.check(got.to_lowercase() == want, &format!("folder search: `tessel` → {got}"));
         if launcher_window().is_some() {
             tap_vk(0x1B);
             std::thread::sleep(Duration::from_millis(400));
         }
-        // кілька слів: «tessel src»
+        // several words: `tessel src`
         launcher_closed();
         chord(&[LALT], ' ');
         std::thread::sleep(Duration::from_millis(600));
         type_text("/tessel src");
         std::thread::sleep(Duration::from_millis(1200));
-        lshot(&mut t, "launcher_folders_2.png", "«/tessel src» (слеш одразу перемикає на папки)");
+        lshot(&mut t, "launcher_folders_2.png", "`/tessel src` (a slash switches straight to folders)");
         chord(&[LSHIFT], '\r');
         std::thread::sleep(Duration::from_millis(500));
         let got = clipboard_text();
         t.check(got.to_lowercase() == format!("{want}\\src"), &format!("«/tessel src» → {got}"));
     } else {
-        // без прав адміністратора томи NTFS не відкриваються — лаунчер має чесно про це сказати
+        // without admin rights NTFS volumes cannot be opened — the launcher must say so honestly
         type_text("tessel");
         std::thread::sleep(Duration::from_millis(1200));
-        lshot(&mut t, "launcher_folders.png", "Вкладка «Папки» без прав адміністратора");
-        println!("  ..   пошук папок пропущено: тест запущено без прав адміністратора (запусти з адмінського терміналу)");
-        t.check(launcher_window().is_some(), "папки без прав: лаунчер відкритий і показує причину");
+        lshot(&mut t, "launcher_folders.png", "\"Folders\" tab without admin rights");
+        println!("  ..   folder search skipped: the test is not running as admin (run it from an elevated terminal)");
+        t.check(launcher_window().is_some(), "folders without admin rights: launcher is open and shows the reason");
     }
     launcher_closed();
     chord(&[LALT], ' ');
     std::thread::sleep(Duration::from_millis(600));
-    chord(&[LCTRL, LSHIFT], '\t'); // назад по колу — одразу Start
-    std::thread::sleep(Duration::from_millis(3500)); // перший раз Export-StartLayout ~2 с
+    chord(&[LCTRL, LSHIFT], '\t'); // backwards around the cycle — straight to Start
+    std::thread::sleep(Duration::from_millis(3500)); // the first Export-StartLayout takes ~2 s
     let lw = launcher_window().and_then(win::frame_rect).unwrap_or_default();
-    lshot(&mut t, "launcher_start.png", "Вкладка «Start»: закріплені і всі програми");
-    t.check(lw.h > 0, "вкладка Start відкрилась");
+    lshot(&mut t, "launcher_start.png", "\"Start\" tab: pinned and all apps");
+    t.check(lw.h > 0, "Start tab opened");
     for _ in 0..4 {
         tap_vk(0x28); // ↓
         std::thread::sleep(Duration::from_millis(120));
     }
     std::thread::sleep(Duration::from_millis(300));
-    lshot(&mut t, "launcher_start_list.png", "Start: стрілками вниз до списку програм");
+    lshot(&mut t, "launcher_start_list.png", "Start: arrow down to the app list");
     tap_vk(0x1B);
     std::thread::sleep(Duration::from_millis(400));
-    t.check(launcher_window().is_none(), "Esc закриває Start");
+    t.check(launcher_window().is_none(), "Esc closes Start");
 
-    // ---- TaskbarCreated не ходить по колу ----
+    // ---- TaskbarCreated does not loop ----
     let tb0 = TB_CREATED.load(std::sync::atomic::Ordering::Relaxed);
     std::thread::sleep(Duration::from_secs(4));
     let tb = TB_CREATED.load(std::sync::atomic::Ordering::Relaxed) - tb0;
-    t.check(tb == 0, &format!("TaskbarCreated не розсилається по колу ({tb} за 4 с)"));
+    t.check(tb == 0, &format!("TaskbarCreated is not re-broadcast in a loop ({tb} in 4 s)"));
 
-    // ---- Alt+F: повний екран, бар не перекриває ----
+    // ---- Alt+F: fullscreen, the bar does not cover it ----
     let bar_on = |r: &Rect| bar_windows().into_iter().any(|h| win::frame_rect(h).map(|b| r.contains(b.center().0, b.center().1)).unwrap_or(false));
-    // strict = рівно весь монітор; інакше (класична консоль) — з кута, на всю ширину і не нижче
-    // робочої області: conhost не росте вище за робочу область (до того ж запам'ятовує межу монітора,
-    // де створився, — тож на вищому моніторі порівнюємо з найменшою робочою областю)
+    // strict = exactly the whole monitor; otherwise (classic console) — from the corner, full width and not below
+    // the work area: conhost does not grow taller than the work area (and it remembers the bounds of the monitor
+    // it was created on — so on a taller monitor we compare against the smallest work area)
     let fs_check = |t: &mut T, h: isize, who: &str, png: &str, strict: bool| {
         win::focus(h);
         std::thread::sleep(Duration::from_millis(600));
@@ -1136,24 +1136,24 @@ fn shell_test(root: &Path, exe: &Path) {
             let cap = t.mons.iter().map(|m| m.work.h).min().unwrap_or(work.h).min(work.h);
             (fr.x - mr.x).abs() <= 2 && (fr.y - mr.y).abs() <= 2 && (fr.w - mr.w).abs() <= 2 && fr.h + 2 >= cap
         };
-        t.check(ok, &format!("Alt+F: {who} на весь монітор ({}x{} @ {},{}; монітор {}x{})", fr.w, fr.h, fr.x, fr.y, mr.w, mr.h));
-        t.check(!bar_on(&mr), &format!("Alt+F: бар не перекриває {who}"));
+        t.check(ok, &format!("Alt+F: {who} fullscreen on the monitor ({}x{} @ {},{}; monitor {}x{})", fr.w, fr.h, fr.x, fr.y, mr.w, mr.h));
+        t.check(!bar_on(&mr), &format!("Alt+F: the bar does not cover {who}"));
         let s = if mr.w > 1600 { 2 } else { 1 };
         screenshot_region(&t.out.join(png), mr.x, mr.y, mr.w, mr.h, s);
-        let _ = writeln!(t.report, "\n{who} на весь екран:\n\n![]({png})");
+        let _ = writeln!(t.report, "\n{who} fullscreen:\n\n![]({png})");
         chord(&[LALT], 'f');
         std::thread::sleep(Duration::from_millis(1200));
-        t.check(bar_on(&mr), &format!("Alt+F ще раз: {who} назад у тайл, бар повернувся"));
+        t.check(bar_on(&mr), &format!("Alt+F again: {who} back to tiled, the bar is back"));
     };
     fs_check(&mut t, a, "A", "fullscreen_a.png", true);
 
-    // консоль, налаштована як вікно майнера (буфер і вікно 130x52)
+    // a console configured like the miner's window (buffer and window 130x52)
     let ps = "$Host.UI.RawUI.WindowTitle='TESSEL-E2E CON'; $ui=$Host.UI.RawUI; \
               $w=[math]::Min(130,$ui.MaxPhysicalWindowSize.Width); $h=[math]::Min(52,$ui.MaxPhysicalWindowSize.Height); \
               if($ui.BufferSize.Width -lt $w -or $ui.BufferSize.Height -lt $h){$ui.BufferSize=New-Object Management.Automation.Host.Size([math]::Max($ui.BufferSize.Width,$w),[math]::Max($ui.BufferSize.Height,$h))}; \
-              $ui.WindowSize=New-Object Management.Automation.Host.Size($w,$h); 'консоль як у майнера'; Start-Sleep 300";
+              $ui.WindowSize=New-Object Management.Automation.Host.Size($w,$h); 'console like the miner'; Start-Sleep 300";
     use std::os::windows::process::CommandExt;
-    // саме класичний conhost (як у майнера), а не Windows Terminal
+    // specifically classic conhost (like the miner), not Windows Terminal
     let con_proc = std::process::Command::new("conhost.exe")
         .args(["powershell.exe", "-NoProfile", "-NoLogo", "-Command", ps])
         .creation_flags(0x10) // CREATE_NEW_CONSOLE
@@ -1165,18 +1165,18 @@ fn shell_test(root: &Path, exe: &Path) {
         con = win::top_level_windows().into_iter().find(|h| win::visible(*h) && win::title(*h) == "TESSEL-E2E CON").unwrap_or(0);
     }
     if con != 0 {
-        let _ = writeln!(t.report, "\nконсоль: клас {}", win::class(con));
+        let _ = writeln!(t.report, "\nconsole: class {}", win::class(con));
         std::thread::sleep(Duration::from_millis(1500));
-        fs_check(&mut t, con, "консоль", "fullscreen_console.png", false);
+        fs_check(&mut t, con, "console", "fullscreen_console.png", false);
     } else {
-        t.check(false, "консольне вікно з'явилось");
+        t.check(false, "the console window appeared");
     }
     if let Ok(mut p) = con_proc {
         let _ = p.kill();
     }
     std::thread::sleep(Duration::from_millis(800));
 
-    // ---- рамка фокусу ----
+    // ---- focus border ----
     let b = spawn_victim(1);
     t.names.insert(b, 'B');
     std::thread::sleep(Duration::from_millis(1500));
@@ -1186,10 +1186,10 @@ fn shell_test(root: &Path, exe: &Path) {
         let col = grab(r.x + r.w / 2, r.y - 1, 1, 4, true);
         col.chunks(4).any(is_ice)
     };
-    t.check(win::foreground() == b, "B у фокусі");
-    t.check(edge_has_ice(b), "рамка кольору ice навколо вікна у фокусі (B)");
-    t.check(!edge_has_ice(a), "у вікна без фокусу (A) рамка звичайна");
-    t.snap("Рамка фокусу на B");
+    t.check(win::foreground() == b, "B is focused");
+    t.check(edge_has_ice(b), "ice-coloured border around the focused window (B)");
+    t.check(!edge_has_ice(a), "unfocused window (A) has a normal border");
+    t.snap("Focus border on B");
 
     // ---- scratchpad ----
     win::focus(a);
@@ -1198,27 +1198,27 @@ fn shell_test(root: &Path, exe: &Path) {
     std::thread::sleep(Duration::from_millis(900));
     let d = read_dump(&out.join("state.json"));
     let on_any_ws = |d: &Dump, h: isize| d.ws_tiled.values().chain(d.ws_floating.values()).any(|v| v.contains(&h));
-    t.check(!on_any_ws(&d, a), "Alt+Shift+S: A пішло зі своїх воркспейсів у scratchpad");
-    t.check(win::cloaked(a) != 0, "A сховане");
+    t.check(!on_any_ws(&d, a), "Alt+Shift+S: A left its workspaces for the scratchpad");
+    t.check(win::cloaked(a) != 0, "A hidden");
     let mb = t.mon_of(&win::frame_rect(b).unwrap_or_default()).max(1) - 1;
     let mbi = t.mons[mb].clone();
     screenshot_region(&out.join("bar_scratch.png"), mbi.rect.x, mbi.rect.y, mbi.rect.w.min(900), (44.0 * mbi.dpi as f32 / 96.0) as i32, 1);
-    let _ = writeln!(t.report, "\nБар з індикатором scratchpad:\n\n![](bar_scratch.png)");
+    let _ = writeln!(t.report, "\nBar with the scratchpad indicator:\n\n![](bar_scratch.png)");
     chord(&[LALT], 's');
     std::thread::sleep(Duration::from_millis(900));
-    t.check(win::cloaked(a) == 0, "Alt+S: scratchpad показано");
-    t.check(win::foreground() == a, "A у фокусі поверх усього");
-    t.snap("Scratchpad показано");
+    t.check(win::cloaked(a) == 0, "Alt+S: scratchpad shown");
+    t.check(win::foreground() == a, "A focused on top of everything");
+    t.snap("Scratchpad shown");
     chord(&[LALT], 's');
     std::thread::sleep(Duration::from_millis(800));
-    t.check(win::cloaked(a) != 0, "Alt+S ще раз: scratchpad сховано");
-    t.check(win::foreground() != a, "фокус повернувся на воркспейс");
+    t.check(win::cloaked(a) != 0, "Alt+S again: scratchpad hidden");
+    t.check(win::foreground() != a, "focus returned to the workspace");
     chord(&[LALT], 's');
     std::thread::sleep(Duration::from_millis(800));
     chord(&[LALT, LSHIFT], 's');
     std::thread::sleep(Duration::from_millis(1000));
     let d = read_dump(&out.join("state.json"));
-    t.check(on_any_ws(&d, a) && win::cloaked(a) == 0, "Alt+Shift+S у scratchpad: A повернулось на воркспейс");
+    t.check(on_any_ws(&d, a) && win::cloaked(a) == 0, "Alt+Shift+S in the scratchpad: A returned to a workspace");
     win::close(b);
     std::thread::sleep(Duration::from_millis(600));
 
@@ -1228,32 +1228,32 @@ fn shell_test(root: &Path, exe: &Path) {
         std::thread::sleep(Duration::from_millis(100));
     }
     std::thread::sleep(Duration::from_millis(1500));
-    t.check(child.try_wait().ok().flatten().is_some(), "tessel завершився");
-    t.check(bar_windows().is_empty(), "бари зникли разом з ядром");
-    t.check(!edge_has_ice(a), "після виходу рамка повернулась до системної");
-    t.check(tray_owner_is_explorer() == Some(true), "трей повернувся Провіднику");
+    t.check(child.try_wait().ok().flatten().is_some(), "tessel exited");
+    t.check(bar_windows().is_empty(), "bars disappeared together with the core");
+    t.check(!edge_has_ice(a), "after exit the border is back to the system one");
+    t.check(tray_owner_is_explorer() == Some(true), "tray returned to Explorer");
     let after: Vec<Rect> = t.mons.iter().map(work_area).collect();
-    t.check(after == before, "робоча область повернулась як була");
+    t.check(after == before, "work area restored to what it was");
     release_all();
     win::close(a);
-    let _ = writeln!(t.report, "\n**Підсумок: {} помилок**", t.fails);
+    let _ = writeln!(t.report, "\n**Summary: {} failures**", t.fails);
     std::fs::write(out.join("report.md"), &t.report).unwrap();
-    println!("\nГотово: {} помилок. Звіт: {}", t.fails, out.join("report.md").display());
+    println!("\nDone: {} failures. Report: {}", t.fails, out.join("report.md").display());
 }
 
-// ---------- налаштування (--custom): теми, include, CLI, хуки, підмапи, правила, оформлення ----------
+// ---------- customization (--custom): themes, include, CLI, hooks, submaps, rules, decor ----------
 
-/// tessel-msg.exe поруч із tessel.exe (target/release).
+/// tessel-msg.exe next to tessel.exe (target/release).
 static MSG_EXE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
-/// Результат дочірнього процесу: код виходу (None — не завершився вчасно і вбитий), stdout, stderr.
+/// Result of a child process: exit code (None — did not finish in time and was killed), stdout, stderr.
 struct Out {
     code: Option<i32>,
     out: String,
     err: String,
 }
 
-/// Дочірній процес із перехопленим виводом (читається у фонових потоках).
+/// Child process with captured output (read on background threads).
 struct Proc {
     child: std::process::Child,
     out: std::sync::mpsc::Receiver<Vec<u8>>,
@@ -1273,7 +1273,7 @@ fn drain<R: std::io::Read + Send + 'static>(p: Option<R>) -> std::sync::mpsc::Re
 }
 
 impl Proc {
-    /// Запустити; `input` — що подати на stdin (і закрити його).
+    /// Spawn it; `input` — what to feed to stdin (then close it).
     fn spawn(mut c: std::process::Command, input: Option<&str>) -> Option<Proc> {
         use std::io::Write as _;
         use std::process::Stdio;
@@ -1291,7 +1291,7 @@ impl Proc {
         Some(Proc { child, out, err })
     }
 
-    /// Дочекатися завершення (не довше `timeout`, інакше вбити) і забрати вивід.
+    /// Wait for it to exit (at most `timeout`, otherwise kill it) and collect the output.
     fn finish(mut self, timeout: Duration) -> Out {
         let deadline = Instant::now() + timeout;
         let code = loop {
@@ -1315,24 +1315,24 @@ impl Proc {
 fn run_out(c: std::process::Command, timeout: Duration) -> Out {
     match Proc::spawn(c, None) {
         Some(p) => p.finish(timeout),
-        None => Out { code: None, out: String::new(), err: "процес не запустився".into() },
+        None => Out { code: None, out: String::new(), err: "process failed to start".into() },
     }
 }
 
-/// `tessel-msg <args>` з таймаутом 10 с.
+/// `tessel-msg <args>` with a 10 s timeout.
 fn tmsg(args: &[&str]) -> Out {
     let mut c = std::process::Command::new(MSG_EXE.get().expect("tessel-msg"));
     c.args(args);
     run_out(c, Duration::from_secs(10))
 }
 
-/// `tessel-msg --compact state` як JSON.
+/// `tessel-msg --compact state` as JSON.
 fn msg_state() -> Option<serde_json::Value> {
     let o = tmsg(&["--compact", "state"]);
     if o.code == Some(0) { serde_json::from_str(o.out.trim()).ok() } else { None }
 }
 
-/// Чекати, поки `f` стане true (не довше `ms`).
+/// Wait until `f` becomes true (at most `ms`).
 fn poll(ms: u64, mut f: impl FnMut() -> bool) -> bool {
     let deadline = Instant::now() + Duration::from_millis(ms);
     loop {
@@ -1350,12 +1350,12 @@ fn dump_value(p: &Path) -> serde_json::Value {
     std::fs::read_to_string(p).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
 }
 
-/// Ціль розкладки вікна з дампу стану ядра.
+/// Layout target of a window from the core's state dump.
 fn dump_target(p: &Path, h: isize) -> Option<Rect> {
     serde_json::from_value(dump_value(p)["targets"][h.to_string()].clone()).ok()
 }
 
-/// Непорожні рядки файлу (вивід cmd — у кодовій сторінці консолі, тож без суворого UTF-8).
+/// Non-empty lines of a file (cmd output is in the console code page, so no strict UTF-8).
 fn file_lines(p: &Path) -> Vec<String> {
     std::fs::read(p)
         .map(|b| String::from_utf8_lossy(&b).lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect())
@@ -1370,7 +1370,7 @@ fn find_any(class: &str) -> Option<isize> {
     win::top_level_windows().into_iter().find(|h| win::class(*h) == class)
 }
 
-/// Видимі вікна консолей (класичний conhost і Windows Terminal).
+/// Visible console windows (classic conhost and Windows Terminal).
 fn console_windows() -> Vec<isize> {
     win::top_level_windows()
         .into_iter()
@@ -1381,7 +1381,7 @@ fn console_windows() -> Vec<isize> {
         .collect()
 }
 
-/// DwmGetWindowAttribute(attr) як u32; None — атрибут не читається.
+/// DwmGetWindowAttribute(attr) as u32; None — the attribute cannot be read.
 fn dwm_attr(h: isize, attr: i32) -> Option<u32> {
     use windows::Win32::Graphics::Dwm::{DWMWINDOWATTRIBUTE, DwmGetWindowAttribute};
     let mut v: u32 = 0;
@@ -1416,9 +1416,9 @@ fn tap_key(c: char) {
     send(key_input(vk, sc, true));
 }
 
-/// Рядок TOML без екранування ('…'): шляхи з \ і лапки " всередині як є.
+/// TOML literal string without escaping ('…'): paths with \ and quotes " inside as is.
 fn lit(s: &str) -> String {
-    assert!(!s.contains('\''), "у літеральному рядку TOML не може бути '");
+    assert!(!s.contains('\''), "a TOML literal string cannot contain '");
     format!("'{s}'")
 }
 
@@ -1437,7 +1437,7 @@ impl T {
         println!("\n== {s}");
     }
 
-    /// Рядок звіту без оцінки (довідка для того, хто читає звіт).
+    /// Report line without a verdict (info for whoever reads the report).
     fn note(&mut self, s: &str) {
         let _ = writeln!(self.report, "- {s}");
         println!("  ..   {s}");
@@ -1449,7 +1449,7 @@ impl T {
     }
 }
 
-/// Тестове оточення: тека звіту, типовий конфіг, тестовий конфіг.
+/// Test environment: report folder, default config, test config.
 struct Fx {
     out: PathBuf,
     def: PathBuf,
@@ -1461,11 +1461,11 @@ impl Fx {
         self.out.join(name).display().to_string()
     }
 
-    /// Тестовий конфіг: include типового + лише те, що перевіряємо.
-    /// `zero_ws` — воркспейс без відступів; `extra` — секції фази (бар, зламаний бар…).
+    /// Test config: include of the default one + only what we test.
+    /// `zero_ws` — workspace without gaps; `extra` — phase sections (bar, broken bar…).
     fn config(&self, theme: &str, zero_ws: Option<usize>, extra: &str) -> String {
         let mut s = String::new();
-        let _ = writeln!(s, "# tessel-e2e --custom: include типового конфігу + лише зміни для тесту");
+        let _ = writeln!(s, "# tessel-e2e --custom: include of the default config + only the changes for the test");
         let _ = writeln!(s, "include = [{}]", lit(&self.def.display().to_string()));
         let _ = writeln!(s, "theme = {}", lit(theme));
         s.push_str("\n[hooks]\n");
@@ -1475,7 +1475,7 @@ impl Fx {
             lit(&format!(r#">"{}" echo started"#, self.p("once.txt"))),
             lit(&format!(r#"whoami /groups /fo csv >"{}""#, self.p("il.txt")))
         );
-        // переадресація спереду: «… %TESSEL_MONITOR%>>» cmd прочитав би як «1>>» і з'їв би номер
+        // redirection goes first: cmd would read `… %TESSEL_MONITOR%>>` as `1>>` and eat the number
         let _ = writeln!(
             s,
             "on_workspace = {}",
@@ -1537,15 +1537,15 @@ exec = "wscript.exe"
         let _ = writeln!(s, "args = {}", lit(&format!(r#""{js}" "{}" entry-ok"#, self.p("entry.txt"))));
         s.push_str("\n[[launcher.prefix]]\nkey = \"e2ep\"\ntitle = \"E2E prefix\"\n");
         let _ = writeln!(s, "exec = {}", lit(&format!(r#"wscript.exe "{js}" "{}" {{q}}"#, self.p("prefix.txt"))));
-        s.push_str("\n[[launcher.tab]]\nname = \"e2edirs\"\ntitle = \"E2E теки\"\n");
+        s.push_str("\n[[launcher.tab]]\nname = \"e2edirs\"\ntitle = \"E2E dirs\"\n");
         let _ = writeln!(s, "dirs = [{}]", lit(&self.p("dirs")));
-        s.push_str("\n[[launcher.tab]]\nname = \"e2escript\"\ntitle = \"E2E скрипт\"\ntimeout_ms = 5000\n");
+        s.push_str("\n[[launcher.tab]]\nname = \"e2escript\"\ntitle = \"E2E script\"\ntimeout_ms = 5000\n");
         let _ = writeln!(s, "script = {}", lit(&self.p("script.cmd")));
         s.push_str(extra);
         s
     }
 
-    /// Бар знизу лише на основному моніторі, модуль-текст із дією і модуль-скрипт.
+    /// Bar at the bottom of the primary monitor only, a text module with an action and a script module.
     fn bar_extra(&self) -> String {
         format!(
             r##"
@@ -1570,19 +1570,19 @@ position = "bottom"
     }
 
     fn write(&self, text: &str) {
-        std::fs::write(&self.cfg, text).expect("тестовий конфіг");
+        std::fs::write(&self.cfg, text).expect("test config");
     }
 }
 
-/// Записати конфіг і перечитати його ядром (`tessel-msg reload`); оболонка підхопить сама за ~2 с.
+/// Write the config and have the core reload it (`tessel-msg reload`); the shell picks it up on its own in ~2 s.
 fn reload(t: &mut T, fx: &Fx, text: &str, what: &str) {
     fx.write(text);
     std::thread::sleep(Duration::from_millis(50));
     let o = tmsg(&["reload"]);
-    t.check(o.code == Some(0), &format!("tessel-msg reload ({what}) → код 0"));
+    t.check(o.code == Some(0), &format!("tessel-msg reload ({what}) → exit code 0"));
 }
 
-/// Завершити тест: прибрати вікна і процеси, записати звіт.
+/// Finish the test: clean up windows and processes, write the report.
 fn custom_finish(t: T, child: &mut std::process::Child, victims: &[isize], t0: Instant) {
     let mut t = t;
     release_all();
@@ -1594,9 +1594,9 @@ fn custom_finish(t: T, child: &mut std::process::Child, victims: &[isize], t0: I
     if child.try_wait().ok().flatten().is_none() {
         let _ = child.kill();
     }
-    let _ = writeln!(t.report, "\n**Підсумок: {} помилок** (час: {:.0} с)", t.fails, t0.elapsed().as_secs_f32());
+    let _ = writeln!(t.report, "\n**Summary: {} failures** (time: {:.0} s)", t.fails, t0.elapsed().as_secs_f32());
     std::fs::write(t.out.join("report.md"), &t.report).unwrap();
-    println!("\nГотово: {} помилок. Звіт: {}", t.fails, t.out.join("report.md").display());
+    println!("\nDone: {} failures. Report: {}", t.fails, t.out.join("report.md").display());
 }
 
 fn custom_test(root: &Path, exe: &Path) {
@@ -1607,30 +1607,30 @@ fn custom_test(root: &Path, exe: &Path) {
     let bin = exe.parent().unwrap().to_path_buf();
     let _ = MSG_EXE.set(bin.join("tessel-msg.exe"));
     let dmenu_exe = bin.join("tessel-dmenu.exe");
-    println!("Тест налаштувань Tessel (--custom): ~3 хв. НЕ ЧІПАЙ клавіатуру і мишу.");
+    println!("Tessel customization test (--custom): ~3 min. DO NOT touch the keyboard or mouse.");
     std::thread::sleep(Duration::from_secs(3));
     let t0 = Instant::now();
     let dump = out.join("state.json");
     let mut t = T {
         out: out.clone(),
         dump: dump.clone(),
-        report: String::from("# Тест налаштувань Tessel (--custom)\n"),
+        report: String::from("# Tessel customization test (--custom)\n"),
         step: 0,
         fails: 0,
         mons: monitors::enumerate(),
         names: HashMap::new(),
     };
     for (i, m) in t.mons.iter().enumerate() {
-        let _ = writeln!(t.report, "- монітор {}: {} {:?} робоча {:?} dpi {}", i + 1, m.device, m.rect, m.work, m.dpi);
+        let _ = writeln!(t.report, "- monitor {}: {} {:?} work {:?} dpi {}", i + 1, m.device, m.rect, m.work, m.dpi);
     }
     let elevated = win::self_elevated();
-    let _ = writeln!(t.report, "- e2e (а отже й ядро) з правами адміністратора: {}", if elevated { "так" } else { "ні" });
+    let _ = writeln!(t.report, "- e2e (and therefore the core) running as admin: {}", if elevated { "yes" } else { "no" });
     let fx = Fx { out: out.clone(), def: root.join("config").join("default.toml"), cfg: out.join("config.toml") };
 
-    // фікстури: запис у файл без вікна консолі (wscript), скрипт вкладки лаунчера, теки
+    // fixtures: write to a file without a console window (wscript), launcher tab script, folders
     std::fs::write(
         out.join("touch.js"),
-        "// tessel-e2e: записати аргументи 2.. у файл з аргументу 1 (wscript — без вікна консолі)\r\n\
+        "// tessel-e2e: write arguments 2.. to the file given in argument 1 (wscript — no console window)\r\n\
          var a = WScript.Arguments;\r\n\
          var fso = new ActiveXObject(\"Scripting.FileSystemObject\");\r\n\
          var f = fso.CreateTextFile(a(0), true);\r\n\
@@ -1653,14 +1653,14 @@ fn custom_test(root: &Path, exe: &Path) {
         std::fs::create_dir_all(out.join("dirs").join(d)).unwrap();
     }
 
-    // ================= 1. tessel-msg без ядра =================
-    t.section("1. tessel-msg без ядра");
+    // ================= 1. tessel-msg without the core =================
+    t.section("1. tessel-msg without the core");
     let o = tmsg(&["--help"]);
-    t.check(o.code == Some(0) && o.out.contains("tessel-msg"), "tessel-msg --help → код 0 і довідка");
+    t.check(o.code == Some(0) && o.out.contains("tessel-msg"), "tessel-msg --help → exit code 0 and help text");
     let o = tmsg(&[]);
-    t.check(o.code == Some(2), &format!("tessel-msg без аргументів → код 2 (є {:?})", o.code));
+    t.check(o.code == Some(2), &format!("tessel-msg with no arguments → exit code 2 (got {:?})", o.code));
     let o = tmsg(&["state"]);
-    t.check(o.code == Some(3), &format!("tessel-msg state без ядра → код 3 (є {:?})", o.code));
+    t.check(o.code == Some(3), &format!("tessel-msg state without the core → exit code 3 (got {:?})", o.code));
 
     // ================= 2. tessel.exe --check =================
     t.section("2. tessel.exe --check");
@@ -1672,44 +1672,44 @@ fn custom_test(root: &Path, exe: &Path) {
         run_out(c, Duration::from_secs(15))
     };
     let o = check_run(&fx.cfg);
-    t.check(o.code == Some(0), &format!("тестовий конфіг (include типового + зміни) → код 0 (є {:?})", o.code));
+    t.check(o.code == Some(0), &format!("test config (include of the default + changes) → exit code 0 (got {:?})", o.code));
     if o.out.trim().is_empty() {
-        t.note("вивід --check не перехоплено (процес пише в консоль батька) — перевірено лише код виходу");
+        t.note("--check output not captured (the process writes to the parent's console) — only the exit code was checked");
     } else {
         let _ = writeln!(t.report, "\n```\n{}\n```", o.out.trim());
-        t.check(o.out.contains("include:"), "--check показує підключений через include файл");
+        t.check(o.out.contains("include:"), "--check lists the file pulled in via include");
     }
     let warn_cfg = out.join("check_warn.toml");
     std::fs::write(&warn_cfg, format!("include = [{}]\n\n[style.dock]\nhover = \"acent@0.2\"\n", lit(&fx.def.display().to_string())))
         .unwrap();
     let o = check_run(&warn_cfg);
-    t.check(o.code == Some(1), &format!("невідомий токен кольору «acent» → код 1 (є {:?})", o.code));
+    t.check(o.code == Some(1), &format!("unknown colour token `acent` → exit code 1 (got {:?})", o.code));
     if !o.out.trim().is_empty() {
-        t.check(o.out.contains("acent"), "--check називає зламаний токен «acent»");
+        t.check(o.out.contains("acent"), "--check names the broken token `acent`");
     }
     let bad_cfg = out.join("check_bad.toml");
     std::fs::write(&bad_cfg, "[gaps]\ninner = \"x\"\n").unwrap();
     let o = check_run(&bad_cfg);
-    t.check(o.code == Some(2), &format!("[gaps] inner = \"x\" (не той тип) → код 2 (є {:?})", o.code));
-    t.check(find_tessel_events().is_none() && bar_windows().is_empty(), "--check нічого не запускає (ні ядра, ні бару)");
-    t.check(!out.join("themes").exists(), "--check не створює каталог тем");
+    t.check(o.code == Some(2), &format!("[gaps] inner = \"x\" (wrong type) → exit code 2 (got {:?})", o.code));
+    t.check(find_tessel_events().is_none() && bar_windows().is_empty(), "--check starts nothing (no core, no bar)");
+    t.check(!out.join("themes").exists(), "--check does not create the themes folder");
 
-    // ================= 3. старт із тестовим конфігом =================
-    t.section("3. Старт: include, теми, exec_once, рівень цілісності хуків");
-    // свій файл теми має пережити старт (теми з комплекту копіюються, лише якщо їх немає)
+    // ================= 3. start with the test config =================
+    t.section("3. Start: include, themes, exec_once, hook integrity level");
+    // a user theme file must survive the start (bundled themes are copied only if missing)
     let themes = out.join("themes");
     std::fs::create_dir_all(&themes).unwrap();
-    let my_paper = "# tessel-e2e: файл користувача — Tessel не має його перезаписати\nextends = \"neon\"\n[colors]\naccent = \"#ff8800\"\n";
+    let my_paper = "# tessel-e2e: user file — Tessel must not overwrite it\nextends = \"neon\"\n[colors]\naccent = \"#ff8800\"\n";
     std::fs::write(themes.join("paper.toml"), my_paper).unwrap();
-    // вікно до старту: оригінальні атрибути DWM, які ядро має повернути після виходу
+    // a window from before the start: original DWM attributes, which the core must restore on exit
     let pre = spawn_victim_titled(4, "TESSEL-E2E PRE");
     t.names.insert(pre, 'P');
     std::thread::sleep(Duration::from_millis(400));
     let (pre_dark, pre_corners) = (dwm_attr(pre, DWMWA_DARK), dwm_attr(pre, DWMWA_CORNERS));
-    t.note(&format!("вікно P до старту: темний заголовок (20) = {pre_dark:?}, кути (33) = {pre_corners:?}"));
+    t.note(&format!("window P before the start: dark title bar (20) = {pre_dark:?}, corners (33) = {pre_corners:?}"));
     let work_before: Vec<Rect> = t.mons.iter().map(|m| m.work).collect();
 
-    // сторож консолей: нове видиме вікно консолі за весь тест — помилка (хуки, скрипти бару й лаунчера — без вікон)
+    // console watchdog: any new visible console window during the whole test is a failure (hooks, bar and launcher scripts — no windows)
     let base_consoles: std::collections::HashSet<isize> = console_windows().into_iter().collect();
     let stop_watch = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let seen_consoles = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
@@ -1734,7 +1734,7 @@ fn custom_test(root: &Path, exe: &Path) {
         .spawn()
         .expect("tessel.exe");
     let up = poll(8000, || find_tessel_events().is_some()) && poll(8000, || !bar_windows().is_empty());
-    t.check(up, "tessel запустився з тестовим конфігом, бар є");
+    t.check(up, "tessel started with the test config, bar is present");
     let mut victims: Vec<isize> = vec![pre];
     if !up {
         stop_watch.store(true, Relaxed);
@@ -1742,53 +1742,53 @@ fn custom_test(root: &Path, exe: &Path) {
         custom_finish(t, &mut child, &victims, t0);
         return;
     }
-    // ефективний конфіг (відступи, частка master, прозорість) — так, як його бачить ядро
+    // effective config (gaps, master ratio, opacity) — as the core sees it
     let parse = |text: &str| tessel::config::Config::parse_at(text, Some(&fx.cfg)).map(|(c, _)| c);
     let cfg = parse(&main_cfg).unwrap_or_else(|e| {
-        println!("  ..   тестовий конфіг не розбирається: {e}");
+        println!("  ..   test config does not parse: {e}");
         tessel::config::Config::parse(tessel::config::DEFAULT).unwrap().0
     });
-    t.check(cfg.files.len() >= 2, &format!("include: типовий конфіг підключено (файлів конфігу: {})", cfg.files.len()));
+    t.check(cfg.files.len() >= 2, &format!("include: default config included (config files: {})", cfg.files.len()));
 
     let once = out.join("once.txt");
     t.check(
         poll(5000, || file_lines(&once).first().is_some_and(|l| l == "started")),
-        "exec_once: файл once.txt з'явився після старту",
+        "exec_once: once.txt appeared after the start",
     );
     let once_mtime = std::fs::metadata(&once).and_then(|m| m.modified()).ok();
     let il = out.join("il.txt");
     poll(5000, || std::fs::metadata(&il).map(|m| m.len() > 0).unwrap_or(false));
     std::thread::sleep(Duration::from_millis(300));
     let il_text = String::from_utf8_lossy(&std::fs::read(&il).unwrap_or_default()).into_owned();
-    // SID рівнів цілісності не залежать від мови Windows: Medium = S-1-16-8192, High = S-1-16-12288
+    // integrity level SIDs do not depend on the Windows language: Medium = S-1-16-8192, High = S-1-16-12288
     t.check(
         il_text.contains("S-1-16-8192") && !il_text.contains("S-1-16-12288"),
         &format!(
-            "хук працює з рівнем цілісності Medium, не High (whoami /groups; ядро адміністратор: {})",
-            if elevated { "так" } else { "ні" }
+            "hook runs at Medium integrity level, not High (whoami /groups; core is admin: {})",
+            if elevated { "yes" } else { "no" }
         ),
     );
     let have = |n: &str| themes.join(format!("{n}.toml")).exists();
-    t.check(poll(3000, || have("neon") && have("nord")), "каталог themes поруч із конфігом: з'явились neon.toml і nord.toml");
+    t.check(poll(3000, || have("neon") && have("nord")), "themes folder next to the config: neon.toml and nord.toml appeared");
     t.check(
         std::fs::read_to_string(themes.join("paper.toml")).ok().as_deref() == Some(my_paper),
-        "свій themes\\paper.toml не перезаписано",
+        "user themes\\paper.toml not overwritten",
     );
 
-    // ================= 4. tessel-msg з ядром =================
-    t.section("4. tessel-msg: стан, команди, підписка");
+    // ================= 4. tessel-msg with the core =================
+    t.section("4. tessel-msg: state, commands, subscription");
     let st = msg_state();
-    t.check(st.is_some(), "tessel-msg state → код 0 і валідний JSON");
+    t.check(st.is_some(), "tessel-msg state → exit code 0 and valid JSON");
     let st = st.unwrap_or_default();
     t.check(st["submap"].is_null(), "state: \"submap\": null");
-    t.check(st["workspaces"].as_array().map(|a| a.len()) == Some(9), "state: 9 воркспейсів");
+    t.check(st["workspaces"].as_array().map(|a| a.len()) == Some(9), "state: 9 workspaces");
     t.check(
         st["monitors"].as_array().map(|a| a.len()) == Some(t.mons.len()),
-        "state: стільки моніторів, скільки в системі",
+        "state: as many monitors as the system has",
     );
     let o = tmsg(&["state"]);
-    t.check(o.out.is_ascii(), "вивід state — лише ASCII (кирилиця екранована)");
-    // два порожні сховані воркспейси для тесту
+    t.check(o.out.is_ascii(), "state output is ASCII only (Cyrillic is escaped)");
+    // two empty hidden workspaces for the test
     let shown: Vec<usize> =
         st["monitors"].as_array().into_iter().flatten().filter_map(|m| m["ws"].as_u64()).map(|n| n as usize).collect();
     let empty: Vec<usize> = st["workspaces"]
@@ -1801,7 +1801,7 @@ fn custom_test(root: &Path, exe: &Path) {
         .filter(|n| !shown.contains(n))
         .collect();
     if empty.len() < 2 {
-        t.check(false, &format!("є два порожні сховані воркспейси для тесту (є {empty:?})"));
+        t.check(false, &format!("there are two empty hidden workspaces for the test (got {empty:?})"));
         stop_watch.store(true, Relaxed);
         let _ = watcher.join();
         let _ = tmsg(&["quit"]);
@@ -1810,37 +1810,37 @@ fn custom_test(root: &Path, exe: &Path) {
         return;
     }
     let (e1, e2) = (empty[0], empty[1]);
-    t.note(&format!("тестові воркспейси: {e1} (основний) і {e2} (без відступів)"));
-    // конфіг з нульовими відступами для e2 — заодно перевірка reload
+    t.note(&format!("test workspaces: {e1} (main) and {e2} (no gaps)"));
+    // config with zero gaps for e2 — also tests reload
     let main_cfg = fx.config("neon", Some(e2), "");
     reload(&mut t, &fx, &main_cfg, &format!("[gaps.workspace.{e2}]"));
     let cfg = parse(&main_cfg).unwrap_or(cfg);
-    // фокус на основний монітор (його воркспейс → фокус туди), тоді порожній e1 відкриється на ньому
+    // focus the primary monitor (its workspace → focus goes there), then the empty e1 opens on it
     if let Some(w0) = shown.first() {
         let _ = tmsg(&["workspace", &w0.to_string()]);
     }
     let o = tmsg(&["workspace", &e1.to_string()]);
-    t.check(o.code == Some(0) && o.out.trim() == "ok", &format!("tessel-msg workspace {e1} → «ok», код 0"));
+    t.check(o.code == Some(0) && o.out.trim() == "ok", &format!("tessel-msg workspace {e1} → `ok`, exit code 0"));
     let st = msg_state().unwrap_or_default();
     let mi = st["monitors"].as_array().into_iter().flatten().position(|m| m["ws"].as_u64() == Some(e1 as u64));
-    t.check(mi.is_some(), &format!("одразу після відповіді tessel-msg state показує ws {e1} на моніторі"));
+    t.check(mi.is_some(), &format!("right after the reply, tessel-msg state shows ws {e1} on a monitor"));
     let mi = mi.unwrap_or(0);
-    t.check(poll(1500, || read_dump(&dump).mon_ws.get(mi) == Some(&e1)), "дамп стану ядра теж бачить перемикання");
+    t.check(poll(1500, || read_dump(&dump).mon_ws.get(mi) == Some(&e1)), "the core's state dump sees the switch too");
     let mon = t.mons[mi].clone();
-    t.note(&format!("тестовий монітор: {} ({})", mi + 1, mon.device));
+    t.note(&format!("test monitor: {} ({})", mi + 1, mon.device));
     let hook_ws = out.join("hook_ws.txt");
     let want_line = format!("ev=workspace ws={e1} mon={}", mi + 1);
     t.check(
         poll(3000, || file_lines(&hook_ws).contains(&want_line)),
-        &format!("хук on_workspace записав «{want_line}» (TESSEL_EVENT / WS / MONITOR)"),
+        &format!("on_workspace hook wrote `{want_line}` (TESSEL_EVENT / WS / MONITOR)"),
     );
     let o = tmsg(&["fly-away"]);
     t.check(
         o.code == Some(1) && !o.err.trim().is_empty(),
-        &format!("невідома команда → код 1 і помилка в stderr (є {:?})", o.code),
+        &format!("unknown command → exit code 1 and an error on stderr (got {:?})", o.code),
     );
 
-    // підписка: дочірній tessel-msg subscribe workspace
+    // subscription: child process tessel-msg subscribe workspace
     let mut sub = std::process::Command::new(MSG_EXE.get().unwrap())
         .args(["subscribe", "workspace"])
         .stdin(std::process::Stdio::null())
@@ -1868,12 +1868,12 @@ fn custom_test(root: &Path, exe: &Path) {
             break;
         }
     }
-    t.check(!got.is_empty(), &format!("subscribe workspace: прийшла подія {got}"));
+    t.check(!got.is_empty(), &format!("subscribe workspace: got event {got}"));
     if let Some(mut s) = sub.take() {
         let _ = s.kill();
         let _ = s.wait();
     }
-    // бари можуть перестворитись після reload вище — порівнюємо кількість і місця, а не HWND
+    // bars may be recreated after the reload above — compare count and positions, not HWNDs
     let bar_rects = || {
         let mut v: Vec<(i32, i32, i32, i32)> =
             bar_windows().iter().filter_map(|h| win::window_rect(*h)).map(|r| (r.x, r.y, r.w, r.h)).collect();
@@ -1886,11 +1886,11 @@ fn custom_test(root: &Path, exe: &Path) {
     let bars1 = bar_rects();
     t.check(
         o.code == Some(0) && !bars1.is_empty() && bars1 == bars0,
-        "після kill підписника ядро відповідає, а бари оболонки ті самі й на місці",
+        "after the subscriber is killed the core responds, and the shell bars are the same and in place",
     );
 
-    // ================= 5. Вікна: smart_gaps, DWM, рамка-оверлей, master =================
-    t.section("5. Вікна: smart_gaps, DWM, рамка-оверлей, master");
+    // ================= 5. Windows: smart_gaps, DWM, overlay border, master =================
+    t.section("5. Windows: smart_gaps, DWM, overlay border, master");
     let tiled_on = |n: usize, h: isize| read_dump(&dump).ws_tiled.get(&n).is_some_and(|l| l.contains(&h));
     let floating_on = |n: usize, h: isize| read_dump(&dump).ws_floating.get(&n).is_some_and(|l| l.contains(&h));
     let frame = |h: isize| win::frame_rect(h).unwrap_or_default();
@@ -1901,28 +1901,28 @@ fn custom_test(root: &Path, exe: &Path) {
     let a = spawn_victim_titled(0, "TESSEL-E2E A");
     t.names.insert(a, 'A');
     victims.push(a);
-    t.check(poll(3000, || tiled_on(e1, a)), &format!("A на ws {e1} у тайлі"));
+    t.check(poll(3000, || tiled_on(e1, a)), &format!("A tiled on ws {e1}"));
     t.check(
         poll(2000, || frame(a).near(&tile_area(&mon, 0), 2)),
-        &format!("smart_gaps: одне вікно без відступів займає всю робочу область ({:?})", frame(a)),
+        &format!("smart_gaps: a single window without gaps fills the whole work area ({:?})", frame(a)),
     );
     let b = spawn_victim_titled(1, "TESSEL-E2E B");
     t.names.insert(b, 'B');
     victims.push(b);
-    t.check(poll(3000, || tiled_on(e1, b)), "B у тайлі поруч з A");
+    t.check(poll(3000, || tiled_on(e1, b)), "B tiled next to A");
     t.check(
         poll(2000, || {
             let (r, w) = (frame(a), tile_area(&mon, cfg.gaps.outer));
             (r.x - w.x).abs() <= 2 && (r.y - w.y).abs() <= 2
         }),
-        &format!("smart_gaps: з другим вікном відступ від краю повернувся ({} px)", mon.scale(cfg.gaps.outer)),
+        &format!("smart_gaps: with a second window the edge gap is back ({} px)", mon.scale(cfg.gaps.outer)),
     );
     let c = spawn_victim_titled(2, "TESSEL-E2E C");
     t.names.insert(c, 'C');
     victims.push(c);
-    t.check(poll(3000, || tiled_on(e1, c)), "C у тайлі");
-    t.check(poll(1500, || t.no_overlap(&[a, b, c])), "A, B, C не накладаються");
-    t.snap(&format!("ws {e1}: A, B, C (dwindle, рамка-оверлей)"));
+    t.check(poll(3000, || tiled_on(e1, c)), "C tiled");
+    t.check(poll(1500, || t.no_overlap(&[a, b, c])), "A, B, C do not overlap");
+    t.snap(&format!("ws {e1}: A, B, C (dwindle, overlay border)"));
 
     // tessel-msg windows / focused / focus-window
     let o = tmsg(&["--compact", "windows"]);
@@ -1930,65 +1930,65 @@ fn custom_test(root: &Path, exe: &Path) {
     let ea = wl.as_array().into_iter().flatten().find(|w| w["hwnd"].as_i64() == Some(a as i64)).cloned().unwrap_or_default();
     t.check(
         ea["ws"].as_u64() == Some(e1 as u64) && ea["title"] == "TESSEL-E2E A",
-        &format!("tessel-msg windows: A з ws {e1} і заголовком «TESSEL-E2E A»"),
+        &format!("tessel-msg windows: A with ws {e1} and title `TESSEL-E2E A`"),
     );
     let o = tmsg(&["focus-window", &a.to_string()]);
-    t.check(o.code == Some(0) && poll(1500, || win::foreground() == a), "tessel-msg focus-window <hwnd A> → A у фокусі");
+    t.check(o.code == Some(0) && poll(1500, || win::foreground() == a), "tessel-msg focus-window <hwnd A> → A focused");
     let o = tmsg(&["--compact", "focused"]);
     let fv: serde_json::Value = serde_json::from_str(o.out.trim()).unwrap_or_default();
-    t.check(fv["hwnd"].as_i64() == Some(win::foreground() as i64), "tessel-msg focused → hwnd вікна на передньому плані");
+    t.check(fv["hwnd"].as_i64() == Some(win::foreground() as i64), "tessel-msg focused → hwnd of the foreground window");
 
-    // [decor]: кути і темний заголовок
+    // [decor]: corners and dark title bar
     t.check(
         poll(1500, || dwm_attr(a, DWMWA_DARK) == Some(1)),
-        "[decor] dark_title: DWMWA_USE_IMMERSIVE_DARK_MODE (20) = 1 у A",
+        "[decor] dark_title: DWMWA_USE_IMMERSIVE_DARK_MODE (20) = 1 on A",
     );
     match dwm_attr(a, DWMWA_CORNERS) {
-        Some(v) => t.check(v == 1, &format!("[decor] corners = \"square\": DWMWA_WINDOW_CORNER_PREFERENCE (33) = 1 у A (є {v})")),
+        Some(v) => t.check(v == 1, &format!("[decor] corners = \"square\": DWMWA_WINDOW_CORNER_PREFERENCE (33) = 1 on A (got {v})")),
         None => {
             let j = tessel::journal::Journal::read().unwrap_or_default();
             t.check(
                 j.decor.get(&a).and_then(|x| x.corners).is_some(),
-                "[decor] corners: атрибут 33 не читається — у журналі є оригінал кутів A (ядро їх змінило)",
+                "[decor] corners: attribute 33 cannot be read — the journal holds A's original corners (the core changed them)",
             );
         }
     }
-    t.check(dwm_attr(pre, DWMWA_DARK) == Some(1), "[decor] діє й на вікно, відкрите до старту (P)");
+    t.check(dwm_attr(pre, DWMWA_DARK) == Some(1), "[decor] also applies to the window opened before the start (P)");
 
-    // рамка-оверлей
+    // overlay border
     let bw = ((3.0 * mon.dpi as f32 / 96.0).round() as i32).max(1);
     poll(2000, || find_visible("TesselBorder").is_some());
     let ov = find_any("TesselBorder");
-    t.check(ov.is_some_and(win::visible), "[decor.border] mode = \"overlay\": видиме вікно TesselBorder");
+    t.check(ov.is_some_and(win::visible), "[decor.border] mode = \"overlay\": visible TesselBorder window");
     let ov = ov.unwrap_or(0);
-    t.check(ov != 0 && win::pid(ov) == child.id(), "вікно рамки належить процесу ядра");
+    t.check(ov != 0 && win::pid(ov) == child.id(), "the border window belongs to the core process");
     let ex = win::ex_style(ov);
     t.check(
         ov != 0 && ex.contains(WS_EX_TRANSPARENT) && ex.contains(WS_EX_LAYERED) && ex.contains(WS_EX_NOACTIVATE),
-        "рамка пропускає мишу і не бере фокус (WS_EX_TRANSPARENT | LAYERED | NOACTIVATE)",
+        "the border lets the mouse through and does not take focus (WS_EX_TRANSPARENT | LAYERED | NOACTIVATE)",
     );
     let ov_on = |h: isize| win::visible(ov) && win::window_rect(ov).is_some_and(|r| r.near(&expand(frame(h), bw), 1));
     t.check(
         poll(1500, || ov_on(a)),
-        &format!("рамка = рамка A, розширена на {bw} px ({:?} / {:?})", win::window_rect(ov), frame(a)),
+        &format!("border = A's frame expanded by {bw} px ({:?} / {:?})", win::window_rect(ov), frame(a)),
     );
-    t.shot_rect("overlay.png", expand(frame(a), 40), "Рамка-оверлей навколо A");
+    t.shot_rect("overlay.png", expand(frame(a), 40), "Overlay border around A");
     let _ = tmsg(&["focus-window", &b.to_string()]);
-    t.check(poll(1500, || ov_on(b)), "фокус на B — рамка перейшла на B");
+    t.check(poll(1500, || ov_on(b)), "focus on B — the border moved to B");
     let _ = tmsg(&["fullscreen"]);
-    t.check(poll(1500, || !win::visible(ov)), "B на весь екран — рамку сховано");
+    t.check(poll(1500, || !win::visible(ov)), "B fullscreen — the border is hidden");
     let _ = tmsg(&["fullscreen"]);
-    t.check(poll(2000, || ov_on(b)), "B назад у тайл — рамка знову навколо B");
+    t.check(poll(2000, || ov_on(b)), "B back to tiled — the border is around B again");
 
     // master
     let _ = tmsg(&["focus-window", &a.to_string()]);
     std::thread::sleep(Duration::from_millis(400));
     let dw: Vec<(isize, Rect)> = [a, b, c].iter().map(|h| (*h, frame(*h))).collect();
     let o = tmsg(&["layout", "master"]);
-    t.check(o.code == Some(0), "tessel-msg layout master → код 0");
+    t.check(o.code == Some(0), "tessel-msg layout master → exit code 0");
     t.check(
         poll(1500, || dump_value(&dump)["ws"][e1 - 1]["layout"] == "master"),
-        &format!("дамп: ws {e1} має layout = \"master\""),
+        &format!("dump: ws {e1} has layout = \"master\""),
     );
     let expect = |ratio: f32| -> Vec<(isize, Rect)> {
         let leaves = read_dump(&dump).ws_tiled.get(&e1).cloned().unwrap_or_default();
@@ -2006,30 +2006,30 @@ fn custom_test(root: &Path, exe: &Path) {
     let r0 = cfg.layout.master_ratio;
     t.check(
         poll(2500, || fits(&expect(r0))),
-        &format!("master: головне вікно — {r0} області з боку {:?}, решта стосом поруч", cfg.layout.master_side),
+        &format!("master: the master window takes {r0} of the area on the {:?} side, the rest stacked next to it", cfg.layout.master_side),
     );
     let ex0 = expect(r0);
     if ex0.len() == 3 {
         let (s1, s2) = (frame(ex0[1].0), frame(ex0[2].0));
         t.check(
             (s1.h - s2.h).abs() <= 2 && (s1.w - s2.w).abs() <= 2 && t.no_overlap(&[a, b, c]),
-            "master: стос порівну, без накладань",
+            "master: the stack is split evenly, no overlaps",
         );
     }
     t.snap(&format!("ws {e1}: layout master"));
     let _ = tmsg(&["master-ratio", "0.3"]);
-    t.check(poll(2500, || fits(&expect(0.3))), "master-ratio 0.3 → головне вікно 30%");
+    t.check(poll(2500, || fits(&expect(0.3))), "master-ratio 0.3 → master window 30%");
     let _ = tmsg(&["master-ratio", "+0.1"]);
     t.check(poll(2500, || fits(&expect(0.4))), "master-ratio +0.1 → 40%");
     let _ = tmsg(&["layout", "toggle"]);
     t.check(
         poll(2500, || dw.iter().all(|(h, r)| frame(*h).near(r, 2)))
             && dump_value(&dump)["ws"][e1 - 1]["layout"] == "dwindle",
-        "layout toggle → dwindle з тими самими прямокутниками, що були",
+        "layout toggle → dwindle with the same rectangles as before",
     );
 
-    // ================= 6. Підмапа =================
-    t.section("6. Підмапа resize (Alt+R)");
+    // ================= 6. Submap =================
+    t.section("6. Submap resize (Alt+R)");
     let lw = [a, b, c].into_iter().min_by_key(|h| frame(*h).x).unwrap();
     let _ = tmsg(&["focus-window", &lw.to_string()]);
     poll(1500, || win::foreground() == lw);
@@ -2045,18 +2045,18 @@ fn custom_test(root: &Path, exe: &Path) {
         tap_key('l');
         std::thread::sleep(Duration::from_millis(150));
     }
-    t.check(poll(1500, || frame(lw).w > w0 + 10), &format!("l у підмапі: ліве вікно ширшає ({w0} → {})", frame(lw).w));
-    t.check(CHARS.load(Relaxed) == c0, "l у підмапі не дійшла до вікна (жодного WM_CHAR)");
+    t.check(poll(1500, || frame(lw).w > w0 + 10), &format!("l in the submap: the left window grows wider ({w0} → {})", frame(lw).w));
+    t.check(CHARS.load(Relaxed) == c0, "l in the submap did not reach the window (no WM_CHAR)");
     tap_vk(0x1B);
     t.check(
         poll(1500, || msg_state().is_some_and(|s| s["submap"].is_null())),
-        "Esc → вихід з підмапи (submap = null)",
+        "Esc → leaves the submap (submap = null)",
     );
     tap_key('l');
-    t.check(poll(1500, || CHARS.load(Relaxed) > c0), "після Esc l знову йде програмі (вікно отримало WM_CHAR)");
+    t.check(poll(1500, || CHARS.load(Relaxed) > c0), "after Esc, l goes to the app again (the window got WM_CHAR)");
 
-    // ================= 7. on_focus: серія перемикань — один запуск =================
-    t.section("7. on_focus із затримкою (focus_debounce_ms = 300)");
+    // ================= 7. on_focus: a burst of switches — a single run =================
+    t.section("7. on_focus with debounce (focus_debounce_ms = 300)");
     let ipc = tessel::ipc::Conn::connect().map(std::sync::Arc::new);
     if let Some(cn) = &ipc {
         let rc = cn.clone();
@@ -2067,7 +2067,7 @@ fn custom_test(root: &Path, exe: &Path) {
             cn.write_line(&serde_json::json!({"t": "command", "cmd": cmd}).to_string());
         }
     };
-    t.check(ipc.is_some(), "сирий IPC-клієнт під'єднався до каналу ядра");
+    t.check(ipc.is_some(), "a raw IPC client connected to the core's pipe");
     let _ = tmsg(&["focus-window", &lw.to_string()]);
     std::thread::sleep(Duration::from_millis(900));
     let hook_focus = out.join("hook_focus.txt");
@@ -2079,21 +2079,21 @@ fn custom_test(root: &Path, exe: &Path) {
     std::thread::sleep(Duration::from_millis(1400));
     let fl = file_lines(&hook_focus);
     let fg = win::foreground();
-    // 10 команд, перша «right», остання «left» — фокус знову на лівому вікні
+    // 10 commands, the first `right`, the last `left` — focus ends up on the left window again
     t.check(
         fl.len() == 1 && fl[0] == lw.to_string(),
         &format!(
-            "10 швидких перемикань фокусу → {} запуск(ів) on_focus з HWND останнього вікна ({fl:?}, очікувалось {lw}, на передньому плані {fg})",
+            "10 rapid focus switches → {} on_focus run(s) with the HWND of the last window ({fl:?}, expected {lw}, foreground {fg})",
             fl.len()
         ),
     );
 
-    // ================= 8. Правила =================
-    t.section("8. Правила [[rules]]: regex, float + size + center, прозорість");
+    // ================= 8. Rules =================
+    t.section("8. [[rules]]: regex, float + size + center, opacity");
     let fw = spawn_victim_titled(5, "TESSEL-E2E FLOAT");
     t.names.insert(fw, 'F');
     victims.push(fw);
-    t.check(poll(3000, || floating_on(e1, fw)), "re:^TESSEL-E2E FLOAT$ → вікно плаваюче");
+    t.check(poll(3000, || floating_on(e1, fw)), "re:^TESSEL-E2E FLOAT$ → window is floating");
     let want = {
         let area = tile_area(&mon, cfg.gaps.outer);
         let (ew, eh) = (mon.scale(400), mon.scale(300));
@@ -2106,43 +2106,43 @@ fn custom_test(root: &Path, exe: &Path) {
     let fw2 = spawn_victim_titled(6, "TESSEL-E2E FLOAT 2");
     t.names.insert(fw2, 'G');
     victims.push(fw2);
-    t.check(poll(3000, || tiled_on(e1, fw2)), "«TESSEL-E2E FLOAT 2» не збігається з ^…$ — тайлиться");
+    t.check(poll(3000, || tiled_on(e1, fw2)), "`TESSEL-E2E FLOAT 2` does not match ^…$ — it is tiled");
     win::close(fw2);
     poll(2000, || !win::exists(fw2));
     let op = spawn_victim_titled(7, "TESSEL-E2E OPAQ");
     t.names.insert(op, 'O');
     victims.push(op);
-    t.check(poll(3000, || floating_on(e1, op)), "правило OPAQ: вікно плаваюче");
+    t.check(poll(3000, || floating_on(e1, op)), "OPAQ rule: window is floating");
     let _ = tmsg(&["focus-window", &lw.to_string()]);
     t.check(
         poll(2000, || matches!(win::layered_alpha(op), Some(127..=128))),
-        &format!("opacity_inactive = 0.5 → альфа ≈ 128 без фокусу (є {:?})", win::layered_alpha(op)),
+        &format!("opacity_inactive = 0.5 → alpha ≈ 128 when unfocused (got {:?})", win::layered_alpha(op)),
     );
-    t.check(matches!(win::layered_alpha(lw), None | Some(255)), "вікно у фокусі непрозоре");
+    t.check(matches!(win::layered_alpha(lw), None | Some(255)), "focused window is opaque");
     let other = [a, b, c].into_iter().find(|h| *h != lw).unwrap();
     let ina = cfg.effects.inactive_alpha();
     t.check(
         poll(1500, || win::layered_alpha(other) == Some(ina) || (ina == 255 && win::layered_alpha(other).is_none())),
-        &format!("вікно без правила — альфа {ina} з [effects] (є {:?})", win::layered_alpha(other)),
+        &format!("window without a rule — alpha {ina} from [effects] (got {:?})", win::layered_alpha(other)),
     );
-    t.snap("Правила: F (400x300 по центру), O (прозорість 0,5)");
+    t.snap("Rules: F (400x300 centered), O (opacity 0.5)");
     for h in [fw, op] {
         win::close(h);
     }
     poll(2000, || !win::exists(fw) && !win::exists(op));
 
-    // ================= 9. Відступи воркспейсу і анімація slide =================
-    t.section(&format!("9. [gaps.workspace.{e2}] = 0 і [decor.animations] workspace = slide"));
+    // ================= 9. Per-workspace gaps and the slide animation =================
+    t.section(&format!("9. [gaps.workspace.{e2}] = 0 and [decor.animations] workspace = slide"));
     for h in [b, c] {
         let _ = tmsg(&["focus-window", &h.to_string()]);
         std::thread::sleep(Duration::from_millis(250));
         let _ = tmsg(&["move-to-workspace", &e2.to_string()]);
         std::thread::sleep(Duration::from_millis(250));
     }
-    t.check(poll(2000, || tiled_on(e2, b) && tiled_on(e2, c)), &format!("B і C перенесено на ws {e2}"));
+    t.check(poll(2000, || tiled_on(e2, b) && tiled_on(e2, c)), &format!("B and C moved to ws {e2}"));
     t.check(
         poll(2000, || frame(a).near(&tile_area(&mon, 0), 2)),
-        "A лишилось саме — знову на всю робочу область (smart_gaps)",
+        "A is alone again — fills the whole work area again (smart_gaps)",
     );
     let _ = tmsg(&["workspace", &e2.to_string()]);
     let touch = || {
@@ -2156,10 +2156,10 @@ fn custom_test(root: &Path, exe: &Path) {
     };
     t.check(
         poll(2500, touch),
-        &format!("ws {e2}: B і C впритул одне до одного і до країв робочої області ({:?}, {:?})", frame(b), frame(c)),
+        &format!("ws {e2}: B and C flush against each other and the work area edges ({:?}, {:?})", frame(b), frame(c)),
     );
     t.snap(&format!("ws {e2}: inner = 0, outer = 0"));
-    // назад на e1: A заїжджає збоку і стає рівно в ціль
+    // back to e1: A slides in from the side and lands exactly on its target
     let fin_want = tile_area(&mon, 0);
     let mut seen: Vec<Rect> = vec![];
     ipc_cmd(&format!("workspace {e1}"));
@@ -2178,28 +2178,28 @@ fn custom_test(root: &Path, exe: &Path) {
     let dist = (mon.rect.w as f32 * 0.2) as i32;
     let shifted: Vec<i32> = seen.iter().map(|r| r.x - fin.x).filter(|d| d.abs() > 10).collect();
     let max_d = shifted.iter().map(|d| d.abs()).max().unwrap_or(0);
-    println!("  ..   slide: {} кадрів, зсуви {:?}", seen.len(), shifted);
+    println!("  ..   slide: {} frames, offsets {:?}", seen.len(), shifted);
     t.check(
         shifted.len() >= 2 && shifted.iter().all(|d| d.signum() == sign) && max_d <= dist + 4,
         &format!(
-            "slide: A заїжджає з {} боку ({} кадрів зі зсувом, найбільший {max_d} ≤ {dist} px)",
-            if sign < 0 { "лівого" } else { "правого" },
+            "slide: A slides in from the {} side ({} frames with an offset, largest {max_d} ≤ {dist} px)",
+            if sign < 0 { "left" } else { "right" },
             shifted.len()
         ),
     );
     t.check(
         fin.near(&fin_want, 1) && dump_target(&dump, a).is_some_and(|r| r.near(&fin, 1)),
-        &format!("slide закінчується рівно в цілі розкладки ({fin:?})"),
+        &format!("slide ends exactly at the layout target ({fin:?})"),
     );
-    t.check(poll(1000, || matches!(win::layered_alpha(a), None | Some(255))), "після анімації A (у фокусі) непрозоре");
+    t.check(poll(1000, || matches!(win::layered_alpha(a), None | Some(255))), "after the animation A (focused) is opaque");
     let hl = file_lines(&hook_ws);
     t.check(
         hl.contains(&format!("ev=workspace ws={e2} mon={}", mi + 1)) && hl.contains(&format!("ev=workspace ws={e1} mon={}", mi + 1)),
-        "on_workspace спрацьовує на кожне перемикання",
+        "on_workspace fires on every switch",
     );
 
-    // ================= 10. Лаунчер =================
-    t.section("10. Лаунчер: запис, префікс, вкладка-теки, вкладка-скрипт");
+    // ================= 10. Launcher =================
+    t.section("10. Launcher: entry, prefix, folders tab, script tab");
     let _ = tmsg(&["focus-window", &a.to_string()]);
     std::thread::sleep(Duration::from_millis(400));
     let open_launcher = || {
@@ -2209,19 +2209,19 @@ fn custom_test(root: &Path, exe: &Path) {
         std::thread::sleep(Duration::from_millis(500));
         ok
     };
-    t.check(open_launcher(), "Alt+Space відкриває лаунчер");
-    std::thread::sleep(Duration::from_millis(1000)); // каталог програм
+    t.check(open_launcher(), "Alt+Space opens the launcher");
+    std::thread::sleep(Duration::from_millis(1000)); // app catalog
     type_text("tesselzapys");
     std::thread::sleep(Duration::from_millis(700));
     if let Some(r) = launcher_window().and_then(win::frame_rect) {
-        t.shot_rect("launcher_entry.png", r, "Лаунчер, власний запис «Tesselzapys E2E»");
+        t.shot_rect("launcher_entry.png", r, "Launcher, custom entry `Tesselzapys E2E`");
     }
     tap_vk(0x0D);
-    t.check(poll(2000, || launcher_window().is_none()), "Enter на записі закриває лаунчер");
+    t.check(poll(2000, || launcher_window().is_none()), "Enter on the entry closes the launcher");
     let entry = out.join("entry.txt");
     t.check(
         poll(4000, || file_lines(&entry).first().is_some_and(|l| l == "entry-ok")),
-        "[[launcher.entry]] виконав exec + args (entry.txt)",
+        "[[launcher.entry]] ran exec + args (entry.txt)",
     );
 
     open_launcher();
@@ -2231,15 +2231,15 @@ fn custom_test(root: &Path, exe: &Path) {
     let pf = out.join("prefix.txt");
     t.check(
         poll(4000, || file_lines(&pf).first().is_some_and(|l| l == "hello42")),
-        "[[launcher.prefix]] «e2ep hello42» → exec, де {q} = hello42",
+        "[[launcher.prefix]] `e2ep hello42` → exec with {q} = hello42",
     );
-    t.check(poll(1500, || launcher_window().is_none()), "після префікса лаунчер закрито");
+    t.check(poll(1500, || launcher_window().is_none()), "launcher closed after the prefix");
 
     open_launcher();
     chord(&[LCTRL], '2');
     std::thread::sleep(Duration::from_millis(1200));
     if let Some(r) = launcher_window().and_then(win::frame_rect) {
-        t.shot_rect("launcher_dirs.png", r, "Вкладка-теки «E2E теки» (Ctrl+2)");
+        t.shot_rect("launcher_dirs.png", r, "Folders tab \"E2E dirs\" (Ctrl+2)");
     }
     type_text("two");
     std::thread::sleep(Duration::from_millis(700));
@@ -2247,14 +2247,14 @@ fn custom_test(root: &Path, exe: &Path) {
     std::thread::sleep(Duration::from_millis(500));
     let want_dir = out.join("dirs").join("e2e-two").display().to_string().to_lowercase();
     let got = clipboard_text().replace('/', "\\").to_lowercase();
-    t.check(got == want_dir, &format!("вкладка dirs: «two» + Shift+Enter → у буфері шлях підтеки ({got})"));
+    t.check(got == want_dir, &format!("dirs tab: `two` + Shift+Enter → subfolder path in the clipboard ({got})"));
     launcher_closed();
 
     open_launcher();
     chord(&[LCTRL], '3');
     std::thread::sleep(Duration::from_millis(1500));
     if let Some(r) = launcher_window().and_then(win::frame_rect) {
-        t.shot_rect("launcher_script.png", r, "Вкладка-скрипт «E2E скрипт» (Ctrl+3)");
+        t.shot_rect("launcher_script.png", r, "Script tab \"E2E script\" (Ctrl+3)");
     }
     type_text("alpha");
     std::thread::sleep(Duration::from_millis(500));
@@ -2262,9 +2262,9 @@ fn custom_test(root: &Path, exe: &Path) {
     let sf = out.join("script.txt");
     t.check(
         poll(5000, || file_lines(&sf).first().is_some_and(|l| l == "retv=1 sel=alpha-e2e")),
-        "вкладка-скрипт: Enter на «alpha-e2e» перезапускає скрипт з TESSEL_RETV=1 і TESSEL_SELECTION",
+        "script tab: Enter on `alpha-e2e` reruns the script with TESSEL_RETV=1 and TESSEL_SELECTION",
     );
-    t.check(poll(2000, || launcher_window().is_none()), "порожній вивід скрипту закриває лаунчер");
+    t.check(poll(2000, || launcher_window().is_none()), "empty script output closes the launcher");
     launcher_closed();
 
     // ================= 11. tessel-dmenu =================
@@ -2273,7 +2273,7 @@ fn custom_test(root: &Path, exe: &Path) {
         let mut c = std::process::Command::new(&dmenu_exe);
         c.args(["-p", "e2e", "--utf8"]).env("TESSEL_CONFIG", &fx.cfg);
         let Some(p) = Proc::spawn(c, Some("alpha\nbeta\ngamma\n")) else {
-            return (Out { code: None, out: String::new(), err: "не запустився".into() }, false);
+            return (Out { code: None, out: String::new(), err: "failed to start".into() }, false);
         };
         let shown = poll(5000, || find_visible("TesselDmenu").is_some());
         if let Some(h) = find_visible("TesselDmenu") {
@@ -2291,21 +2291,21 @@ fn custom_test(root: &Path, exe: &Path) {
         std::thread::sleep(Duration::from_millis(500));
         tap_vk(0x0D);
     });
-    t.check(shown, "з'явилось вікно TesselDmenu");
+    t.check(shown, "TesselDmenu window appeared");
     t.check(
         o.code == Some(0) && o.out.trim() == "beta",
-        &format!("«alpha beta gamma» | tessel-dmenu, «bet» + Enter → stdout «{}», код {:?}", o.out.trim(), o.code),
+        &format!("`alpha beta gamma` | tessel-dmenu, `bet` + Enter → stdout `{}`, exit code {:?}", o.out.trim(), o.code),
     );
     let (o, _) = dmenu(&|| tap_vk(0x1B));
     t.check(
         o.code == Some(1) && o.out.trim().is_empty(),
-        &format!("Esc → код 1 і порожній stdout (код {:?})", o.code),
+        &format!("Esc → exit code 1 and empty stdout (exit code {:?})", o.code),
     );
-    t.check(poll(1500, || find_visible("TesselDmenu").is_none()), "вікно dmenu зникло");
+    t.check(poll(1500, || find_visible("TesselDmenu").is_none()), "dmenu window is gone");
 
-    // ================= 12. Бар =================
-    t.section("12. Бар: знизу, лише на основному моніторі, модулі text і custom");
-    reload(&mut t, &fx, &fx.config("neon", Some(e2), &fx.bar_extra()), "бар знизу");
+    // ================= 12. Bar =================
+    t.section("12. Bar: at the bottom, primary monitor only, text and custom modules");
+    reload(&mut t, &fx, &fx.config("neon", Some(e2), &fx.bar_extra()), "bar at the bottom");
     let pm = t.mons[0].clone();
     let p_bar_h = (40.0 * pm.dpi as f32 / 96.0).round() as i32;
     let bottom_ok = || {
@@ -2316,56 +2316,56 @@ fn custom_test(root: &Path, exe: &Path) {
     };
     t.check(
         poll(8000, bottom_ok),
-        &format!("monitors = \"primary\" + position = \"bottom\": один бар, унизу основного монітора (барів: {})", bar_windows().len()),
+        &format!("monitors = \"primary\" + position = \"bottom\": one bar, at the bottom of the primary monitor (bars: {})", bar_windows().len()),
     );
     t.check(
         poll(3000, || {
             let w = work_area(&pm);
             w.bottom() <= pm.rect.bottom() - p_bar_h + 1 && w.y <= pm.rect.y + 1
         }),
-        &format!("робоча область основного монітора звужена знизу, а не зверху ({:?})", work_area(&pm)),
+        &format!("the primary monitor's work area shrinks from the bottom, not the top ({:?})", work_area(&pm)),
     );
     for (i, m) in t.mons.clone().iter().enumerate().skip(1) {
         t.check(
             poll(2000, || work_area(m).y <= m.rect.y + 1),
-            &format!("монітор {}: без бару — робоча область від самого верху", i + 1),
+            &format!("monitor {}: no bar — the work area starts at the very top", i + 1),
         );
     }
     if let Some(r) = bar_windows().first().and_then(|h| win::window_rect(*h)) {
-        t.shot_rect("bar_bottom.png", Rect::new(r.x, r.y - 8, r.w, r.h + 8), "Бар знизу (модулі E2E, custom/e2e, workspaces)");
+        t.shot_rect("bar_bottom.png", Rect::new(r.x, r.y - 8, r.w, r.h + 8), "Bar at the bottom (E2E modules, custom/e2e, workspaces)");
         let cf = out.join("custom.txt");
         poll(6000, || !file_lines(&cf).is_empty());
         let n0 = file_lines(&cf).len();
         std::thread::sleep(Duration::from_secs(3));
         let n1 = file_lines(&cf).len();
-        t.check(n1 >= n0 + 2, &format!("custom/e2e з interval = 1: за 3 с ще {} запусків (треба ≥ 2)", n1.saturating_sub(n0)));
+        t.check(n1 >= n0 + 2, &format!("custom/e2e with interval = 1: {} more runs in 3 s (need ≥ 2)", n1.saturating_sub(n0)));
         let sb = pm.dpi as f32 / 96.0;
         click(r.x + ((8.0 + 10.0 + 10.0) * sb) as i32, r.y + r.h / 2);
         let cl = out.join("click.txt");
         t.check(
             poll(3000, || file_lines(&cl).first().is_some_and(|l| l == "clicked")),
-            "клік по модулю text#e2e → дія «shell …» виконалась",
+            "click on module text#e2e → action `shell …` ran",
         );
         win::set_cursor(pm.rect.x + pm.rect.w / 2, pm.rect.y + pm.rect.h / 2);
     } else {
-        t.check(false, "бар знизу знайдено");
+        t.check(false, "bottom bar found");
     }
 
-    // ================= 13. Тема nord =================
-    t.section("13. Тема nord (скріншоти для перевірки на око)");
+    // ================= 13. nord theme =================
+    t.section("13. nord theme (screenshots for a visual check)");
     reload(&mut t, &fx, &fx.config("nord", Some(e2), ""), "theme = nord");
     t.check(
         poll(8000, || bar_windows().len() == t.mons.len() && work_area(&pm).y >= pm.rect.y + p_bar_h - 1),
-        "без [bar] з тесту — бари знову зверху на всіх моніторах",
+        "without the test's [bar] — bars are back at the top on all monitors",
     );
     std::thread::sleep(Duration::from_millis(1500));
-    t.shot_rect("nord_bar.png", Rect::new(pm.rect.x, pm.rect.y, pm.rect.w, p_bar_h + 8), "Бар, тема nord");
+    t.shot_rect("nord_bar.png", Rect::new(pm.rect.x, pm.rect.y, pm.rect.w, p_bar_h + 8), "Bar, nord theme");
     let _ = tmsg(&["focus-window", &a.to_string()]);
     std::thread::sleep(Duration::from_millis(300));
     if open_launcher() {
         std::thread::sleep(Duration::from_millis(600));
         if let Some(r) = launcher_window().and_then(win::frame_rect) {
-            t.shot_rect("nord_launcher.png", r, "Лаунчер, тема nord");
+            t.shot_rect("nord_launcher.png", r, "Launcher, nord theme");
         }
     }
     launcher_closed();
@@ -2373,41 +2373,41 @@ fn custom_test(root: &Path, exe: &Path) {
     poll(1000, || find_visible("TesselOsd").is_some());
     std::thread::sleep(Duration::from_millis(150));
     match find_visible("TesselOsd").and_then(win::window_rect) {
-        Some(r) => t.shot_rect("nord_osd.png", expand(r, 24), "Підказка воркспейсів (OSD), тема nord"),
-        None => t.note("OSD не встигли зловити — скріншот пропущено"),
+        Some(r) => t.shot_rect("nord_osd.png", expand(r, 24), "Workspace OSD, nord theme"),
+        None => t.note("did not catch the OSD in time — screenshot skipped"),
     }
     let _ = tmsg(&["workspace", &e1.to_string()]);
 
-    // ================= 14. Неіснуюча тема і зламаний бар =================
-    t.section("14. Неіснуюча тема і зламаний бар");
+    // ================= 14. Missing theme and a broken bar =================
+    t.section("14. Missing theme and a broken bar");
     reload(&mut t, &fx, &fx.config("nope", Some(e2), ""), "theme = nope");
     std::thread::sleep(Duration::from_millis(3000));
     t.check(
         msg_state().is_some() && bar_windows().len() == t.mons.len(),
-        "theme = \"nope\": ядро відповідає, бари на місці",
+        "theme = \"nope\": the core responds, bars in place",
     );
     t.note(&format!(
-        "довідково (не перевірка): у tessel.log {} згадка про тему «nope»",
-        if log_tail("tessel.log").contains("nope") { "є" } else { "немає" }
+        "for reference (not a check): tessel.log {} a mention of theme `nope`",
+        if log_tail("tessel.log").contains("nope") { "has" } else { "has no" }
     ));
     let bars_n = bar_windows().len();
     let broken = "\n[bar.module.cpu]\ncolor = 5\n\n[style.bar]\nheight = \"x\"\n";
-    reload(&mut t, &fx, &fx.config("neon", Some(e2), broken), "зламаний бар");
+    reload(&mut t, &fx, &fx.config("neon", Some(e2), broken), "broken bar");
     std::thread::sleep(Duration::from_millis(3500));
     t.check(
         bars_n > 0 && bar_windows().len() == bars_n,
-        "зламані [bar.module.cpu] color = 5 і [style.bar] height = \"x\": оболонка жива, бари на місці",
+        "broken [bar.module.cpu] color = 5 and [style.bar] height = \"x\": the shell is alive, bars in place",
     );
-    t.check(msg_state().is_some(), "ядро після зламаного бару відповідає");
+    t.check(msg_state().is_some(), "the core responds after the broken bar");
     t.note(&format!(
-        "довідково: у tessel-shell.log {} попередження про height",
-        if log_tail("tessel-shell.log").contains("height") { "є" } else { "немає" }
+        "for reference: tessel-shell.log {} a warning about height",
+        if log_tail("tessel-shell.log").contains("height") { "has" } else { "has no" }
     ));
     let mt = std::fs::metadata(&once).and_then(|m| m.modified()).ok();
-    t.check(once_mtime.is_some() && mt == once_mtime, "exec_once не запускався повторно після reload (mtime once.txt той самий)");
+    t.check(once_mtime.is_some() && mt == once_mtime, "exec_once did not run again after reload (once.txt mtime unchanged)");
 
-    // ================= 15. Вихід і відновлення =================
-    t.section("15. Вихід: усе повернулось");
+    // ================= 15. Exit and restore =================
+    t.section("15. Exit: everything is restored");
     let quit = {
         let mut c = std::process::Command::new(MSG_EXE.get().unwrap());
         c.arg("quit");
@@ -2417,47 +2417,47 @@ fn custom_test(root: &Path, exe: &Path) {
     if let Some(q) = quit {
         let _ = q.finish(Duration::from_secs(6));
     }
-    t.check(exited, "tessel-msg quit → ядро завершилось");
-    t.check(poll(4000, || bar_windows().is_empty()), "бари зникли");
-    t.check(find_any("TesselBorder").is_none_or(|h| !win::visible(h)), "рамки-оверлею немає");
+    t.check(exited, "tessel-msg quit → the core exited");
+    t.check(poll(4000, || bar_windows().is_empty()), "bars are gone");
+    t.check(find_any("TesselBorder").is_none_or(|h| !win::visible(h)), "no overlay border");
     let alive: Vec<isize> = victims.iter().copied().filter(|h| win::exists(*h)).collect();
-    t.check(alive.iter().all(|h| win::cloaked(*h) == 0), "усі тестові вікна видимі");
-    t.check(alive.iter().all(|h| win::layered_alpha(*h).is_none()), "прозорість (WS_EX_LAYERED) знято з усіх тестових вікон");
+    t.check(alive.iter().all(|h| win::cloaked(*h) == 0), "all test windows visible");
+    t.check(alive.iter().all(|h| win::layered_alpha(*h).is_none()), "transparency (WS_EX_LAYERED) removed from all test windows");
     t.check(
         dwm_attr(pre, DWMWA_DARK) == pre_dark && dwm_attr(pre, DWMWA_CORNERS) == pre_corners,
         &format!(
-            "P: атрибути DWM як до старту (20 = {:?}, 33 = {:?})",
+            "P: DWM attributes as before the start (20 = {:?}, 33 = {:?})",
             dwm_attr(pre, DWMWA_DARK),
             dwm_attr(pre, DWMWA_CORNERS)
         ),
     );
     t.check(
         dwm_attr(a, DWMWA_DARK) == pre_dark && dwm_attr(a, DWMWA_CORNERS) == pre_corners,
-        "A: темний заголовок і кути повернулись до системних",
+        "A: dark title bar and corners are back to the system defaults",
     );
     let j = tessel::journal::Journal::read();
     let jd = j
         .as_ref()
         .map(|j| format!("clean {}, decor {}, faded {}, cloaked {}", j.clean, j.decor.len(), j.faded.len(), j.cloaked.len()))
-        .unwrap_or_else(|| "журналу немає".into());
+        .unwrap_or_else(|| "no journal".into());
     t.check(
         j.as_ref().is_some_and(|j| j.clean && j.decor.is_empty() && j.faded.is_empty() && j.cloaked.is_empty()),
-        &format!("журнал чистий: clean, без decor / faded / cloaked ({jd})"),
+        &format!("journal is clean: clean, no decor / faded / cloaked ({jd})"),
     );
     t.check(
         poll(4000, || t.mons.iter().map(work_area).collect::<Vec<_>>() == work_before),
-        "робоча область моніторів повернулась як була",
+        "monitors' work area restored to what it was",
     );
     stop_watch.store(true, Relaxed);
     let _ = watcher.join();
     let seen = seen_consoles.lock().unwrap().clone();
-    t.check(seen.is_empty(), &format!("за весь тест не з'явилось жодного вікна консолі {seen:?}"));
+    t.check(seen.is_empty(), &format!("not a single console window appeared during the whole test {seen:?}"));
     custom_finish(t, &mut child, &victims, t0);
 }
 
 
-/// `--look <тема>`: запустити Tessel з темою і зняти бар, лаунчер, OSD і вікна з рамкою (~20 с).
-/// Теми беруться з config/themes репозиторію (копіюються в out/look/themes), тож правки видно одразу.
+/// `--look <theme>`: start Tessel with a theme and capture the bar, launcher, OSD and bordered windows (~20 s).
+/// Themes are taken from the repo's config/themes (copied to out/look/themes), so edits show up immediately.
 fn look_test(root: &Path, exe: &Path, theme: &str) {
     let out = root.join("out").join("look");
     let _ = std::fs::remove_dir_all(&out);
@@ -2470,12 +2470,12 @@ fn look_test(root: &Path, exe: &Path, theme: &str) {
     let cfg = out.join("config.toml");
     let def = root.join("config").join("default.toml");
     std::fs::write(&cfg, format!("include = [{}]\ntheme = {}\n", lit(&def.display().to_string()), lit(theme))).unwrap();
-    println!("Скріншоти теми «{theme}»: ~20 с. НЕ ЧІПАЙ клавіатуру і мишу.");
+    println!("Theme `{theme}` screenshots: ~20 s. DO NOT touch the keyboard or mouse.");
     std::thread::sleep(Duration::from_secs(2));
     let mut t = T {
         out: out.clone(),
         dump: out.join("state.json"),
-        report: format!("# Тема «{theme}»\n"),
+        report: format!("# Theme `{theme}`\n"),
         step: 0,
         fails: 0,
         mons: monitors::enumerate(),
@@ -2483,17 +2483,17 @@ fn look_test(root: &Path, exe: &Path, theme: &str) {
     };
     let mut child = std::process::Command::new(exe).env("TESSEL_CONFIG", &cfg).spawn().expect("tessel.exe");
     let up = poll(8000, || find_tessel_events().is_some()) && poll(8000, || !bar_windows().is_empty());
-    t.check(up, "tessel запустився, бар є");
+    t.check(up, "tessel started, bar is present");
     let a = spawn_victim_titled(0, "TESSEL-E2E A");
     let b = spawn_victim_titled(1, "TESSEL-E2E B");
     std::thread::sleep(Duration::from_millis(2500));
     let pm = t.mons[0].clone();
     let bh = (48.0 * pm.dpi as f32 / 96.0).round() as i32;
-    t.shot_rect("screen.png", pm.rect, "Основний монітор");
-    t.shot_rect("bar_left.png", Rect::new(pm.rect.x, pm.rect.y, pm.rect.w / 2, bh), "Бар, ліва половина");
-    t.shot_rect("bar_right.png", Rect::new(pm.rect.x + pm.rect.w / 2, pm.rect.y, pm.rect.w / 2, bh), "Бар, права половина");
+    t.shot_rect("screen.png", pm.rect, "Primary monitor");
+    t.shot_rect("bar_left.png", Rect::new(pm.rect.x, pm.rect.y, pm.rect.w / 2, bh), "Bar, left half");
+    t.shot_rect("bar_right.png", Rect::new(pm.rect.x + pm.rect.w / 2, pm.rect.y, pm.rect.w / 2, bh), "Bar, right half");
     for (i, m) in t.mons.clone().iter().enumerate().skip(1) {
-        t.shot_rect(&format!("bar_m{}.png", i + 1), Rect::new(m.rect.x, m.rect.y, m.rect.w, bh), "Бар на іншому моніторі");
+        t.shot_rect(&format!("bar_m{}.png", i + 1), Rect::new(m.rect.x, m.rect.y, m.rect.w, bh), "Bar on another monitor");
     }
     launcher_closed();
     chord(&[LALT], ' ');
@@ -2502,17 +2502,17 @@ fn look_test(root: &Path, exe: &Path, theme: &str) {
     type_text("no");
     std::thread::sleep(Duration::from_millis(600));
     if let Some(r) = launcher_window().and_then(win::frame_rect) {
-        t.shot_rect("launcher.png", expand(r, 16), "Лаунчер");
+        t.shot_rect("launcher.png", expand(r, 16), "Launcher");
     }
     chord_vk(&[LCTRL, LSHIFT], 0x25);
     std::thread::sleep(Duration::from_millis(300));
     if let Some(r) = launcher_window().and_then(win::frame_rect) {
-        t.shot_rect("launcher_select.png", Rect::new(r.x, r.y, r.w, r.h.min(120)), "Лаунчер: виділення");
+        t.shot_rect("launcher_select.png", Rect::new(r.x, r.y, r.w, r.h.min(120)), "Launcher: selection");
     }
     chord(&[LCTRL, LSHIFT], '\t');
     std::thread::sleep(Duration::from_millis(900));
     if let Some(r) = launcher_window().and_then(win::frame_rect) {
-        t.shot_rect("launcher_start.png", expand(r, 16), "Лаунчер: Start");
+        t.shot_rect("launcher_start.png", expand(r, 16), "Launcher: Start");
     }
     tap_vk(0x1B);
     std::thread::sleep(Duration::from_millis(400));
@@ -2521,11 +2521,11 @@ fn look_test(root: &Path, exe: &Path, theme: &str) {
     std::thread::sleep(Duration::from_millis(120));
     match find_visible("TesselOsd").and_then(win::window_rect) {
         Some(r) => t.shot_rect("osd.png", expand(r, 24), "OSD"),
-        None => t.note("OSD не встигли зловити"),
+        None => t.note("did not catch the OSD in time"),
     }
     let _ = tmsg(&["workspace", "1"]);
     std::thread::sleep(Duration::from_millis(800));
-    t.shot_rect("screen_after.png", pm.rect, "Основний монітор після повернення");
+    t.shot_rect("screen_after.png", pm.rect, "Primary monitor after restore");
     release_all();
     for h in [a, b] {
         if win::exists(h) {
@@ -2537,5 +2537,5 @@ fn look_test(root: &Path, exe: &Path, theme: &str) {
         let _ = child.kill();
     }
     std::fs::write(out.join("report.md"), &t.report).unwrap();
-    println!("Готово: {} помилок. Скріншоти: {}", t.fails, out.display());
+    println!("Done: {} failures. Screenshots: {}", t.fails, out.display());
 }

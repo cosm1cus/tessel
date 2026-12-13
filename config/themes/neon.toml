@@ -1,77 +1,77 @@
-# Tessel — тема «neon» (типова). Цей файл збігається з вбудованою темою до біта
-# і водночас є довідкою: тут виписано КОЖЕН токен.
+# Tessel: the "neon" theme (default). This file matches the built-in theme bit for bit
+# and doubles as a reference: EVERY token is spelled out here.
 #
-# Як зробити свою тему: скопіюйте цей файл як themes\моя.toml, змініть що треба
-# і напишіть у config.toml:  theme = "моя"
-# Файл можна скоротити до кількох рядків — усе, чого немає, береться з «neon»
-# (або з теми, вказаної в extends). Повна довідка: docs/customization/theme.md.
+# To make your own theme: copy this file to themes\mine.toml, change what you need
+# and put this in config.toml:  theme = "mine"
+# The file can be trimmed down to a few lines: anything missing is taken from "neon"
+# (or from the theme named in extends). Full reference: docs/customization/theme.md.
 #
-# Кольори записуються так:
-#   "#7fe9ff"         — RGB;   "#7fe9ff80" — RGB + альфа (hex);  "#7fe9ff@0.5" — RGB + альфа (число)
-#   "accent"          — інший токен цієї теми;   "accent@0.5" — токен з прозорістю
+# Colors are written like this:
+#   "#7fe9ff"         RGB;   "#7fe9ff80" RGB + alpha (hex);  "#7fe9ff@0.5" RGB + alpha (number)
+#   "accent"          another token of this theme;   "accent@0.5" a token with transparency
 #
-# Якщо змінити цей файл, Tessel підхопить зміни (оболонка — за ~2 с, ядро — Alt+Shift+R).
-# Щоб повернути оригінал — просто видаліть файл: він з'явиться знову при наступному запуску.
+# When you edit this file, Tessel picks up the changes (the shell within ~2 s, the core on Alt+Shift+R).
+# To get the original back, just delete the file: it reappears on the next start.
 
 name = "neon"
-# Від якої теми успадковуватись. Тема без extends успадковує "neon";
-# "none" — лише вбудовані значення.
+# The theme to inherit from. A theme without extends inherits "neon";
+# "none" means built-in values only.
 # extends = "neon"
 
 [colors]
-# Фони панелей (бар, лаунчер, док, підказки)
-bg = "#05070d@0.92"           # основний фон
-bg2 = "#0c101c@0.94"          # фон другого рівня: картки, підказки, плитки
-# Лінії: рамки й роздільники
-line = "#96beff@0.18"         # тонкі роздільники
-line2 = "#96beff@0.32"        # рамки панелей
-# Текст
-ink = "#e3eaf6"               # основний текст
-ink_dim = "#8592ab"           # другорядний текст
-ink_faint = "#465169"         # ледь помітний текст, порожні елементи
-# Акценти
-accent = "#7fe9ff"            # «лід»: фокус, активний воркспейс, рамка вікна
-accent2 = "#4f7dff"           # «електрик»: другий акцент
-accent3 = "#9b6bff"           # фіолетовий: третій акцент, початок градієнтів
-# Стани
-warn = "#ffb547"              # бурштиновий: попередження (батарея, навантаження)
-crit = "#ff3d9a"              # маджента: критичне
-# Базові
+# Panel backgrounds (bar, launcher, dock, tooltips)
+bg = "#05070d@0.92"           # main background
+bg2 = "#0c101c@0.94"          # second-level background: cards, tooltips, tiles
+# Lines: borders and separators
+line = "#96beff@0.18"         # thin separators
+line2 = "#96beff@0.32"        # panel borders
+# Text
+ink = "#e3eaf6"               # primary text
+ink_dim = "#8592ab"           # secondary text
+ink_faint = "#465169"         # faint text, empty items
+# Accents
+accent = "#7fe9ff"            # "ice": focus, active workspace, window border
+accent2 = "#4f7dff"           # "electric": second accent
+accent3 = "#9b6bff"           # violet: third accent, start of gradients
+# States
+warn = "#ffb547"              # amber: warnings (battery, load)
+crit = "#ff3d9a"              # magenta: critical
+# Basics
 white = "#ffffff"
 black = "#000000"
-# Градієнт фону великих панелей (лаунчер): згори → донизу
+# Background gradient of large panels (launcher): top → bottom
 panel_top = "#0c101c@0.99"
 panel_bottom = "#05070d@0.99"
 
 [gradients]
-# Градієнт — список кольорів (рівномірно) або [[позиція 0…1, колір], …].
-# У стилях компонентів на нього посилаються як "grad:назва".
-# «Хромований» текст (логотип, заголовки).
+# A gradient is a list of colors (evenly spaced) or [[position 0…1, color], …].
+# Component styles refer to it as "grad:name".
+# "Chrome" text (logo, headings).
 chrome = [[0.0, "#ffffff"], [0.34, "#d9e1ee"], [0.5, "#7d889e"], [0.66, "#eef3fa"], [1.0, "#a5b0c4"]]
-# Акцентна лінія (знизу панелей): з прозорого фіолетового через електрик і лід у білий.
+# Accent line (at the bottom of panels): from transparent violet through electric and ice to white.
 accent = [[0.0, "accent3@0"], [0.3, "accent3"], [0.6, "accent2"], [0.85, "accent"], [1.0, "white@0.8"]]
 
 [fonts]
-# Токени шрифтів: { family, size (px при 100%), weight (100…900), italic }.
-# Geist, Geist Mono і Michroma вбудовані в Tessel; решта — встановлені в систему.
+# Font tokens: { family, size (px at 100%), weight (100…900), italic }.
+# Geist, Geist Mono and Michroma are bundled with Tessel; the rest must be installed on the system.
 sans = { family = "Geist", size = 13, weight = 500 }
 mono = { family = "Geist Mono", size = 11, weight = 500 }
 display = { family = "Michroma", size = 10, weight = 400 }
 icons = { family = "Segoe Fluent Icons", size = 14, weight = 400 }
 
 [sizes]
-# Числові токени, px при 100%.
-radius = 0                    # заокруглення кутів
-cut = 14                      # «зрізаний» кут панелей
-line = 1                      # товщина ліній
-gap = 8                       # типовий відступ
+# Numeric tokens, px at 100%.
+radius = 0                    # corner rounding
+cut = 14                      # "cut" (chamfered) panel corner
+line = 1                      # line thickness
+gap = 8                       # default gap
 
 # ---------------------------------------------------------------------------
-# Секції компонентів. У «neon» усі значення типові, тому тут вони лише для прикладу
-# (закоментовані). Розкоментуйте й змініть — або перевизначте в config.toml через
-# [style.osd], [style.dock]… (вони накладаються поверх теми).
+# Component sections. In "neon" all values are the defaults, so they are here only as an example
+# (commented out). Uncomment and change them, or override them in config.toml with
+# [style.osd], [style.dock]… (those are applied on top of the theme).
 #
-# [osd]                        # підказка воркспейсів по центру екрана (малює ядро, GDI)
+# [osd]                        # workspace OSD in the centre of the screen (drawn by the core, GDI)
 # bg = "#18181c"
 # current_bg = "#409cff"
 # current_fg = "#ffffff"

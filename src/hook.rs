@@ -1,13 +1,13 @@
-//! Хук клавіатури WH_KEYBOARD_LL (тести 5, 6, 6b).
+//! WH_KEYBOARD_LL keyboard hook (tests 5, 6, 6b).
 //!
-//! Правила, підтверджені експериментами:
-//! - модифікатор — лише ЛІВИЙ Alt (AltGr = LCtrl+RAlt не чіпаємо);
-//! - клавіші за скан-кодом, тож розкладка не важлива;
-//! - у момент спрацювання одразу шлемо маску vkE8 (down+up) — це глушить меню програм
-//!   і перемикання мови Alt+Shift; справжнє відпускання Alt НІКОЛИ не ковтаємо;
-//! - колбек нічого не чекає: команда йде в канал, рішення — за мікросекунди;
-//! - стан модифікаторів читаємо з GetAsyncKeyState, а не відстежуємо самі,
-//!   щоб «залиплий» Alt після Win+L/UAC не перетворив звичайні літери на команди.
+//! Rules confirmed by experiments:
+//! - the modifier is the LEFT Alt only (AltGr = LCtrl+RAlt is left alone);
+//! - keys are matched by scan code, so the keyboard layout does not matter;
+//! - on a match we immediately send the vkE8 mask (down+up): this suppresses app menus
+//!   and the Alt+Shift language switch; the real Alt release is NEVER swallowed;
+//! - the callback never waits: the command goes into a channel, the decision takes microseconds;
+//! - modifier state is read from GetAsyncKeyState instead of being tracked by us,
+//!   so a "stuck" Alt after Win+L/UAC cannot turn ordinary letters into commands.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -27,15 +27,15 @@ use crate::win::INPUT_TAG;
 pub type Bindings = HashMap<(Mods, Key), Command>;
 
 static BINDINGS: RwLock<Option<Arc<Bindings>>> = RwLock::new(None);
-/// Усі підмапи з конфігу (`[keys.submap.<назва>]`).
+/// All submaps from the config (`[keys.submap.<name>]`).
 static SUBMAPS: RwLock<Option<HashMap<String, Arc<Bindings>>>> = RwLock::new(None);
-/// Активна підмапа: поки вона є, спрацьовують лише її клавіші.
+/// Active submap: while it is set, only its keys fire.
 static SUBMAP: RwLock<Option<(String, Arc<Bindings>)>> = RwLock::new(None);
-/// Пауза: працюють лише команди pause і quit.
+/// Pause: only the pause and quit commands work.
 pub static PAUSED: AtomicBool = AtomicBool::new(false);
-/// Повноекранна гра на передньому плані: пропускаємо все.
+/// Fullscreen game in the foreground: let everything through.
 pub static GAME: AtomicBool = AtomicBool::new(false);
-/// GetTickCount64 останнього виклику колбека (для перевірки, чи хук живий).
+/// GetTickCount64 of the last callback invocation (to check whether the hook is alive).
 pub static LAST_CALL: AtomicU64 = AtomicU64::new(0);
 static THREAD: AtomicU32 = AtomicU32::new(0);
 
@@ -44,7 +44,7 @@ const LLKHF_EXTENDED: u32 = 0x01;
 const VK_MASK: u16 = 0xE8;
 
 thread_local! {
-    /// Клавіші, чиє натискання ми з'їли: їхнє відпускання теж з'їдаємо.
+    /// Keys whose press we swallowed: their release is swallowed too.
     static SWALLOWED: RefCell<HashSet<Key>> = RefCell::new(HashSet::new());
 }
 
@@ -52,7 +52,7 @@ pub fn set_bindings(b: Bindings) {
     *BINDINGS.write().unwrap() = Some(Arc::new(b));
 }
 
-/// Нові підмапи з конфігу. Якщо активна підмапа зникла — виходимо з неї.
+/// New submaps from the config. If the active submap is gone, exit it.
 pub fn set_submaps(m: HashMap<String, Bindings>) {
     let m: HashMap<String, Arc<Bindings>> = m.into_iter().map(|(k, v)| (k, Arc::new(v))).collect();
     if let Ok(mut cur) = SUBMAP.write()
@@ -60,21 +60,21 @@ pub fn set_submaps(m: HashMap<String, Bindings>) {
     {
         match m.get(&name) {
             Some(b) => *cur = Some((name, b.clone())),
-            None => crate::log::info(format!("підмапа «{name}» зникла з конфігу — вихід")),
+            None => crate::log::info(format!("submap \"{name}\" is gone from the config, exiting")),
         }
     }
     *SUBMAPS.write().unwrap() = Some(m);
 }
 
-/// Увійти в підмапу (`Some(назва)`) або вийти (`None`).
-/// Повертає Ok(true), якщо активна підмапа змінилась.
+/// Enter a submap (`Some(name)`) or exit it (`None`).
+/// Returns Ok(true) if the active submap changed.
 pub fn enter_submap(name: Option<&str>) -> Result<bool, String> {
     let next = match name {
         None => None,
         Some(n) => {
             let all = SUBMAPS.read().unwrap();
             let b =
-                all.as_ref().and_then(|m| m.get(n)).ok_or_else(|| format!("немає підмапи «{n}» у [keys.submap]"))?;
+                all.as_ref().and_then(|m| m.get(n)).ok_or_else(|| format!("no submap \"{n}\" in [keys.submap]"))?;
             Some((n.to_string(), b.clone()))
         }
     };
@@ -86,13 +86,13 @@ pub fn enter_submap(name: Option<&str>) -> Result<bool, String> {
         return Ok(false);
     }
     match &new {
-        Some(n) => crate::log::info(format!("підмапа «{n}»: увімкнено (Esc — вихід)")),
-        None => crate::log::info(format!("підмапа «{}»: вихід", old.unwrap_or_default())),
+        Some(n) => crate::log::info(format!("submap \"{n}\": entered (Esc to exit)")),
+        None => crate::log::info(format!("submap \"{}\": exited", old.unwrap_or_default())),
     }
     Ok(true)
 }
 
-/// Назва активної підмапи.
+/// Name of the active submap.
 pub fn active_submap() -> Option<String> {
     SUBMAP.read().ok().and_then(|s| s.as_ref().map(|(n, _)| n.clone()))
 }
@@ -140,8 +140,8 @@ fn send_mask() {
 
 const SCAN_ESC: u32 = 0x01;
 
-/// Рішення в активній підмапі: лише її клавіші; Esc без модифікаторів — вихід, якщо не перевизначений.
-/// Усе інше — None (клавіша йде програмі як зазвичай).
+/// Decision inside an active submap: only its keys; Esc without modifiers exits unless rebound.
+/// Everything else is None (the key goes to the app as usual).
 fn decide_submap(sub: &Bindings, key: Key, mods: Mods) -> Option<Command> {
     match sub.get(&(mods, key)) {
         Some(c) => Some(c.clone()),
@@ -152,12 +152,12 @@ fn decide_submap(sub: &Bindings, key: Key, mods: Mods) -> Option<Command> {
     }
 }
 
-/// Рішення для однієї події: Some(команда) — з'їсти й виконати.
+/// Decision for a single event: Some(command) means swallow it and run the command.
 fn decide(key: Key, mods: Mods) -> Option<Command> {
     let blocked = PAUSED.load(Ordering::Relaxed) || GAME.load(Ordering::Relaxed);
     if let Some(sub) = SUBMAP.read().ok()?.as_ref().map(|(_, b)| b.clone()) {
         let cmd = decide_submap(&sub, key, mods)?;
-        // у грі й на паузі клавіші підмапи (і Esc) ідуть програмі
+        // in game mode and on pause, submap keys (and Esc) go to the app
         return (!blocked || matches!(cmd, Command::Pause | Command::Quit)).then_some(cmd);
     }
     if !mods.alt {
@@ -195,8 +195,8 @@ unsafe extern "system" fn hook_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESUL
         let mods = current_mods();
         if let Some(cmd) = decide(key, mods) {
             send_mask();
-            // автоповтор (клавішу тримають): повторюємо лише фокус і зміну розміру,
-            // інакше затиснуте Alt+2 перемикало б воркспейс кілька разів
+            // autorepeat (the key is held): repeat only focus and resize,
+            // otherwise holding Alt+2 would switch the workspace several times
             let repeat = SWALLOWED.with(|s| !s.borrow_mut().insert(key));
             if !repeat || matches!(cmd, Command::Focus(_) | Command::Resize(_)) {
                 send(Msg::Command(cmd));
@@ -219,7 +219,7 @@ fn install() -> Option<HHOOK> {
     }
 }
 
-/// Запускає потік хука. Повертається одразу.
+/// Starts the hook thread. Returns immediately.
 pub fn start() {
     std::thread::Builder::new()
         .name("keyboard".into())
@@ -228,17 +228,17 @@ pub fn start() {
             THREAD.store(GetCurrentThreadId(), Ordering::SeqCst);
             let mut hook = install();
             LAST_CALL.store(GetTickCount64(), Ordering::Relaxed);
-            crate::log::info("хук клавіатури встановлено");
+            crate::log::info("keyboard hook installed");
             let mut msg = MSG::default();
             while GetMessageW(&mut msg, None, 0, 0).as_bool() {
                 if msg.hwnd.is_invalid() && msg.message == WM_REHOOK {
-                    // спершу новий, потім зняти старий — без проміжку
+                    // install the new one first, then remove the old one: no gap
                     let new = install();
                     if let Some(old) = hook {
                         let _ = UnhookWindowsHookEx(old);
                     }
                     hook = new;
-                    crate::log::warn("хук клавіатури перевстановлено");
+                    crate::log::warn("keyboard hook reinstalled");
                     continue;
                 }
                 let _ = TranslateMessage(&msg);
@@ -248,10 +248,10 @@ pub fn start() {
                 let _ = UnhookWindowsHookEx(h);
             }
         })
-        .expect("потік клавіатури");
+        .expect("keyboard thread");
 }
 
-/// Перевстановити хук (якщо Windows тихо зняла його через таймаут).
+/// Reinstall the hook (if Windows silently removed it after a timeout).
 pub fn reinstall() {
     let tid = THREAD.load(Ordering::SeqCst);
     if tid != 0 {
@@ -270,7 +270,7 @@ pub fn stop() {
     }
 }
 
-/// Мілісекунди від останнього виклику колбека.
+/// Milliseconds since the last callback invocation.
 pub fn since_last_call_ms() -> u64 {
     unsafe { GetTickCount64() }.saturating_sub(LAST_CALL.load(Ordering::Relaxed))
 }
@@ -292,16 +292,16 @@ mod tests {
         assert_eq!(decide_submap(&b, h, none), Some(Command::Resize(Dir::Left)));
         let (sh, _) = parse_combo("shift+h").unwrap();
         assert_eq!(decide_submap(&b, h, sh), Some(Command::Move(Dir::Left)));
-        // Esc без модифікаторів — вихід; з Alt — пропустити
+        // Esc without modifiers exits; with Alt it is passed through
         let (_, esc) = parse_combo("esc").unwrap();
         assert_eq!(decide_submap(&b, esc, none), Some(Command::Submap(None)));
         let (alt, _) = parse_combo("alt+esc").unwrap();
         assert_eq!(decide_submap(&b, esc, alt), None);
-        // незв'язані клавіші й глобальні Alt-комбінації проходять далі
+        // unbound keys and global Alt combos pass through
         let (_, j) = parse_combo("j").unwrap();
         assert_eq!(decide_submap(&b, j, none), None);
         assert_eq!(decide_submap(&b, h, alt), None);
-        // Esc можна перевизначити
+        // Esc can be rebound
         let b = sub(&[("esc", "workspace 1")]);
         assert_eq!(decide_submap(&b, esc, none), Some(Command::Workspace(1)));
     }
@@ -315,7 +315,7 @@ mod tests {
         assert_eq!(enter_submap(Some("resize")), Ok(true));
         assert_eq!(enter_submap(Some("resize")), Ok(false));
         assert_eq!(active_submap().as_deref(), Some("resize"));
-        // перечитаний конфіг без цієї підмапи — вихід
+        // a reloaded config without this submap: exit
         set_submaps(HashMap::new());
         assert_eq!(active_submap(), None);
         set_submaps(m);

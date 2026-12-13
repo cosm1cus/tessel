@@ -1,9 +1,9 @@
-//! dmenu-режим лаунчера: рядки зі stdin → вибір → stdout (як `wofi --dmenu`).
+//! Launcher dmenu mode: lines from stdin → pick → stdout (like `wofi --dmenu`).
 //!
-//! `tessel-dmenu` (src/bin/dmenu.rs) — консольна програма: читає рядки зі stdin, показує
-//! окреме вікно в стилі лаунчера (свій клас вікна, тож живе поруч із tessel-shell), друкує
-//! вибраний рядок (або його номер з `-i`, або введений текст з `--allow-custom`).
-//! Код виходу: 0 — вибрано, 1 — Esc / нічого, 2 — помилка. Ядро Tessel для цього не потрібне.
+//! `tessel-dmenu` (src/bin/dmenu.rs) is a console program: it reads lines from stdin, shows
+//! a separate launcher-style window (its own window class, so it coexists with tessel-shell), and prints
+//! the selected line (or its index with `-i`, or the typed text with `--allow-custom`).
+//! Exit code: 0 — selected, 1 — Esc / nothing, 2 — error. The Tessel core is not required.
 
 use std::cell::RefCell;
 use std::io::{IsTerminal, Read, Write};
@@ -24,22 +24,22 @@ use crate::win;
 const T_CARET: usize = 7;
 const T_FADE: usize = 8;
 
-pub const USAGE: &str = "tessel-dmenu — вибір рядка зі stdin у вікні лаунчера Tessel
+pub const USAGE: &str = "tessel-dmenu — pick a line from stdin in the Tessel launcher window
 
-  \"a`nb`nc\" | tessel-dmenu -p \"Вибери\"
+  \"a`nb`nc\" | tessel-dmenu -p \"Pick\"
 
-Параметри:
-  -p, --prompt ТЕКСТ       символ / текст перед рядком вводу
-  -l, --lines N            скільки рядків видно (типово — як у лаунчері, 8)
-      --placeholder ТЕКСТ  підказка в порожньому рядку вводу
-  -i, --index              друкувати номер рядка (з 0), а не сам рядок
-      --allow-custom       дозволити свій текст: Ctrl+Enter або Enter без збігів
-      --utf8               завжди писати UTF-8 (типово — кодова сторінка консолі)
-  -h, --help               ця довідка
+Options:
+  -p, --prompt TEXT        symbol / text in front of the input line
+  -l, --lines N            number of visible lines (default — same as the launcher, 8)
+      --placeholder TEXT   hint shown in the empty input line
+  -i, --index              print the line index (from 0) instead of the line itself
+      --allow-custom       allow custom text: Ctrl+Enter, or Enter with no matches
+      --utf8               always write UTF-8 (default — the console code page)
+  -h, --help               this help
 
-Код виходу: 0 — вибрано, 1 — скасовано (Esc), 2 — помилка.";
+Exit code: 0 — selected, 1 — cancelled (Esc), 2 — error.";
 
-/// Параметри командного рядка.
+/// Command-line options.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Opts {
     pub prompt: String,
@@ -65,27 +65,27 @@ pub fn parse_args(args: &[String]) -> Result<Opts, String> {
                 return Ok(v);
             }
             *i += 1;
-            args.get(*i).cloned().ok_or_else(|| format!("{name}: потрібне значення"))
+            args.get(*i).cloned().ok_or_else(|| format!("{name}: value required"))
         };
         match name {
             "-p" | "--prompt" => o.prompt = value(&mut i)?,
             "-l" | "--lines" => {
                 let v = value(&mut i)?;
-                o.lines = Some(v.trim().parse::<usize>().ok().filter(|n| (1..=40).contains(n)).ok_or(format!("{name}: потрібне число 1…40, а не «{v}»"))?);
+                o.lines = Some(v.trim().parse::<usize>().ok().filter(|n| (1..=40).contains(n)).ok_or(format!("{name}: expected a number 1…40, got \"{v}\""))?);
             }
             "--placeholder" => o.placeholder = value(&mut i)?,
             "-i" | "--index" => o.index = true,
             "--allow-custom" | "--custom" => o.allow_custom = true,
             "--utf8" => o.utf8 = true,
             "-h" | "--help" | "/?" => o.help = true,
-            _ => return Err(format!("невідомий параметр «{a}»")),
+            _ => return Err(format!("unknown option \"{a}\"")),
         }
         i += 1;
     }
     Ok(o)
 }
 
-/// Номери рядків, що підходять під запит: найкращі першими, при рівності — як у вводі.
+/// Indices of lines matching the query: best first, ties in input order.
 pub fn filter(q: &str, items: &[String]) -> Vec<usize> {
     let q = q.trim();
     if q.is_empty() {
@@ -101,7 +101,7 @@ pub fn filter(q: &str, items: &[String]) -> Vec<usize> {
     v.into_iter().map(|(_, i)| i).collect()
 }
 
-/// Чим закінчився вибір.
+/// How the selection ended.
 #[derive(Debug, Clone, PartialEq)]
 enum Outcome {
     Item(usize),
@@ -116,7 +116,7 @@ struct Dmenu {
     items: Vec<String>,
     shown: Vec<usize>,
     query: String,
-    /// Курсор і виділення в рядку вводу.
+    /// Cursor and selection in the input line.
     edit: super::textedit::Edit,
     pending_surrogate: Option<u16>,
     sel: usize,
@@ -274,7 +274,7 @@ impl Dmenu {
             }
             WM_ACTIVATE => {
                 if (wp.0 & 0xffff) as u32 == WA_INACTIVE {
-                    // клік повз вікно — як Esc (але лише якщо вікно вже було активним)
+                    // click outside the window — same as Esc (but only if the window was already active)
                     if self.active {
                         self.finish(Outcome::Cancel);
                     }
@@ -325,15 +325,15 @@ impl Dmenu {
         let prompt = if self.opts.prompt.is_empty() { st.prompt.clone() } else { self.opts.prompt.clone() };
         let counter = format!("{}/{}", self.shown.len(), self.items.len());
         let footer = if self.opts.allow_custom {
-            "↑↓  вибір     ↵  вибрати     Ctrl+↵  свій текст     Esc  скасувати"
+            "↑↓  move     ↵  select     Ctrl+↵  custom text     Esc  cancel"
         } else {
-            "↑↓  вибір     ↵  вибрати     Esc  скасувати"
+            "↑↓  move     ↵  select     Esc  cancel"
         };
         let rows: Vec<(usize, usize)> = self.shown.iter().copied().enumerate().skip(self.top).take(lk.rows).collect();
         let mut hits = vec![];
         let (items, query, caret, sel, top) = (&self.items, &self.query, self.caret, self.sel, self.top);
         let (cursor, selection) = (self.edit.cur, self.edit.selection());
-        let empty = if self.opts.allow_custom && !query.trim().is_empty() { "нічого не знайдено — Enter надішле введений текст" } else { "нічого не знайдено" };
+        let empty = if self.opts.allow_custom && !query.trim().is_empty() { "no matches — Enter sends the typed text" } else { "no matches" };
         surf.present_alpha(&self.g, self.hwnd, x, y, self.alpha, |c| {
             let wf = w as f32;
             let chrome = Chrome {
@@ -367,14 +367,14 @@ impl Dmenu {
     }
 }
 
-/// Монітор під вікном на передньому плані (термінал, з якого запустили), інакше — головний.
+/// Monitor under the foreground window (the terminal it was launched from), otherwise the primary monitor.
 fn pick_monitor() -> Option<MonitorInfo> {
     let all = monitors::enumerate();
     let (cx, cy) = win::window_rect(win::foreground()).map(|r| r.center()).unwrap_or_else(win::cursor_pos);
     all.iter().find(|m| cx >= m.rect.x && cx < m.rect.right() && cy >= m.rect.y && cy < m.rect.bottom()).cloned().or_else(|| all.first().cloned())
 }
 
-/// Рядки зі stdin (UTF-8 або кодова сторінка консолі); порожні пропускаються.
+/// Lines from stdin (UTF-8 or the console code page); empty lines are skipped.
 fn read_stdin() -> Vec<String> {
     let mut stdin = std::io::stdin();
     if stdin.is_terminal() {
@@ -382,13 +382,13 @@ fn read_stdin() -> Vec<String> {
     }
     let mut buf = vec![];
     let _ = stdin.read_to_end(&mut buf);
-    // без консолі — OEM (CP_OEMCP = 1)
+    // no console — OEM (CP_OEMCP = 1)
     let cp = unsafe { GetConsoleCP() };
     let text = super::launcher::decode_cp(&buf, if cp == 0 { 1 } else { cp });
     text.lines().map(|l| l.trim_end_matches('\r').to_string()).filter(|l| !l.trim().is_empty()).collect()
 }
 
-/// Текст → байти в кодовій сторінці `cp` (для консолі не в UTF-8).
+/// Text → bytes in code page `cp` (for a non-UTF-8 console).
 fn encode_cp(s: &str, cp: u32) -> Vec<u8> {
     let w: Vec<u16> = s.encode_utf16().collect();
     if w.is_empty() {
@@ -409,7 +409,7 @@ fn encode_cp(s: &str, cp: u32) -> Vec<u8> {
 fn print_line(s: &str, utf8: bool) {
     let mut out = std::io::stdout();
     if out.is_terminal() {
-        // у консоль Rust пише через WriteConsoleW — кодування не важливе
+        // Rust writes to the console via WriteConsoleW — encoding doesn't matter
         let _ = writeln!(out, "{s}");
         return;
     }
@@ -420,7 +420,7 @@ fn print_line(s: &str, utf8: bool) {
     let _ = out.flush();
 }
 
-/// Точка входу tessel-dmenu. Повертає код виходу.
+/// tessel-dmenu entry point. Returns the exit code.
 pub fn run() -> i32 {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let opts = match parse_args(&args) {
@@ -442,22 +442,22 @@ pub fn run() -> i32 {
         let _ = windows::Win32::UI::HiDpi::SetProcessDpiAwarenessContext(windows::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
     }
-    // тема й стиль — з конфігу Tessel, як у лаунчера
+    // theme and style come from the Tessel config, same as the launcher
     let (cfg, _) = super::launcher_cfg::read_config();
     let _ = crate::theme::apply(&cfg);
     let g = match Gfx::new() {
         Ok(g) => g,
         Err(e) => {
-            eprintln!("tessel-dmenu: графіка: {e}");
+            eprintln!("tessel-dmenu: graphics: {e}");
             return 2;
         }
     };
     let Some(mon) = pick_monitor() else {
-        eprintln!("tessel-dmenu: немає моніторів");
+        eprintln!("tessel-dmenu: no monitors");
         return 2;
     };
     let Some(hwnd) = gfx::create_layered(w!("TesselDmenu"), "Tessel — dmenu", Some(dmenu_proc), true, false) else {
-        eprintln!("tessel-dmenu: вікно не створилось");
+        eprintln!("tessel-dmenu: failed to create the window");
         return 2;
     };
     let (st, _) = LauncherStyle::current();
@@ -529,11 +529,11 @@ mod tests {
 
     #[test]
     fn parses_args() {
-        let o = parse_args(&args(&["-p", "Вибери:", "--lines=5", "-i", "--allow-custom", "--placeholder", "щось"])).unwrap();
-        assert_eq!(o.prompt, "Вибери:");
+        let o = parse_args(&args(&["-p", "Pick:", "--lines=5", "-i", "--allow-custom", "--placeholder", "something"])).unwrap();
+        assert_eq!(o.prompt, "Pick:");
         assert_eq!(o.lines, Some(5));
         assert!(o.index && o.allow_custom && !o.utf8 && !o.help);
-        assert_eq!(o.placeholder, "щось");
+        assert_eq!(o.placeholder, "something");
         assert_eq!(parse_args(&args(&["--prompt=x"])).unwrap().prompt, "x");
         assert!(parse_args(&args(&["-l", "0"])).is_err());
         assert!(parse_args(&args(&["-l"])).is_err());
@@ -548,7 +548,7 @@ mod tests {
         assert_eq!(filter("", &items), vec![0, 1, 2, 3]);
         assert_eq!(filter("vsc", &items), vec![1]);
         assert_eq!(filter("f", &items).len(), 2);
-        // підрядок у середині слова теж знаходиться
+        // a substring in the middle of a word matches too
         assert_eq!(filter("o", &items).len(), 4);
         assert!(filter("zzz", &items).is_empty());
     }

@@ -1,10 +1,10 @@
-//! Ховання вікон через недокументований IApplicationView::SetCloak (як komorebi/GlazeWM).
-//! Перевірено тестами 1, 3, 7: працює для чужих вікон, переживає перезапуск Провідника,
-//! мініатюри DWM для схованих вікон лишаються живими.
+//! Hiding windows via the undocumented IApplicationView::SetCloak (like komorebi/GlazeWM).
+//! Verified by tests 1, 3, 7: works for other processes' windows, survives an Explorer restart,
+//! DWM thumbnails of cloaked windows stay live.
 //!
-//! Шлях: CLSID_ImmersiveShell → IServiceProvider::QueryService(IApplicationViewCollection)
-//! → GetViewForHwnd → IApplicationView::SetCloak(1, 2|0). Методи викликаємо за індексами vtable.
-//! Потік, що викликає, має бути COM-ініціалізований.
+//! Path: CLSID_ImmersiveShell → IServiceProvider::QueryService(IApplicationViewCollection)
+//! → GetViewForHwnd → IApplicationView::SetCloak(1, 2|0). Methods are called by vtable index.
+//! The calling thread must have COM initialized.
 
 use std::ffi::c_void;
 
@@ -39,13 +39,13 @@ unsafe fn release(obj: *mut c_void) {
     }
 }
 
-/// Тримає IApplicationViewCollection між викликами; при помилці створює заново
-/// (після перезапуску Провідника старий об'єкт мертвий).
+/// Keeps the IApplicationViewCollection between calls; recreates it on error
+/// (after an Explorer restart the old object is dead).
 pub struct Cloaker {
     coll: *mut c_void,
 }
 
-// Об'єкт використовується лише з потоку, що його створив (потік стану).
+// The object is only used from the thread that created it (the state thread).
 unsafe impl Send for Cloaker {}
 
 impl Default for Cloaker {
@@ -83,7 +83,7 @@ impl Cloaker {
         }
     }
 
-    /// Скидає кешований об'єкт (після TaskbarCreated).
+    /// Drops the cached object (after TaskbarCreated).
     pub fn reset(&mut self) {
         unsafe { release(self.coll) };
         self.coll = std::ptr::null_mut();
@@ -108,7 +108,7 @@ impl Cloaker {
         Ok(())
     }
 
-    /// cloak = true ховає, false показує. Одна повторна спроба з новим COM-об'єктом.
+    /// cloak = true hides, false shows. One retry with a fresh COM object.
     pub fn set(&mut self, h: isize, cloak: bool) -> Result<(), String> {
         match self.try_set(h, cloak) {
             Ok(()) => Ok(()),
@@ -126,7 +126,7 @@ impl Drop for Cloaker {
     }
 }
 
-/// COM для поточного потоку (MTA: потік стану не крутить чергу повідомлень).
+/// COM for the current thread (MTA: the state thread doesn't pump a message queue).
 pub fn com_init_mta() {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);

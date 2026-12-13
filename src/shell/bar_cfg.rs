@@ -1,8 +1,8 @@
-//! Налаштування бару: `[bar]` у config.toml (модулі, розкладка, монітори) і стиль бару
-//! (секція `[bar]` теми + `[style.bar]` з конфігу).
+//! Bar settings: `[bar]` in config.toml (modules, layout, monitors) and the bar style
+//! (the theme's `[bar]` section + `[style.bar]` from the config).
 //!
-//! `[bar]` розбирається поблажливо: зламаний модуль чи поле — попередження в лозі і типове
-//! значення саме для нього, решта конфігу живе далі.
+//! `[bar]` is parsed leniently: a broken module or field produces a warning in the log and
+//! falls back to the default for that item only; the rest of the config keeps working.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -12,29 +12,29 @@ use serde::{Deserialize, Deserializer};
 use crate::monitors::MonitorInfo;
 use crate::theme::{ColorRef, Fill, FontSpec};
 
-/// Типова розкладка (як було до модулів).
+/// Default layout (as it was before modules).
 pub const LEFT: &[&str] = &["logo", "workspaces", "scratchpad"];
 pub const CENTER: &[&str] = &["title"];
 pub const RIGHT: &[&str] = &["tray", "cpu", "mem", "battery", "net", "volume", "kbd", "clock", "barcode"];
 
-/// Бар оболонки (tessel-shell).
+/// The shell bar (tessel-shell).
 #[derive(Debug, Clone)]
 pub struct BarCfg {
     pub enabled: bool,
-    /// Іконки трею в барі.
+    /// Tray icons in the bar.
     pub tray: bool,
-    /// Скільки іконок трею показувати, решта — під «⌃».
+    /// How many tray icons to show; the rest go under `⌃`.
     pub tray_max: usize,
-    /// На яких моніторах бар: порожньо — на всіх; інакше "primary", "2", "DISPLAY2"…
+    /// Which monitors get a bar: empty — all; otherwise "primary", "2", "DISPLAY2"…
     pub monitors: Vec<String>,
     pub left: Vec<String>,
     pub center: Vec<String>,
     pub right: Vec<String>,
-    /// Перевизначення для окремих моніторів (у порядку з конфігу).
+    /// Per-monitor overrides (in config order).
     pub monitor: Vec<MonitorLayout>,
-    /// `[bar.module.<назва>]`.
+    /// `[bar.module.<name>]`.
     pub module: HashMap<String, Arc<ModCfg>>,
-    /// Що не розібралось (Config::parse додає до своїх попереджень).
+    /// What failed to parse (Config::parse adds these to its own warnings).
     pub warnings: Vec<String>,
 }
 
@@ -56,10 +56,10 @@ impl Default for BarCfg {
     }
 }
 
-/// `[bar.monitor."2"]` або `[[bar.monitor]] match = "DISPLAY2"`.
+/// `[bar.monitor."2"]` or `[[bar.monitor]] match = "DISPLAY2"`.
 #[derive(Debug, Clone, Default)]
 pub struct MonitorLayout {
-    /// "primary", "secondary", номер (1…), ім'я пристрою ("DISPLAY2") або "all".
+    /// "primary", "secondary", a number (1…), a device name ("DISPLAY2") or "all".
     pub matches: String,
     pub enabled: Option<bool>,
     pub left: Option<Vec<String>>,
@@ -67,7 +67,7 @@ pub struct MonitorLayout {
     pub right: Option<Vec<String>>,
 }
 
-/// Модулі для одного бару.
+/// Modules for a single bar.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Layout {
     pub left: Vec<String>,
@@ -87,7 +87,7 @@ fn get<T: serde::de::DeserializeOwned>(t: &toml::Table, key: &str, ctx: &str, wa
     match v.clone().try_into::<T>() {
         Ok(x) => Some(x),
         Err(e) => {
-            warn.push(format!("[{ctx}] {key}: {} — беру типове", e.to_string().trim()));
+            warn.push(format!("[{ctx}] {key}: {} — using the default", e.to_string().trim()));
             None
         }
     }
@@ -97,10 +97,10 @@ fn names(t: &toml::Table, key: &str, ctx: &str, warn: &mut Vec<String>) -> Optio
     get::<Vec<String>>(t, key, ctx, warn)
 }
 
-/// Лишити в таблиці лише ключі, що розбираються в `T` (кожен зламаний — попередження,
-/// поле береться типове). Ключі як у waybar (`on-click`) читаються як `on_click`.
-/// `state` / `module` — таблиці виглядів: чистяться по одному, щоб помилка в одному стані
-/// не губила решту. `ignored(x)` — ключ нічого не змінив, тобто невідомий (одруківка).
+/// Keeps only the table keys that parse into `T` (each broken one gives a warning and the
+/// field falls back to the default). waybar-style keys (`on-click`) are read as `on_click`.
+/// `state` / `module` are tables of looks: they are cleaned one by one, so an error in one state
+/// doesn't lose the rest. `ignored(x)` — the key changed nothing, i.e. it is unknown (a typo).
 fn clean<T: serde::de::DeserializeOwned>(
     t: &toml::Table,
     ctx: &str,
@@ -128,12 +128,12 @@ fn clean<T: serde::de::DeserializeOwned>(
         let one = toml::Table::from_iter([(k.clone(), v.clone())]);
         match toml::Value::Table(one).try_into::<T>() {
             Ok(x) if ignored(&x) && !v.as_table().is_some_and(|t| t.is_empty()) => {
-                warn.push(format!("[{ctx}]: невідомий ключ «{raw}» — пропускаю"))
+                warn.push(format!("[{ctx}]: unknown key \"{raw}\" — skipped"))
             }
             Ok(_) => {
                 good.insert(k, v);
             }
-            Err(e) => warn.push(format!("[{ctx}] {raw}: {} — беру типове", e.to_string().trim())),
+            Err(e) => warn.push(format!("[{ctx}] {raw}: {} — using the default", e.to_string().trim())),
         }
     }
     good
@@ -167,7 +167,7 @@ impl BarCfg {
                     })
                     .collect()
             }
-            Some(_) => w.push("[bar] monitors: потрібно \"all\", \"primary\" або список моніторів".into()),
+            Some(_) => w.push("[bar] monitors: expected \"all\", \"primary\" or a list of monitors".into()),
             None => {}
         }
         if let Some(v) = names(t, "left", ctx, &mut w) {
@@ -194,7 +194,7 @@ impl BarCfg {
                 for (k, v) in m {
                     match v {
                         toml::Value::Table(mt) => c.monitor.push(mon(k.clone(), mt, &mut w)),
-                        _ => w.push(format!("[bar.monitor] «{k}»: очікую таблицю")),
+                        _ => w.push(format!("[bar.monitor] \"{k}\": expected a table")),
                     }
                 }
             }
@@ -202,18 +202,18 @@ impl BarCfg {
                 for v in a {
                     match v {
                         toml::Value::Table(mt) => c.monitor.push(mon(String::new(), mt, &mut w)),
-                        _ => w.push("[[bar.monitor]]: очікую таблицю".into()),
+                        _ => w.push("[[bar.monitor]]: expected a table".into()),
                     }
                 }
             }
-            Some(_) => w.push("[bar] monitor: очікую таблицю моніторів".into()),
+            Some(_) => w.push("[bar] monitor: expected a table of monitors".into()),
             None => {}
         }
         match t.get("module") {
             Some(toml::Value::Table(m)) => {
                 for (k, v) in m {
                     let toml::Value::Table(mt) = v else {
-                        w.push(format!("[bar.module.\"{k}\"]: очікую таблицю — модуль із типовими налаштуваннями"));
+                        w.push(format!("[bar.module.\"{k}\"]: expected a table — module uses default settings"));
                         continue;
                     };
                     let good = clean::<ModCfg>(mt, &format!("bar.module.\"{k}\""), &mut w, |m| *m == ModCfg::default());
@@ -222,34 +222,34 @@ impl BarCfg {
                             c.module.insert(k.clone(), Arc::new(mc));
                         }
                         Err(e) => w.push(format!(
-                            "[bar.module.\"{k}\"]: {} — модуль із типовими налаштуваннями",
+                            "[bar.module.\"{k}\"]: {} — module uses default settings",
                             e.to_string().trim()
                         )),
                     }
                 }
             }
-            Some(_) => w.push("[bar] module: очікую таблицю модулів".into()),
+            Some(_) => w.push("[bar] module: expected a table of modules".into()),
             None => {}
         }
         for k in t.keys() {
             if !["enabled", "tray", "tray_max", "monitors", "left", "center", "right", "monitor", "module"]
                 .contains(&k.as_str())
             {
-                w.push(format!("[bar]: невідомий ключ «{k}» (стиль бару — у [style.bar])"));
+                w.push(format!("[bar]: unknown key \"{k}\" (bar style goes in [style.bar])"));
             }
         }
         c.warnings = w;
         c
     }
 
-    /// Розкладка для монітора або None — бару на ньому немає.
+    /// Layout for a monitor, or None — no bar on it.
     pub fn layout_for(&self, mon: &MonitorInfo) -> Option<Layout> {
         let all = crate::monitors::enumerate();
         let index = all.iter().position(|m| m.device == mon.device).map(|i| i + 1).unwrap_or(0);
         self.layout_at(mon, index)
     }
 
-    /// Те саме з відомим номером монітора (1…, порядок `monitors::enumerate`).
+    /// Same, with a known monitor number (1…, in `monitors::enumerate` order).
     pub fn layout_at(&self, mon: &MonitorInfo, index: usize) -> Option<Layout> {
         if !self.monitors.is_empty() && !self.monitors.iter().any(|p| monitor_matches(p, mon, index)) {
             return None;
@@ -272,12 +272,12 @@ impl BarCfg {
         Some(l)
     }
 
-    /// Налаштування модуля з конфігу (може не бути).
+    /// Module settings from the config (may be absent).
     pub fn module_cfg(&self, name: &str) -> Option<Arc<ModCfg>> {
         self.module.get(name).cloned()
     }
 
-    /// Усі назви модулів, що десь показуються.
+    /// All module names shown anywhere.
     pub fn used_modules(&self) -> Vec<String> {
         let mut v: Vec<String> = vec![];
         let mut add = |l: &Vec<String>| {
@@ -299,7 +299,7 @@ impl BarCfg {
     }
 }
 
-/// Чи підходить монітор під шаблон ("primary", "2", "DISPLAY2", "all").
+/// Whether a monitor matches the pattern ("primary", "2", "DISPLAY2", "all").
 pub fn monitor_matches(pat: &str, mon: &MonitorInfo, index: usize) -> bool {
     let p = pat.trim();
     let strip = |s: &str| s.trim_start_matches(r"\\.\").to_string();
@@ -312,7 +312,7 @@ pub fn monitor_matches(pat: &str, mon: &MonitorInfo, index: usize) -> bool {
     }
 }
 
-/// Одне число або пара `[ліво, право]`.
+/// A single number or a `[left, right]` pair.
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
 #[serde(untagged)]
 pub enum Pair {
@@ -329,7 +329,7 @@ impl Pair {
     }
 }
 
-/// Відступи як у CSS: 1, 2 або 4 числа (верх, право, низ, ліво).
+/// CSS-style spacing: 1, 2 or 4 numbers (top, right, bottom, left).
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(untagged)]
 pub enum Edges {
@@ -338,7 +338,7 @@ pub enum Edges {
 }
 
 impl Edges {
-    /// (верх, право, низ, ліво)
+    /// (top, right, bottom, left)
     pub fn trbl(&self) -> (f32, f32, f32, f32) {
         match self {
             Edges::One(v) => (*v, *v, *v, *v),
@@ -353,44 +353,44 @@ impl Edges {
     }
 }
 
-/// Вигляд модуля (або його стану). Усі поля необов'язкові: накладаються шарами
-/// (типове для типу модуля → тема → конфіг → стани).
+/// Look of a module (or one of its states). All fields are optional and applied in layers
+/// (module type default → theme → config → states).
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct Look {
-    /// Рядок з `{заповнювачами}`; для годинника — strftime ("%H:%M").
+    /// String with `{placeholders}`; for the clock — strftime ("%H:%M").
     pub format: Option<String>,
-    /// Підпис перед значенням ("CPU").
+    /// Label before the value ("CPU").
     pub label: Option<String>,
-    /// Іконка: гліф ("\uE774"), назва ("wifi"), "U+E774" або шлях до PNG.
+    /// Icon: a glyph ("\uE774"), a name ("wifi"), "U+E774" or a path to a PNG.
     pub icon: Option<String>,
-    /// Пріоритет, коли бракує місця (менше — важливіше; лише правий бік).
+    /// Priority when space runs out (lower is more important; right side only).
     pub priority: Option<u8>,
-    /// Сховати модуль (корисно в станах: `state.paused.hidden = true`).
+    /// Hide the module (useful in states: `state.paused.hidden = true`).
     pub hidden: Option<bool>,
-    /// Колір значення.
+    /// Value color.
     pub color: Option<ColorRef>,
-    /// Другий колір (логотип: низ ромба).
+    /// Second color (logo: bottom of the diamond).
     pub color2: Option<ColorRef>,
-    /// Заливка тексту градієнтом ("grad:chrome"); інакше — `color`.
+    /// Gradient text fill ("grad:chrome"); otherwise `color`.
     pub fill: Option<Fill>,
     pub label_color: Option<ColorRef>,
     pub icon_color: Option<ColorRef>,
-    /// Тло модуля.
+    /// Module background.
     pub bg: Option<Fill>,
-    /// Тло під мишею.
+    /// Background on hover.
     pub hover: Option<ColorRef>,
-    /// Лінії: бічні в заголовку, роздільник, обведення логотипа.
+    /// Lines: the title's side lines, the separator, the logo outline.
     pub border: Option<ColorRef>,
-    /// HUD-кутики навколо модуля.
+    /// HUD corner brackets around the module.
     pub brackets: Option<ColorRef>,
     pub brackets_size: Option<f32>,
-    /// Внутрішній ромб логотипа.
+    /// Inner diamond of the logo.
     pub inner: Option<ColorRef>,
-    /// Крапка під непорожнім воркспейсом.
+    /// Dot under a non-empty workspace.
     pub dot: Option<ColorRef>,
     pub dot_alpha: Option<f32>,
-    /// Шкала (cpu, mem…): заливка, доріжка, розмір.
+    /// Meter (cpu, mem…): fill, track, size.
     pub meter_fill: Option<Fill>,
     pub meter_track: Option<ColorRef>,
     pub meter_width: Option<f32>,
@@ -398,25 +398,25 @@ pub struct Look {
     pub font: Option<FontSpec>,
     pub label_font: Option<FontSpec>,
     pub icon_font: Option<FontSpec>,
-    /// Внутрішні відступи: число або [ліво, право].
+    /// Inner padding: a number or [left, right].
     pub padding: Option<Pair>,
-    /// Відстань до сусідів: число або [ліво, право].
+    /// Spacing to neighbours: a number or [left, right].
     pub margin: Option<Pair>,
-    /// Відступ від верху і низу панелі.
+    /// Inset from the top and bottom of the panel.
     pub inset: Option<f32>,
-    /// Зсув тексту по вертикалі.
+    /// Vertical text offset.
     pub offset_y: Option<f32>,
     pub min_width: Option<f32>,
-    /// Найбільша ширина (px); для заголовка ≤ 1 — частка ширини панелі.
+    /// Maximum width (px); for the title, ≤ 1 means a fraction of the panel width.
     pub max_width: Option<f32>,
     pub icon_size: Option<f32>,
-    /// Проміжок між елементами всередині (воркспейси, трей).
+    /// Gap between inner items (workspaces, tray).
     pub spacing: Option<f32>,
-    /// М'яке світіння за модулем / клітинкою (як підсвітка вибраної іконки на PSP).
+    /// Soft glow behind the module / cell (like the selected-icon highlight on the PSP).
     pub glow: Option<ColorRef>,
-    /// Розмір світіння відносно блоку (1 — по його межах).
+    /// Glow size relative to the block (1 — exactly its bounds).
     pub glow_size: Option<f32>,
-    /// Вигляд у станах: `[bar.module.cpu.state.critical]`.
+    /// Looks per state: `[bar.module.cpu.state.critical]`.
     pub state: HashMap<String, Look>,
 }
 
@@ -444,7 +444,7 @@ macro_rules! over {
 }
 
 impl Look {
-    /// Накласти `top` поверх (задані поля `top` перемагають; шрифти — по полях).
+    /// Layers `top` over this (fields set in `top` win; fonts are merged field by field).
     pub fn over(&mut self, top: &Look) {
         over!(self, top; format, label, icon, priority, hidden, color, color2, fill, label_color, icon_color, bg, hover,
             border, brackets, brackets_size, inner, dot, dot_alpha, meter_fill, meter_track, meter_width, meter_height,
@@ -457,7 +457,7 @@ impl Look {
         }
     }
 
-    /// Вигляд з урахуванням станів (у порядку класів: пізніші перемагають), без вкладених станів.
+    /// Look with states applied (in class order: later ones win), without nested states.
     pub fn with_classes(&self, classes: &[String]) -> Look {
         let mut l = Look { state: HashMap::new(), ..self.clone() };
         for c in classes {
@@ -469,62 +469,62 @@ impl Look {
     }
 }
 
-/// `[bar.module.<назва>]`: поведінка модуля + його вигляд (поля `Look` прямо тут).
+/// `[bar.module.<name>]`: module behaviour + its look (the `Look` fields live right here).
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct ModCfg {
-    /// Тип, якщо назва інша ("clock#utc" і так годинник; "my-clock" з type = "clock").
+    /// Type, if the name differs ("clock#utc" is a clock anyway; "my-clock" needs type = "clock").
     #[serde(rename = "type")]
     pub kind: Option<String>,
-    /// Підказка (з заповнювачами) — показується в центрі бару під мишею.
+    /// Tooltip (with placeholders) — shown in the bar center on hover.
     pub tooltip: Option<String>,
-    /// Секунди між оновленнями (скрипти, диск, GPU, медіа).
+    /// Seconds between updates (scripts, disk, GPU, media).
     pub interval: Option<f32>,
     pub on_click: Option<String>,
     pub on_right_click: Option<String>,
     pub on_middle_click: Option<String>,
     pub on_scroll_up: Option<String>,
     pub on_scroll_down: Option<String>,
-    /// Пороги станів: { warning = 70, critical = 90 } (для батареї — «не більше»).
+    /// State thresholds: { warning = 70, critical = 90 } (for the battery they mean "at most").
     pub states: Option<HashMap<String, f32>>,
-    /// Показувати шкалу (відсоток).
+    /// Show a meter (percentage).
     pub meter: Option<bool>,
-    /// Ховати на моніторах, вужчих за це (px при 100%).
+    /// Hide on monitors narrower than this (px at 100%).
     pub min_monitor_width: Option<f32>,
-    // годинник
+    // clock
     pub format_date: Option<String>,
-    /// Мова назв днів і місяців: "uk" або "en".
+    /// Language for day and month names: "uk" or "en".
     pub lang: Option<String>,
-    // воркспейси
+    // workspaces
     pub names: Option<HashMap<String, String>>,
     pub icons: Option<HashMap<String, String>>,
     pub show_empty: Option<bool>,
-    /// Іконки за рівнем (гучність, батарея…): від найменшого до найбільшого.
+    /// Icons by level (volume, battery…): from lowest to highest.
     pub format_icons: Option<Vec<String>>,
-    /// Крок гучності колесом, %.
+    /// Volume step per wheel notch, %.
     pub step: Option<i32>,
-    // диск / GPU
+    // disk / GPU
     pub path: Option<String>,
     pub device: Option<u32>,
-    // медіа
+    // media
     pub hide_paused: Option<bool>,
-    // власні модулі (custom/<назва>)
+    // custom modules (custom/<name>)
     pub exec: Option<String>,
-    /// "interval" (типово) або "stream".
+    /// "interval" (default) or "stream".
     pub mode: Option<String>,
-    /// "text" (типово) або "json".
+    /// "text" (default) or "json".
     #[serde(rename = "return")]
     pub output: Option<String>,
-    /// Найдовший запуск скрипта, с.
+    /// Maximum script run time, s.
     pub timeout: Option<f32>,
-    /// Найдовша пауза між перезапусками stream-скрипта, с.
+    /// Maximum delay between stream-script restarts, s.
     pub restart_max: Option<f32>,
     #[serde(flatten)]
     pub look: Look,
 }
 
 impl ModCfg {
-    /// Накласти `top` поверх.
+    /// Layers `top` over this.
     pub fn over(&mut self, top: &ModCfg) {
         over!(self, top; kind, tooltip, interval, on_click, on_right_click, on_middle_click, on_scroll_up, on_scroll_down,
             meter, min_monitor_width, format_date, lang, show_empty, format_icons, step, path, device, hide_paused,
@@ -541,58 +541,58 @@ impl ModCfg {
     }
 }
 
-/// Стиль бару: секція `[bar]` теми + `[style.bar]` з конфігу.
-/// Типові значення — поточний вигляд піксель у піксель.
+/// Bar style: the theme's `[bar]` section + `[style.bar]` from the config.
+/// The defaults reproduce the current look pixel for pixel.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
 pub struct BarStyle {
-    /// "top" або "bottom".
+    /// "top" or "bottom".
     pub position: String,
-    /// Висота панелі, px при 100%.
+    /// Panel height, px at 100%.
     pub height: f32,
-    /// Відступи панелі від країв смуги (верх, право, низ, ліво); смуга = висота + верх + низ.
+    /// Panel margins from the strip edges (top, right, bottom, left); strip = height + top + bottom.
     pub margin: Edges,
-    /// Резервувати місце (AppBar), щоб вікна не залазили під бар.
+    /// Reserve space (AppBar) so windows don't go under the bar.
     pub exclusive: bool,
     pub background: Fill,
     pub border: ColorRef,
     pub border_width: f32,
-    /// Зрізані кути (лівий верхній і правий нижній); 0 — без зрізів.
+    /// Cut corners (top-left and bottom-right); 0 — no cuts.
     pub cut: f32,
-    /// Заокруглення (якщо > 0 — замість зрізів).
+    /// Corner radius (if > 0, used instead of cuts).
     pub radius: f32,
-    /// Світлова лінія вздовж краю панелі.
+    /// Light line along the panel edge.
     pub accent: Fill,
     pub accent_height: f32,
-    /// Звідки починається лінія (частка ширини).
+    /// Where the line starts (fraction of the width).
     pub accent_start: f32,
     pub accent_alpha: f32,
-    /// Яскравість лінії на моніторі без фокусу.
+    /// Line brightness on an unfocused monitor.
     pub accent_alpha_unfocused: f32,
-    /// "bottom", "top" або "none".
+    /// "bottom", "top" or "none".
     pub accent_edge: String,
-    /// Відступи всередині панелі: [ліво, право].
+    /// Padding inside the panel: [left, right].
     pub padding: Pair,
-    /// Проміжок між лівою групою і центром.
+    /// Gap between the left group and the center.
     pub section_gap: f32,
-    /// Найменша відстань від центру до бічних груп.
+    /// Minimum distance from the center to the side groups.
     pub center_gap: f32,
-    /// Скільки місця лишати заголовку, коли модулям справа тісно (широкий / вузький монітор).
+    /// How much room to leave the title when the right-side modules are cramped (wide / narrow monitor).
     pub title_space: f32,
     pub title_space_narrow: f32,
-    /// Монітор «широкий» від цієї ширини (px при 100%).
+    /// A monitor counts as "wide" from this width (px at 100%).
     pub wide: f32,
-    /// Заголовок вужчий за це — не показується.
+    /// A title narrower than this is not shown.
     pub title_min: f32,
-    /// Тло модуля під мишею (типове для всіх).
+    /// Module background on hover (default for all).
     pub hover: ColorRef,
-    /// Вигляд модулів за назвою або типом: `[bar.module.cpu]`.
+    /// Module looks by name or type: `[bar.module.cpu]`.
     pub module: HashMap<String, Look>,
-    /// Спільний вигляд станів для всіх модулів: `[bar.state.critical]`.
+    /// Shared state looks for all modules: `[bar.state.critical]`.
     pub state: HashMap<String, Look>,
-    /// XMB-хвиля на тлі панелі: `wave = { count = 2, color = "accent@0.1" }`.
+    /// XMB wave on the panel background: `wave = { count = 2, color = "accent@0.1" }`.
     pub wave: Option<crate::shell::ornament::Wave>,
-    /// Рамка з ромбами всередині панелі: `frame = { corner = 3 }`.
+    /// Frame with diamonds inside the panel: `frame = { corner = 3 }`.
     pub frame: Option<crate::shell::ornament::Frame>,
 }
 
@@ -637,22 +637,22 @@ impl Default for BarStyle {
 }
 
 impl BarStyle {
-    /// Стиль бару з теми (секція `[bar]` уже з накладеним `[style.bar]`). Поблажливо:
-    /// зламане поле — попередження в лозі (один раз) і типове значення саме для нього.
+    /// Bar style from the theme (the `[bar]` section with `[style.bar]` already applied). Lenient:
+    /// a broken field gives a warning in the log (once) and falls back to the default for that field only.
     pub fn of(t: &crate::theme::Theme) -> BarStyle {
         let (s, w) = BarStyle::parse(t.sections.get("bar"));
         static SEEN: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
         let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
         for m in w {
             if !seen.contains(&m) {
-                crate::log::warn(format!("тема «{}»: {m}", t.name));
+                crate::log::warn(format!("theme \"{}\": {m}", t.name));
                 seen.push(m);
             }
         }
         s
     }
 
-    /// Розібрати секцію стилю: (стиль, попередження).
+    /// Parses the style section: (style, warnings).
     pub fn parse(v: Option<&toml::Value>) -> (BarStyle, Vec<String>) {
         let mut w = vec![];
         let s = match v {
@@ -660,11 +660,11 @@ impl BarStyle {
             Some(toml::Value::Table(tb)) => toml::Value::Table(clean::<BarStyle>(tb, "style.bar", &mut w, |_| false))
                 .try_into::<BarStyle>()
                 .unwrap_or_else(|e| {
-                    w.push(format!("[style.bar]: {} — стиль бару типовий", e.to_string().trim()));
+                    w.push(format!("[style.bar]: {} — using the default bar style", e.to_string().trim()));
                     BarStyle::default()
                 }),
             Some(_) => {
-                w.push("[style.bar]: очікую таблицю — стиль бару типовий".into());
+                w.push("[style.bar]: expected a table — using the default bar style".into());
                 BarStyle::default()
             }
         };
@@ -675,7 +675,7 @@ impl BarStyle {
         self.position.trim().eq_ignore_ascii_case("bottom")
     }
 
-    /// Висота смуги бару (те, що резервується), px при 100%.
+    /// Height of the bar strip (the reserved area), px at 100%.
     pub fn strip(&self) -> f32 {
         let (t, _, b, _) = self.margin.trbl();
         (t.max(0.0) + self.height.max(8.0) + b.max(0.0)).min(400.0)
@@ -731,7 +731,7 @@ mod tests {
         assert_eq!(cpu.look.font.as_ref().unwrap().size, 12.0);
         assert_eq!(cpu.look.padding.unwrap().lr(), (2.0, 3.0));
         assert_eq!(cpu.look.state["critical"].color, Some("crit".into()));
-        // зламане поле не губить модуль: лише interval типовий
+        // a broken field doesn't lose the module: only interval falls back to the default
         let miner = c.module_cfg("custom/miner").unwrap();
         assert_eq!((miner.exec.as_deref(), miner.interval), (Some("echo hi"), None));
     }
@@ -758,7 +758,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(c.warnings.len(), 4, "{:?}", c.warnings);
-        assert!(c.warnings.iter().any(|w| w.contains("«nope»")) && c.warnings.iter().any(|w| w.contains("«colour»")));
+        assert!(c.warnings.iter().any(|w| w.contains("\"nope\"")) && c.warnings.iter().any(|w| w.contains("\"colour\"")));
         let cpu = c.module_cfg("cpu").unwrap();
         assert_eq!((cpu.look.color.clone(), cpu.look.label.as_deref()), (None, Some("C")));
         assert_eq!(cpu.look.state["warning"].color, Some("warn".into()));
@@ -810,7 +810,7 @@ mod tests {
         assert_eq!(w.color, Some("ink".into()));
     }
 
-    /// config/parts/bar.toml розбирається без попереджень — і як є, і з розкоментованими прикладами.
+    /// config/parts/bar.toml parses without warnings — both as is and with the examples uncommented.
     #[test]
     fn proposed_config_part() {
         let part = include_str!("../../config/parts/bar.toml");
@@ -837,7 +837,7 @@ mod tests {
         assert_eq!((s.height, s.margin.trbl(), s.cut), (d.height, d.margin.trbl(), d.cut));
     }
 
-    /// Кожен приклад ```toml з docs/customization/bar.md розбирається без попереджень.
+    /// Every ```toml example in docs/customization/bar.md parses without warnings.
     #[test]
     fn doc_examples() {
         let doc = include_str!("../../docs/customization/bar.md");
@@ -848,7 +848,7 @@ mod tests {
             assert!(warnings.is_empty(), "{warnings:?}\n---\n{text}");
             let (_, sw) = BarStyle::parse(cfg.style.get("bar"));
             assert!(sw.is_empty(), "{sw:?}\n---\n{text}");
-            // усі модулі відомі, усі дії розбираються
+            // all modules are known, all actions parse
             for name in cfg.bar.used_modules() {
                 let (_, mc) = crate::shell::modules::effective(&name, &cfg.bar).unwrap_or_else(|| panic!("{name}"));
                 for a in [&mc.on_click, &mc.on_right_click, &mc.on_middle_click, &mc.on_scroll_up, &mc.on_scroll_down]
@@ -877,7 +877,7 @@ mod tests {
         assert_eq!(s.strip(), 24.0);
         assert_eq!(s.module["clock"].color, Some("warn".into()));
         assert_eq!(s.cut, 9.0);
-        // зламані поля — типові, решта стилю живе
+        // broken fields fall back to defaults, the rest of the style survives
         t.sections = toml::from_str(
             "[bar]\nheight = \"huge\"\ncut = 4\n[bar.module.clock]\ncolor = 1\nlabel = \"T\"\n[bar.module.cpu]\ncolor = \"warn\"",
         )

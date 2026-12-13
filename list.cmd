@@ -1,5 +1,5 @@
 @echo off
 chcp 65001 >nul
-rem Лише показує, якими вікнами Tessel керуватиме. Нічого не змінює.
+rem Only shows which windows Tessel would manage. Changes nothing.
 "%~dp0target\release\tessel.exe" --list
 pause

@@ -1,5 +1,5 @@
-//! Телеметрія для бару: процесор, пам'ять, мережа, гучність, мова, батарея, час.
-//! Усе опитується раз на 1–2 с і коштує мікросекунди.
+//! Telemetry for the bar: CPU, memory, network, volume, keyboard layout, battery, time.
+//! Everything is polled every 1–2 s and costs microseconds.
 
 use std::time::Instant;
 
@@ -21,19 +21,19 @@ pub struct Snapshot {
     /// 0–100
     pub cpu: u32,
     pub mem: u32,
-    /// Пам'ять, байти: усього і доступно.
+    /// Memory, bytes: total and available.
     pub mem_total: u64,
     pub mem_avail: u64,
-    /// Байт/с
+    /// Bytes/s
     pub down: u64,
     pub up: u64,
     pub net: Net,
-    /// 0–100, None — немає пристрою виводу
+    /// 0–100, None — no output device
     pub volume: Option<u32>,
     pub muted: bool,
     /// "UK", "EN"…
     pub lang: String,
-    /// (відсоток, заряджається)
+    /// (percent, charging)
     pub battery: Option<(u32, bool)>,
 }
 
@@ -65,12 +65,12 @@ impl SysInfo {
         s
     }
 
-    /// Раз на 2 с: процесор, пам'ять, мережа, батарея.
+    /// Every 2 s: CPU, memory, network, battery.
     pub fn poll_slow(&mut self) {
         unsafe {
             let (mut idle, mut kernel, mut user) = (FILETIME::default(), FILETIME::default(), FILETIME::default());
             if GetSystemTimes(Some(&mut idle), Some(&mut kernel), Some(&mut user)).is_ok() {
-                let total = ft(kernel) + ft(user); // kernel включає idle
+                let total = ft(kernel) + ft(user); // kernel includes idle
                 let idle = ft(idle);
                 if let Some((pt, pi)) = self.cpu_prev {
                     let dt = total.saturating_sub(pt);
@@ -109,7 +109,7 @@ impl SysInfo {
             let (mut rx, mut tx) = (0u64, 0u64);
             let mut kind = Net::None;
             for r in rows {
-                // лише справжні мережеві карти, що зараз працюють
+                // only real network adapters that are currently up
                 let hw = r.InterfaceAndOperStatusFlags._bitfield & 1 != 0;
                 if !hw || r.OperStatus != IfOperStatusUp || r.Type == 24 {
                     continue;
@@ -134,7 +134,7 @@ impl SysInfo {
         }
     }
 
-    /// Раз на 250 мс: мова і гучність (міняються від клавіш, мають оновлюватись одразу).
+    /// Every 250 ms: keyboard layout and volume (they change from keys and must update immediately).
     pub fn poll_fast(&mut self) {
         unsafe {
             let fg = GetForegroundWindow();
@@ -153,7 +153,7 @@ impl SysInfo {
     }
 
     fn endpoint(&mut self) -> Option<IAudioEndpointVolume> {
-        // перепідключаємось раз на 10 с: міг змінитись пристрій за замовчуванням
+        // reconnect every 10 s: the default device may have changed
         let stale = self.vol_age.map(|t| t.elapsed().as_secs() >= 10).unwrap_or(true);
         if self.vol.is_none() || stale {
             self.vol = unsafe {
@@ -228,26 +228,6 @@ pub fn rate(bps: u64) -> String {
         format!("{}B", bps)
     }
 }
-
-/// (годинник "23:58", дата "ЧТ, 11 ГРУ")
-pub fn clock() -> (String, String, u16) {
-    unsafe {
-        let t = windows::Win32::System::SystemInformation::GetLocalTime();
-        const DAYS: [&str; 7] = ["НД", "ПН", "ВТ", "СР", "ЧТ", "ПТ", "СБ"];
-        const MONTHS: [&str; 12] = ["СІЧ", "ЛЮТ", "БЕР", "КВІ", "ТРА", "ЧЕР", "ЛИП", "СЕР", "ВЕР", "ЖОВ", "ЛИС", "ГРУ"];
-        (
-            format!("{:02}:{:02}", t.wHour, t.wMinute),
-            format!(
-                "{}, {} {}",
-                DAYS[t.wDayOfWeek as usize % 7],
-                t.wDay,
-                MONTHS[(t.wMonth as usize).saturating_sub(1) % 12]
-            ),
-            t.wSecond,
-        )
-    }
-}
-
 #[cfg(test)]
 mod tests {
     #[test]

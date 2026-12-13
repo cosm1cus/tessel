@@ -1,33 +1,33 @@
-//! Прикраси панелей для тем: XMB-хвиля (стрічки, як у меню PSP), рамка з «коштовностями»
-//! (подвійна лінія з ромбами в кутах — готичні меню старих JRPG) і римські цифри.
+//! Panel decorations for themes: an XMB wave (ribbons, like the PSP menu), a frame with "jewels"
+//! (a double line with diamonds in the corners — gothic menus of old JRPGs), and Roman numerals.
 //!
-//! Стилі задаються в секціях тем: `wave = { … }`, `frame = { … }` у `[bar]` і `[launcher]`.
+//! Styles are set in theme sections: `wave = { … }`, `frame = { … }` in `[bar]` and `[launcher]`.
 
 use serde::Deserialize;
 
 use super::gfx::{Canvas, Color, Paint, RectF};
 use crate::theme::{ColorRef, Theme};
 
-/// Стрічки XMB-хвилі всередині панелі.
+/// Ribbons of the XMB wave inside a panel.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct Wave {
-    /// Заливка стрічки (найщільніша посередині панелі, до країв згасає).
+    /// Ribbon fill (densest in the middle of the panel, fading toward the edges).
     pub color: ColorRef,
-    /// Світла кромка стрічки.
+    /// Bright ribbon edge.
     pub edge: ColorRef,
     pub edge_width: f32,
-    /// Скільки стрічок.
+    /// Number of ribbons.
     pub count: u32,
-    /// Розмах коливань, частка висоти панелі.
+    /// Oscillation amplitude, fraction of the panel height.
     pub amplitude: f32,
-    /// Довжина хвилі, px при 100%.
+    /// Wavelength, px at 100%.
     pub length: f32,
-    /// Найбільша товщина стрічки, частка висоти.
+    /// Maximum ribbon thickness, fraction of the height.
     pub thickness: f32,
-    /// Де середня лінія, частка висоти (0 — верх, 1 — низ).
+    /// Position of the center line, fraction of the height (0 — top, 1 — bottom).
     pub y: f32,
-    /// Зсув фази (щоб різні панелі мали різний малюнок).
+    /// Phase shift (so different panels get different patterns).
     pub phase: f32,
 }
 
@@ -47,26 +47,26 @@ impl Default for Wave {
     }
 }
 
-/// Рамка всередині панелі: тонка лінія з відступом, ромби в кутах і «коштовність» посередині.
+/// Frame inside a panel: a thin inset line, diamonds in the corners and a "jewel" in the middle.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct Frame {
-    /// Колір ліній і обведення ромбів.
+    /// Color of the lines and diamond outlines.
     pub color: ColorRef,
-    /// Заливка ромбів.
+    /// Diamond fill.
     pub jewel: ColorRef,
-    /// Відступ рамки від краю панелі, px при 100%.
+    /// Frame inset from the panel edge, px at 100%.
     pub inset: f32,
     pub width: f32,
-    /// Пів-діагональ кутового ромба; 0 — без ромбів.
+    /// Half-diagonal of the corner diamond; 0 — no diamonds.
     pub corner: f32,
-    /// Пів-діагональ ромба посередині верхнього й нижнього краю; 0 — без нього.
+    /// Half-diagonal of the diamond in the middle of the top and bottom edges; 0 — none.
     pub center: f32,
-    /// Довжина «вусів» обабіч центрального ромба.
+    /// Length of the "whiskers" on both sides of the center diamond.
     pub flourish: f32,
-    /// Малювати саму лінію рамки (false — лише ромби).
+    /// Draw the frame line itself (false — diamonds only).
     pub line: bool,
-    /// Лише верхній центральний ромб (для низьких панелей, як бар).
+    /// Only the top center diamond (for short panels such as the bar).
     pub center_top_only: bool,
 }
 
@@ -86,7 +86,7 @@ impl Default for Frame {
     }
 }
 
-/// Хвиля з розв'язаними кольорами теми.
+/// Wave with resolved theme colors.
 #[derive(Debug, Clone, Copy)]
 pub struct WaveR {
     pub w: WaveNums,
@@ -94,7 +94,7 @@ pub struct WaveR {
     pub edge: Color,
 }
 
-/// Числові параметри хвилі (без кольорів).
+/// Numeric wave parameters (no colors).
 #[derive(Debug, Clone, Copy)]
 pub struct WaveNums {
     edge_width: f32,
@@ -124,7 +124,7 @@ impl Wave {
     }
 }
 
-/// Рамка з розв'язаними кольорами теми.
+/// Frame with resolved theme colors.
 #[derive(Debug, Clone, Copy)]
 pub struct FrameR {
     pub color: Color,
@@ -154,7 +154,7 @@ impl Frame {
     }
 }
 
-/// Хвиля в межах `r` (викликати з кліпом на панель). `s` — масштаб монітора.
+/// Wave within `r` (call with a clip to the panel). `s` — monitor scale.
 pub fn wave(c: &mut Canvas, wr: &WaveR, r: RectF, s: f32) {
     let w = &wr.w;
     if w.count == 0 || r.w < 4.0 || r.h < 4.0 {
@@ -191,12 +191,12 @@ pub fn wave(c: &mut Canvas, wr: &WaveR, r: RectF, s: f32) {
     }
 }
 
-/// Ромб з центром (x, y) і пів-діагоналлю d.
+/// Diamond centered at (x, y) with half-diagonal d.
 fn diamond(c: &mut Canvas, x: f32, y: f32, d: f32, fill: Color, stroke: Color, sw: f32) {
     c.polygon(&[(x, y - d), (x + d, y), (x, y + d), (x - d, y)], Some(Paint::Solid(fill)), Some((sw, stroke)));
 }
 
-/// Рамка з ромбами всередині прямокутника панелі `r`.
+/// Frame with diamonds inside the panel rectangle `r`.
 pub fn frame(c: &mut Canvas, f: &FrameR, r: RectF, s: f32) {
     let (col, jewel) = (f.color, f.jewel);
     let ins = f.inset * s;
@@ -207,7 +207,7 @@ pub fn frame(c: &mut Canvas, f: &FrameR, r: RectF, s: f32) {
     }
     let cd = f.corner * s;
     if f.line {
-        // лінії з розривами біля кутових ромбів
+        // lines with gaps near the corner diamonds
         let g = if cd > 0.0 { cd + 2.0 * s } else { 0.0 };
         c.line(x0 + g, y0, x1 - g, y0, lw, col);
         c.line(x0 + g, y1, x1 - g, y1, lw, col);
@@ -228,7 +228,7 @@ pub fn frame(c: &mut Canvas, f: &FrameR, r: RectF, s: f32) {
         let ys: &[f32] = if f.center_top_only { &[y0] } else { &[y0, y1] };
         for &y in ys {
             if fl > 0.0 {
-                // «вуса»: товстіші біля ромба, тоншають назовні
+                // "whiskers": thicker near the diamond, thinning outward
                 let st = [(0.0, col.alpha(0.0)), (1.0, col)];
                 let st2 = [(0.0, col), (1.0, col.alpha(0.0))];
                 c.fill(RectF::new(cx - jd - fl, y - lw, fl, 2.0 * lw), Paint::HGrad(&st));
@@ -243,7 +243,7 @@ pub fn frame(c: &mut Canvas, f: &FrameR, r: RectF, s: f32) {
     }
 }
 
-/// Римське число (1…3999); 0 і більші — арабськими цифрами.
+/// Roman numeral (1…3999); 0 and larger numbers — in Arabic digits.
 pub fn roman(n: usize) -> String {
     if n == 0 || n > 3999 {
         return n.to_string();

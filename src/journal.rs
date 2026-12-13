@@ -1,7 +1,7 @@
-//! Журнал того, що ядро змінило в системі: сховані (cloak) вікна, стан таскбару,
-//! прозорість і оформлення DWM вікон.
-//! Пишеться атомарно (tmp + rename) ДО зміни, щоб охоронець міг усе повернути
-//! навіть після аварійного завершення ядра (тест 1: cloak переживає смерть процесу).
+//! Journal of what the core changed in the system: cloaked windows, taskbar state,
+//! window transparency and DWM decorations.
+//! Written atomically (tmp + rename) BEFORE each change, so the guard can restore everything
+//! even after the core crashes (test 1: cloak survives process death).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -10,20 +10,20 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct JournalData {
-    /// pid ядра, яке веде журнал.
+    /// pid of the core that owns the journal.
     pub pid: u32,
-    /// true — ядро завершилось штатно і все повернуло.
+    /// true — the core exited cleanly and restored everything.
     pub clean: bool,
-    /// Вікна, сховані ядром через SetCloak.
+    /// Windows hidden by the core via SetCloak.
     pub cloaked: BTreeSet<isize>,
-    /// Таскбар схований ядром.
+    /// Taskbar hidden by the core.
     pub taskbar_hidden: bool,
-    /// Стан автоприховування до старту ядра (ABM_GETSTATE).
+    /// Auto-hide state before the core started (ABM_GETSTATE).
     pub orig_autohide: Option<u32>,
-    /// Вікна, яким ядро зробило прозорість, і якою вона була до того.
+    /// Windows the core made transparent, and their previous transparency.
     #[serde(default)]
     pub faded: BTreeMap<isize, crate::win::Opacity>,
-    /// Вікна, яким ядро змінило атрибути DWM (кути, заголовок, рамку, фон), і що було до того.
+    /// Windows whose DWM attributes (corners, title bar, border, backdrop) the core changed, and their previous values.
     #[serde(default)]
     pub decor: BTreeMap<isize, crate::decor::dwm::Attrs>,
 }
@@ -47,7 +47,7 @@ impl Journal {
         Journal::read_at(&journal_path())
     }
 
-    /// Новий журнал для поточного процесу.
+    /// New journal for the current process.
     pub fn create(pid: u32) -> Journal {
         Journal::create_at(journal_path(), pid)
     }
@@ -64,11 +64,11 @@ impl Journal {
         if std::fs::write(&tmp, text).is_ok()
             && let Err(e) = std::fs::rename(&tmp, &self.path)
         {
-            crate::log::error(format!("журнал: не вдалося записати {}: {e}", self.path.display()));
+            crate::log::error(format!("journal: failed to write {}: {e}", self.path.display()));
         }
     }
 
-    /// Додає вікна до списку схованих і одразу зберігає (викликати ДО cloak).
+    /// Adds windows to the cloaked list and saves right away (call BEFORE cloaking).
     pub fn add_cloaked(&mut self, hwnds: &[isize]) {
         let before = self.data.cloaked.len();
         self.data.cloaked.extend(hwnds.iter().copied());
@@ -77,7 +77,7 @@ impl Journal {
         }
     }
 
-    /// Прибирає вікна зі списку (викликати ПІСЛЯ uncloak).
+    /// Removes windows from the list (call AFTER uncloaking).
     pub fn remove_cloaked(&mut self, hwnds: &[isize]) {
         let mut changed = false;
         for h in hwnds {
@@ -88,14 +88,14 @@ impl Journal {
         }
     }
 
-    /// Записати прозорість вікна (викликати ДО зміни).
+    /// Records a window's transparency (call BEFORE changing it).
     pub fn add_faded(&mut self, h: isize, orig: crate::win::Opacity) {
         if self.data.faded.insert(h, orig) != Some(orig) {
             self.save();
         }
     }
 
-    /// Прибрати вікна зі списку прозорих (викликати ПІСЛЯ повернення).
+    /// Removes windows from the transparent list (call AFTER restoring).
     pub fn remove_faded(&mut self, hs: &[isize]) {
         let mut changed = false;
         for h in hs {
@@ -106,8 +106,8 @@ impl Journal {
         }
     }
 
-    /// Записати оригінальні атрибути DWM вікна (викликати ДО зміни). Вже записані поля
-    /// не перезаписуються: там — те, що було до нас, а не наші попередні значення.
+    /// Records a window's original DWM attributes (call BEFORE changing them). Fields already recorded
+    /// are not overwritten: they hold what was there before us, not our own earlier values.
     pub fn add_decor(&mut self, h: isize, orig: crate::decor::dwm::Attrs) {
         let old = self.data.decor.get(&h).copied().unwrap_or_default();
         let merged = orig.or(old);
@@ -117,7 +117,7 @@ impl Journal {
         }
     }
 
-    /// Прибрати вікна зі списку оформлених (викликати ПІСЛЯ повернення).
+    /// Removes windows from the decorated list (call AFTER restoring).
     pub fn remove_decor(&mut self, hs: &[isize]) {
         let mut changed = false;
         for h in hs {
@@ -164,7 +164,7 @@ mod tests {
         assert_eq!(d.cloaked.iter().copied().collect::<Vec<_>>(), vec![1, 3]);
         assert!(d.taskbar_hidden && !d.clean);
         assert_eq!(d.orig_autohide, Some(0));
-        // оформлення: перший запис — оригінал, наступні його не перетирають
+        // decorations: the first record is the original, later ones don't overwrite it
         use crate::decor::dwm::Attrs;
         j.add_decor(7, Attrs { corners: Some(0), ..Default::default() });
         j.add_decor(7, Attrs { corners: Some(2), border: Some(0xffff_ffff), ..Default::default() });

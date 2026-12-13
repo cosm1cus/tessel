@@ -2,7 +2,7 @@
 name = "tessel"
 version = "0.1.0"
 edition = "2024"
-description = "Тайлінговий віконний менеджер для Windows 11"
+description = "A tiling window manager for Windows 11"
 
 [lib]
 path = "src/lib.rs"

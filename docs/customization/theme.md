@@ -1,297 +1,299 @@
-# Теми, include і стилі
+# Themes, include and styles
 
-Вигляд Tessel задає **тема**: набір токенів (кольори, градієнти, шрифти, розміри) і секції
-компонентів (`[osd]`, `[dock]`, `[bar]`, `[launcher]`…). Поверх теми можна точково змінити
-будь-що через `[style.<секція>]` у `config.toml`. Великий конфіг можна розбити на кілька
-файлів через `include`.
+Tessel's look is defined by a **theme**: a set of tokens (colors, gradients, fonts, sizes) plus component
+sections (`[osd]`, `[dock]`, `[bar]`, `[launcher]`…). On top of the theme you can override anything
+selectively with `[style.<section>]` in `config.toml`. A large config can be split into several files
+with `include`.
 
-Коротко:
+In short:
 
 ```toml
 # %APPDATA%\tessel\config.toml
-theme = "nord"                       # neon | nord | paper | назва свого файлу
-include = ["keys.toml"]              # підключити інші файли конфігу
+theme = "nord"                       # neon | nord | paper | name of your own file
+include = ["keys.toml"]              # pull in other config files
 
-[style.dock]                         # точкова зміна поверх теми
+[style.dock]                         # selective override on top of the theme
 radius = 16
 ```
 
-Перевірити, що все розбирається: `tessel.exe --check`.
+To check that everything parses: `tessel.exe --check`.
 
 ---
 
-## 1. Вибір теми
+## 1. Choosing a theme
 
 ```toml
 theme = "neon"
 ```
 
-`theme` — ключ **верхнього рівня**: він має стояти до першої `[секції]` у файлі.
+`theme` is a **top-level** key: it must come before the first `[section]` in the file.
 
-| Назва   | Опис |
-|---------|------|
-| `neon`  | типова: темна, неонова, «лід» `#7fe9ff`, зрізані кути |
-| `nord`  | спокійна синьо-сіра (палітра Nord), заокруглені кути |
-| `paper` | світла «паперова», синій акцент |
-| `nocturne` | готика + PSP XMB: майже чорне вино, кров і старе золото, антиква, римські цифри, хвиля і рамки з ромбами |
+| Name    | Description |
+|---------|-------------|
+| `neon`  | default: dark, neon, "ice" `#7fe9ff`, cut corners |
+| `nord`  | calm blue-grey (Nord palette), rounded corners |
+| `paper` | light, "paper", blue accent |
+| `nocturne` | gothic + PSP XMB: near-black wine, blood and old gold, serif type, Roman numerals, a wave and frames with diamonds |
 
-Звідки береться тема з назвою `X`:
+Where a theme named `X` comes from:
 
-1. файл `%APPDATA%\tessel\themes\X.toml` (каталог `themes` поруч із `config.toml`);
-2. якщо файлу немає, а `X` — тема з комплекту (`neon`, `nord`, `paper`, `nocturne`), — вбудована копія;
-3. інакше — попередження в лозі і вбудована `neon`.
+1. the file `%APPDATA%\tessel\themes\X.toml` (the `themes` directory next to `config.toml`);
+2. if there is no such file and `X` is a bundled theme (`neon`, `nord`, `paper`, `nocturne`), the built-in copy;
+3. otherwise, a warning in the log and the built-in `neon`.
 
-Під час запуску Tessel копіює теми з комплекту в `themes\`, **якщо їх там ще немає**.
-Ваші файли ніколи не перезаписуються. Щоб отримати свіжу копію теми з комплекту після
-оновлення Tessel — видаліть файл, він з'явиться знову при наступному запуску.
+On startup Tessel copies the bundled themes into `themes\` **if they are not there yet**.
+Your files are never overwritten. To get a fresh copy of a bundled theme after updating Tessel,
+delete the file; it will reappear on the next start.
 
-Назва — лише ім'я файлу без `.toml`, не шлях (`"../x"`, `"C:\..."` не приймаються).
+The name is just the file name without `.toml`, not a path (`"../x"`, `"C:\..."` are rejected).
 
-`themes\neon.toml` збігається з вбудованою темою до біта і містить **кожен токен з
-коментарями** — це найкраща довідка і заготовка для своєї теми. Якщо його змінити, зміни
-застосуються (і всі теми, що успадковують `neon`, їх теж побачать).
+`themes\neon.toml` is bit-for-bit identical to the built-in theme and contains **every token with
+comments**, which makes it the best reference and starting point for your own theme. If you edit it, the
+changes take effect (and every theme that inherits from `neon` sees them too).
 
-## 2. Формат файлу теми
+## 2. Theme file format
 
 ```toml
-name = "моя"            # необов'язково, лише для людей
-extends = "nord"        # від чого успадковуватись (типово — "neon")
+name = "mine"           # optional, for humans only
+extends = "nord"        # what to inherit from (default: "neon")
 
-[colors]                # токени кольорів
-[gradients]             # іменовані градієнти
-[fonts]                 # токени шрифтів
-[sizes]                 # числові токени
+[colors]                # color tokens
+[gradients]             # named gradients
+[fonts]                 # font tokens
+[sizes]                 # numeric tokens
 
-[osd]                   # секції компонентів — будь-які таблиці
+[osd]                   # component sections: any tables
 [dock]
 [bar]
 [launcher]
 ```
 
-Файл може бути зовсім коротким — усе, чого в ньому немає, береться з батьківської теми:
+The file can be very short: anything it does not set comes from the parent theme:
 
 ```toml
-# themes\red.toml — neon, але з червоним акцентом
+# themes\red.toml: neon, but with a red accent
 [colors]
 accent = "#ff4d6d"
 ```
 
-### Успадкування (`extends`)
+### Inheritance (`extends`)
 
-- Тема без `extends` успадковує `neon`.
-- `extends = "nord"` — спершу береться `nord` (а `nord` — свою основу), потім поверх неї ваш файл.
-- `extends = "none"` — лише вбудовані значення без проміжних тем.
-- Ланцюжок захищений від циклів (`a → b → a`): Tessel зупиниться, напише попередження і
-  використає те, що вже зібрав.
-- Злиття **глибоке**: таблиці зливаються рекурсивно, а числа, рядки й масиви замінюються
-  цілком. Тобто `[dock] radius = 4` у вашому файлі не стирає решту ключів `[dock]` з батьківської теми.
+- A theme without `extends` inherits from `neon`.
+- `extends = "nord"`: `nord` is loaded first (and `nord` loads its own base), then your file on top of it.
+- `extends = "none"`: only the built-in values, no intermediate themes.
+- The chain is protected against cycles (`a → b → a`): Tessel stops, logs a warning and uses what it has
+  collected so far.
+- The merge is **deep**: tables are merged recursively, while numbers, strings and arrays are replaced
+  whole. So `[dock] radius = 4` in your file does not wipe out the other `[dock]` keys from the parent theme.
 
-### Кольори (`[colors]`)
+### Colors (`[colors]`)
 
-Значення кольору (і в `[colors]`, і в будь-якій секції компонента):
+A color value (both in `[colors]` and in any component section):
 
-| Запис            | Значення |
-|------------------|----------|
-| `"#7fe9ff"`      | RGB (також `#7ef` — коротко) |
-| `"#7fe9ff80"`    | RGB + альфа в hex |
-| `"#7fe9ff@0.5"`  | RGB + альфа числом 0…1 |
-| `"accent"`       | інший токен теми |
-| `"accent@0.5"`   | токен з додатковою прозорістю (множиться на власну альфу токена) |
+| Form             | Meaning |
+|------------------|---------|
+| `"#7fe9ff"`      | RGB (also `#7ef` as shorthand) |
+| `"#7fe9ff80"`    | RGB + alpha in hex |
+| `"#7fe9ff@0.5"`  | RGB + alpha as a number 0…1 |
+| `"accent"`       | another theme token |
+| `"accent@0.5"`   | a token with extra transparency (multiplied by the token's own alpha) |
 
-Токени можуть посилатися один на одного в будь-якому порядку. Посилання на самого себе
-(`accent = "accent@0.7"`) бере значення **з батьківської теми**. Можна додавати свої токени
-(`surface = "bg2@0.6"`) і використовувати їх у секціях компонентів.
+Tokens can reference each other in any order. A self-reference (`accent = "accent@0.7"`) takes the value
+**from the parent theme**. You can add your own tokens (`surface = "bg2@0.6"`) and use them in component
+sections.
 
-Невідомий токен у стилі компонента малюється яскраво-рожевим `#ff00ff`, щоб помилку було видно.
+An unknown token in a component style is drawn in bright pink `#ff00ff` so the mistake is visible.
 
-Усі токени (значення — тема `neon`):
+All tokens (values from the `neon` theme):
 
-| Токен          | neon               | Де використовується |
-|----------------|--------------------|---------------------|
-| `bg`           | `#05070d@0.92`     | основний фон панелей |
-| `bg2`          | `#0c101c@0.94`     | фон другого рівня: картки, підказки, плитки |
-| `line`         | `#96beff@0.18`     | тонкі роздільники |
-| `line2`        | `#96beff@0.32`     | рамки панелей |
-| `ink`          | `#e3eaf6`          | основний текст |
-| `ink_dim`      | `#8592ab`          | другорядний текст |
-| `ink_faint`    | `#465169`          | ледь помітний текст, порожні елементи |
-| `accent`       | `#7fe9ff`          | «лід»: фокус, активний воркспейс |
-| `accent2`      | `#4f7dff`          | «електрик»: другий акцент |
-| `accent3`      | `#9b6bff`          | фіолетовий: третій акцент |
-| `warn`         | `#ffb547`          | попередження |
-| `crit`         | `#ff3d9a`          | критичне |
-| `white`        | `#ffffff`          | білий |
-| `black`        | `#000000`          | чорний |
-| `panel_top`    | `#0c101c@0.99`     | верх градієнта великих панелей |
-| `panel_bottom` | `#05070d@0.99`     | низ градієнта великих панелей |
+| Token          | neon               | Used for |
+|----------------|--------------------|----------|
+| `bg`           | `#05070d@0.92`     | main panel background |
+| `bg2`          | `#0c101c@0.94`     | second-level background: cards, tooltips, tiles |
+| `line`         | `#96beff@0.18`     | thin separators |
+| `line2`        | `#96beff@0.32`     | panel borders |
+| `ink`          | `#e3eaf6`          | main text |
+| `ink_dim`      | `#8592ab`          | secondary text |
+| `ink_faint`    | `#465169`          | barely visible text, empty items |
+| `accent`       | `#7fe9ff`          | "ice": focus, active workspace |
+| `accent2`      | `#4f7dff`          | "electric": second accent |
+| `accent3`      | `#9b6bff`          | violet: third accent |
+| `warn`         | `#ffb547`          | warnings |
+| `crit`         | `#ff3d9a`          | critical |
+| `white`        | `#ffffff`          | white |
+| `black`        | `#000000`          | black |
+| `panel_top`    | `#0c101c@0.99`     | top of the gradient on large panels |
+| `panel_bottom` | `#05070d@0.99`     | bottom of the gradient on large panels |
 
-> Колір рамки вікна у фокусі поки що задається в `[border] color` конфігу.
+> The border color of the focused window is still set in the config's `[border] color`.
 
-### Градієнти (`[gradients]`)
+### Gradients (`[gradients]`)
 
 ```toml
 [gradients]
-# рівномірно розподілені кольори
+# evenly spaced colors
 glow = ["accent3", "accent"]
-# з позиціями 0…1
+# with positions 0…1
 chrome = [[0.0, "#ffffff"], [0.5, "#7d889e"], [1.0, "#a5b0c4"]]
 ```
 
-У стилях компонентів на градієнт посилаються як `"grad:chrome"`. Градієнти з токенів
-(як `accent` у `neon.toml`) автоматично йдуть за кольорами теми-нащадка.
+Component styles reference a gradient as `"grad:chrome"`. Gradients built from tokens (like `accent` in
+`neon.toml`) automatically follow the colors of a child theme.
 
-| Градієнт  | Призначення |
-|-----------|-------------|
-| `chrome`  | «хромований» текст (логотип, заголовки) |
-| `accent`  | акцентна лінія по нижньому краю панелей |
+| Gradient  | Purpose |
+|-----------|---------|
+| `chrome`  | "chrome" text (logo, titles) |
+| `accent`  | accent line along the bottom edge of panels |
 
-### Шрифти (`[fonts]`)
+### Fonts (`[fonts]`)
 
 ```toml
 [fonts]
 sans = { family = "Inter", size = 13, weight = 500 }
-mono = { size = 12 }               # лише розмір; family і weight — з батьківської теми
-display = "Michroma"               # коротко: лише family
+mono = { size = 12 }               # size only; family and weight come from the parent theme
+display = "Michroma"               # shorthand: family only
 icons = { family = "Segoe Fluent Icons", size = 14 }
 ```
 
-Поля: `family` (назва шрифту або інший токен: `family = "mono"`), `size` (px при 100%
-масштабі), `weight` (100…900), `italic` (true/false). Невказані поля беруться з батьківської теми.
+Fields: `family` (a font name or another token: `family = "mono"`), `size` (px at 100% scale), `weight`
+(100…900), `italic` (true/false). Fields you leave out come from the parent theme.
 
-| Токен     | neon |
+| Token     | neon |
 |-----------|------|
 | `sans`    | Geist 13 / 500 |
 | `mono`    | Geist Mono 11 / 500 |
 | `display` | Michroma 10 / 400 |
 | `icons`   | Segoe Fluent Icons 14 / 400 |
 
-Вбудовані в Tessel (встановлювати не треба): Geist, Geist Mono, Michroma, **Cormorant Garamond**
-(антиква з кирилицею) і **Cinzel** (римські капітелі, лише латиниця — для цифр і латинських
-написів; кирилиця ним не малюється). Інші шрифти мають бути встановлені в Windows.
+Bundled with Tessel (no installation needed): Geist, Geist Mono, Michroma, **Cormorant Garamond**
+(a serif with Cyrillic) and **Cinzel** (Roman capitals, Latin only: for numerals and Latin text; Cyrillic
+is not rendered with it). Other fonts must be installed in Windows.
 
-У стилях компонентів шрифт задається так само: `font = { family = "mono", size = 15 }`.
-Порожні поля беруться з токена, на який посилається `family` (або з типового токена компонента).
+Component styles set fonts the same way: `font = { family = "mono", size = 15 }`.
+Empty fields come from the token that `family` refers to (or from the component's default token).
 
-### Розміри (`[sizes]`)
+### Sizes (`[sizes]`)
 
-| Токен    | neon | Призначення |
-|----------|------|-------------|
-| `radius` | 0    | заокруглення кутів |
-| `cut`    | 14   | розмір «зрізаного» кута панелей |
-| `line`   | 1    | товщина ліній |
-| `gap`    | 8    | типовий відступ |
+| Token    | neon | Purpose |
+|----------|------|---------|
+| `radius` | 0    | corner rounding |
+| `cut`    | 14   | size of the "cut" panel corner |
+| `line`   | 1    | line thickness |
+| `gap`    | 8    | default spacing |
 
-Значення — px при 100% масштабі. Можна додавати свої.
+Values are px at 100% scale. You can add your own.
 
-## 3. Секції компонентів
+## 3. Component sections
 
-Будь-яка таблиця у файлі теми, крім `colors`, `gradients`, `fonts`, `sizes`, — секція
-компонента. Невідомі ключі в секції ігноруються; ключ з неправильним типом робить секцію
-типовою (з попередженням у лозі) — `tessel --check` покаже, що саме не так.
+Any table in a theme file other than `colors`, `gradients`, `fonts`, `sizes` is a component section.
+Unknown keys in a section are ignored; a key with the wrong type resets the section to defaults (with a
+warning in the log), and `tessel --check` shows exactly what is wrong.
 
-Без секції компонент виглядає **рівно так, як до появи тем**.
+Without a section a component looks **exactly as it did before themes existed**.
 
-### `[osd]` — підказка воркспейсів
+### `[osd]`: workspace OSD
 
-Рядок 1–9 при перемиканні воркспейсу. Малюється ядром (`tessel.exe`) через Direct2D, як і
-оболонка: доступні вбудовані шрифти, прозорість кольорів і градієнти. Прозорість усього вікна —
-`opacity`. Розмір `font.size` — висота комірки, як раніше в GDI: на екрані літери займають ~¾ її.
+The 1–9 strip shown when switching workspaces. It is drawn by the core (`tessel.exe`) with Direct2D, just
+like the shell: bundled fonts, color transparency and gradients are all available. Whole-window
+transparency is `opacity`. `font.size` is the cell height, as it used to be in GDI: on screen the glyphs
+take up ~¾ of it.
 
-| Ключ           | Типово           | Опис |
-|----------------|------------------|------|
-| `enabled`      | `true`           | `false` — не показувати підказку |
-| `bg`           | `"#18181c"`      | фон |
-| `current_bg`   | `"#409cff"`      | плитка поточного воркспейсу |
-| `current_fg`   | `"#ffffff"`      | цифра поточного воркспейсу |
-| `busy_fg`      | `"#dcdce1"`      | цифри воркспейсів з вікнами |
-| `empty_fg`     | `"#5a5a64"`      | цифри порожніх воркспейсів |
-| `border`       | немає            | колір рамки навколо підказки |
-| `border_width` | `1`              | товщина рамки, px |
-| `font`         | Segoe UI 30 / 600 | шрифт цифр |
-| `opacity`      | `0.92` (235/255) | непрозорість вікна, 0.05…1 |
-| `duration_ms`  | `700`            | скільки показувати до згасання |
-| `fade_ms`      | `150`            | тривалість згасання (кроками по 16 мс) |
-| `position`     | `"center"`       | `center`, `top` або `bottom` монітора |
-| `margin`       | `64`             | відступ від краю для `top` / `bottom` |
-| `cell`         | `48`             | ширина клітинки одного воркспейсу |
-| `height`       | `72`             | висота підказки |
-| `padding`      | `12`             | поля зліва і справа |
-| `radius`       | `0`              | заокруглення кутів вікна |
-| `cell_radius`  | `0`              | заокруглення плитки поточного воркспейсу |
-| `numerals`     | `"arabic"`       | `"roman"` — I, II … IX замість 1…9 |
-| `current_glow` | немає            | м'яке світіння за поточним воркспейсом |
-| `wave`, `frame`| немає            | орнаменти, див. нижче |
+| Key            | Default          | Description |
+|----------------|------------------|-------------|
+| `enabled`      | `true`           | `false` hides the OSD |
+| `bg`           | `"#18181c"`      | background |
+| `current_bg`   | `"#409cff"`      | tile of the current workspace |
+| `current_fg`   | `"#ffffff"`      | number of the current workspace |
+| `busy_fg`      | `"#dcdce1"`      | numbers of workspaces with windows |
+| `empty_fg`     | `"#5a5a64"`      | numbers of empty workspaces |
+| `border`       | none             | border color around the OSD |
+| `border_width` | `1`              | border thickness, px |
+| `font`         | Segoe UI 30 / 600 | font for the numbers |
+| `opacity`      | `0.92` (235/255) | window opacity, 0.05…1 |
+| `duration_ms`  | `700`            | how long to show it before fading |
+| `fade_ms`      | `150`            | fade duration (in 16 ms steps) |
+| `position`     | `"center"`       | `center`, `top` or `bottom` of the monitor |
+| `margin`       | `64`             | distance from the edge for `top` / `bottom` |
+| `cell`         | `48`             | width of one workspace cell |
+| `height`       | `72`             | OSD height |
+| `padding`      | `12`             | left and right padding |
+| `radius`       | `0`              | window corner rounding |
+| `cell_radius`  | `0`              | corner rounding of the current workspace tile |
+| `numerals`     | `"arabic"`       | `"roman"`: I, II … IX instead of 1…9 |
+| `current_glow` | none             | soft glow behind the current workspace |
+| `wave`, `frame`| none             | ornaments, see below |
 
-Якщо `current_bg` збігається з `bg`, плитка не малюється — лишається тільки світіння.
+If `current_bg` equals `bg`, the tile is not drawn and only the glow remains.
 
-Розміри — px при 100% масштабі.
+Sizes are px at 100% scale.
 
-### `[dock]` — док
+### `[dock]`: dock
 
-Розміри іконок, автоприховування і закріплені програми — у `[dock]` **конфігу**
-(`icon_size`, `magnify`, `autohide`, `pinned`). Тут — лише вигляд.
+Icon sizes, autohide and pinned apps live in the **config's** `[dock]`
+(`icon_size`, `magnify`, `autohide`, `pinned`). This section covers only the look.
 
-| Ключ               | Типово | Опис |
-|--------------------|--------|------|
-| `panel`            | `["bg2", "bg"]` | фон панелі: колір або градієнт згори донизу |
-| `border`           | `"line2"` | рамка панелі |
-| `border_width`     | `1` | товщина рамки (0 — без рамки) |
-| `cut`              | `10` | зрізані верхні кути (0 — прямі) |
-| `radius`           | `0` | заокруглена панель замість зрізаних кутів, якщо > 0 |
-| `underline`        | `[[0.0, "accent3@0"], [0.3, "accent3"], [0.6, "accent2"], [0.85, "accent"], [1.0, "white@0"]]` | світна лінія по нижньому краю (зліва направо) |
-| `underline_height` | `1.5` | її товщина (0 — без лінії) |
-| `separator`        | `"line2"` | роздільник між закріпленими й рештою |
-| `hover`            | `"accent@0.08"` | підсвітка іконки під мишею |
-| `hover_radius`     | `4` | її заокруглення |
-| `focus`            | `"accent"` | риска під програмою у фокусі |
-| `dot`              | `"ink"` | крапки — вікна на видимих воркспейсах |
-| `dot_hidden`       | `"ink_faint"` | крапки — вікна лише на схованих воркспейсах |
-| `idle_opacity`     | `0.82` | непрозорість іконки закріпленої програми без вікон |
-| `letter_bg`        | `"bg2"` | плитка з літерою, коли іконки немає |
-| `letter_fg`        | `"accent"` | літера |
-| `letter_font`      | `{ family = "display", weight = 400 }` | шрифт літери (розмір — від розміру іконки) |
-| `letter_radius`    | `6` | заокруглення плитки |
-| `label_bg`         | `"bg2"` | підпис над іконкою під мишею: фон |
-| `label_border`     | `"line2"` | рамка підпису |
-| `label_fg`         | `"ink"` | текст підпису |
-| `label_font`       | `{ family = "sans", size = 12.5, weight = 500 }` | шрифт підпису |
-| `label_radius`     | `0` | заокруглення підпису |
+| Key                | Default | Description |
+|--------------------|---------|-------------|
+| `panel`            | `["bg2", "bg"]` | panel background: a color or a top-to-bottom gradient |
+| `border`           | `"line2"` | panel border |
+| `border_width`     | `1` | border thickness (0: no border) |
+| `cut`              | `10` | cut top corners (0: square) |
+| `radius`           | `0` | rounded panel instead of cut corners, if > 0 |
+| `underline`        | `[[0.0, "accent3@0"], [0.3, "accent3"], [0.6, "accent2"], [0.85, "accent"], [1.0, "white@0"]]` | glowing line along the bottom edge (left to right) |
+| `underline_height` | `1.5` | its thickness (0: no line) |
+| `separator`        | `"line2"` | separator between pinned apps and the rest |
+| `hover`            | `"accent@0.08"` | highlight of the icon under the mouse |
+| `hover_radius`     | `4` | its corner rounding |
+| `focus`            | `"accent"` | mark under the focused app |
+| `dot`              | `"ink"` | dots: windows on visible workspaces |
+| `dot_hidden`       | `"ink_faint"` | dots: windows only on hidden workspaces |
+| `idle_opacity`     | `0.82` | icon opacity of a pinned app with no windows |
+| `letter_bg`        | `"bg2"` | letter tile shown when there is no icon |
+| `letter_fg`        | `"accent"` | the letter |
+| `letter_font`      | `{ family = "display", weight = 400 }` | letter font (size follows the icon size) |
+| `letter_radius`    | `6` | tile corner rounding |
+| `label_bg`         | `"bg2"` | label above the hovered icon: background |
+| `label_border`     | `"line2"` | label border |
+| `label_fg`         | `"ink"` | label text |
+| `label_font`       | `{ family = "sans", size = 12.5, weight = 500 }` | label font |
+| `label_radius`     | `0` | label corner rounding |
 
-Колір або градієнт (`panel`, `underline`) — це `"токен"`, `"grad:назва"`, список кольорів
-або список `[позиція, колір]`.
+A color or gradient (`panel`, `underline`) is a `"token"`, `"grad:name"`, a list of colors or a list of
+`[position, color]` pairs.
 
-### Орнаменти: `wave` і `frame`
+### Ornaments: `wave` and `frame`
 
-Бар (`[bar]`), лаунчер (`[launcher]`) і підказка воркспейсів (`[osd]`) вміють малювати дві
-прикраси. Обидві вимкнені, поки ключа немає; будь-яке поле можна пропустити — буде типове.
+The bar (`[bar]`), the launcher (`[launcher]`) and the workspace OSD (`[osd]`) can draw two decorations.
+Both are off until the key is present; any field can be omitted and falls back to its default.
 
-**`wave`** — «XMB-хвиля» як у меню PSP: кілька напівпрозорих стрічок із синусоїд поперек панелі.
+**`wave`**: an "XMB wave" like the PSP menu: several translucent ribbons made of sine waves running across
+the panel.
 
-| Поле | Типово | Що робить |
+| Field | Default | What it does |
 |---|---|---|
-| `color` | `"accent@0.10"` | заливка стрічок |
-| `edge` | `"accent@0.35"` | лінії по краях стрічок |
-| `edge_width` | `1` | товщина цих ліній, px |
-| `count` | `3` | скільки стрічок |
-| `amplitude` | `0.22` | розмах хвилі, частка висоти панелі |
-| `length` | `900` | довжина хвилі, px |
-| `thickness` | `0.3` | найбільша товщина стрічки, частка висоти |
-| `y` | `0.55` | де середня лінія, частка висоти (0 — верх) |
-| `phase` | `0` | зсув фази, радіани (щоб різні панелі не повторювали одна одну) |
+| `color` | `"accent@0.10"` | ribbon fill |
+| `edge` | `"accent@0.35"` | lines along the ribbon edges |
+| `edge_width` | `1` | thickness of those lines, px |
+| `count` | `3` | number of ribbons |
+| `amplitude` | `0.22` | wave amplitude, fraction of the panel height |
+| `length` | `900` | wavelength, px |
+| `thickness` | `0.3` | maximum ribbon thickness, fraction of the height |
+| `y` | `0.55` | position of the center line, fraction of the height (0 is the top) |
+| `phase` | `0` | phase shift, radians (so different panels do not repeat each other) |
 
-**`frame`** — тонка внутрішня рамка з ромбами-«коштовностями» в кутах і по центру.
+**`frame`**: a thin inner frame with diamond "jewels" in the corners and at the center.
 
-| Поле | Типово | Що робить |
+| Field | Default | What it does |
 |---|---|---|
-| `color` | `"accent2@0.55"` | лінія рамки |
-| `jewel` | `"accent"` | ромби |
-| `inset` | `4` | відступ від краю панелі, px |
-| `width` | `1` | товщина лінії, px |
-| `corner` | `3.5` | половина ромба в кутах, px (`0` — без них) |
-| `center` | `4.5` | половина центрального ромба, px (`0` — без нього) |
-| `flourish` | `26` | довжина «вусів» біля центрального ромба, px |
-| `line` | `true` | малювати саму лінію (інакше лише ромби) |
-| `center_top_only` | `false` | центральний ромб лише згори |
+| `color` | `"accent2@0.55"` | frame line |
+| `jewel` | `"accent"` | diamonds |
+| `inset` | `4` | inset from the panel edge, px |
+| `width` | `1` | line thickness, px |
+| `corner` | `3.5` | half-size of the corner diamonds, px (`0`: none) |
+| `center` | `4.5` | half-size of the center diamond, px (`0`: none) |
+| `flourish` | `26` | length of the "whiskers" next to the center diamond, px |
+| `line` | `true` | draw the line itself (otherwise only the diamonds) |
+| `center_top_only` | `false` | center diamond on the top edge only |
 
 ```toml
 [bar]
@@ -299,14 +301,14 @@ wave = { color = "accent@0.07", edge = "accent2@0.2", count = 2, y = 0.5 }
 frame = { color = "accent2@0.42", inset = 3, center = 0 }
 ```
 
-### Інші секції
+### Other sections
 
-`[bar]`, `[launcher]`, `[border]` та інші описані у своїх документах у `docs/customization/`.
-Механізм той самий: секція теми + `[style.<секція>]` з конфігу поверх.
+`[bar]`, `[launcher]`, `[border]` and others are described in their own documents in `docs/customization/`.
+The mechanism is the same: the theme section, with `[style.<section>]` from the config on top.
 
-## 4. Точкові зміни в конфігу: `[style.*]`
+## 4. Selective overrides in the config: `[style.*]`
 
-Не обов'язково робити свою тему, щоб змінити одну дрібницю:
+You do not need your own theme to change one small thing:
 
 ```toml
 # config.toml
@@ -318,19 +320,19 @@ duration_ms = 500
 
 [style.dock]
 hover = "accent@0.2"
-label_font = { weight = 700 }      # розмір і family лишаються з теми
+label_font = { weight = 700 }      # size and family stay from the theme
 ```
 
-`[style.X]` **глибоко зливається** поверх секції `[X]` теми: вкладені таблиці зливаються,
-а числа, рядки й масиви замінюються. Ключі ті самі, що й у секціях файлу теми.
+`[style.X]` is **deep-merged** on top of the theme's `[X]` section: nested tables are merged, while
+numbers, strings and arrays are replaced. The keys are the same as in theme file sections.
 
-Порядок накладання (кожен наступний виграє):
+Layering order (each later layer wins):
 
 ```
-вбудовані значення → neon → … → extends → ваша тема → [style.*] з config.toml
+built-in values → neon → … → extends → your theme → [style.*] from config.toml
 ```
 
-## 5. Розбиття конфігу: `include`
+## 5. Splitting the config: `include`
 
 ```toml
 # config.toml
@@ -341,18 +343,18 @@ theme = "paper"
 inner = 6
 ```
 
-- `include` — ключ **верхнього рівня** (до першої `[секції]`): рядок або список рядків.
-- Шляхи — **відносно файлу, в якому стоїть `include`** (абсолютні теж можна).
-- Порядок: файли зливаються по черзі (кожен наступний поверх попереднього), **головний файл —
-  останнім і виграє**. Тобто `[gaps] inner = 6` у `config.toml` переможе `inner` з `keys.toml`.
-- Злиття глибоке: `[keys]` з кількох файлів об'єднуються по клавішах, `[gaps]` — по полях.
-  Масиви, зокрема `[[rules]]`, **замінюються цілком**: тримайте всі правила в одному файлі.
-- Підключені файли можуть мати свій `include` (шляхи — відносно них).
-- Цикли (`a.toml` підключає `b.toml`, а той — `a.toml`) розриваються з попередженням.
-- Відсутній файл або файл зі зламаним TOML — попередження в лозі, файл пропускається,
-  решта конфігу працює.
+- `include` is a **top-level** key (before the first `[section]`): a string or a list of strings.
+- Paths are **relative to the file that contains the `include`** (absolute paths work too).
+- Order: files are merged one after another (each on top of the previous one), and **the main file comes
+  last and wins**. So `[gaps] inner = 6` in `config.toml` beats `inner` from `keys.toml`.
+- The merge is deep: `[keys]` from several files are combined key by key, `[gaps]` field by field.
+  Arrays, including `[[rules]]`, **are replaced whole**: keep all rules in one file.
+- Included files can have their own `include` (paths relative to them).
+- Cycles (`a.toml` includes `b.toml`, which includes `a.toml`) are broken with a warning.
+- A missing file or a file with broken TOML produces a warning in the log; the file is skipped and the
+  rest of the config works.
 
-Приклад `keys.toml`:
+Example `keys.toml`:
 
 ```toml
 [keys]
@@ -360,41 +362,41 @@ inner = 6
 "alt+shift+e" = "exec explorer.exe"
 ```
 
-## 6. Гаряче перечитування
+## 6. Hot reload
 
-- **Оболонка** (бар, док, лаунчер) кожні ~2 с перевіряє час зміни `config.toml`, усіх
-  підключених через `include` файлів і файлів активної теми (з ланцюжком `extends`). Змінився,
-  з'явився чи зник будь-який з них — конфіг і тема перечитуються, панелі перемальовуються.
-  Перезапуск не потрібен.
-- **Ядро** (рамка вікна, підказка воркспейсів `[osd]`) перечитує конфіг і тему за
-  **Alt+Shift+R** (команда `reload`).
-- Зламане значення ніколи не валить Tessel: попередження в лозі
-  (`%LOCALAPPDATA%\tessel\tessel.log`, `tessel-shell.log`), замість нього — типове.
+- The **shell** (bar, dock, launcher) checks the modification time of `config.toml`, every file pulled in
+  via `include` and the active theme's files (including the `extends` chain) every ~2 s. If any of them
+  changes, appears or disappears, the config and theme are reloaded and the panels are redrawn.
+  No restart needed.
+- The **core** (window border, workspace OSD `[osd]`) reloads the config and theme on
+  **Alt+Shift+R** (the `reload` command).
+- A broken value never crashes Tessel: you get a warning in the log
+  (`%LOCALAPPDATA%\tessel\tessel.log`, `tessel-shell.log`) and the default is used instead.
 
-## 7. Перевірка: `tessel.exe --check`
+## 7. Checking: `tessel.exe --check`
 
 ```
 > tessel.exe --check
-Конфіг: C:\Users\me\AppData\Roaming\tessel\config.toml
+Config: C:\Users\me\AppData\Roaming\tessel\config.toml
   include: C:\Users\me\AppData\Roaming\tessel\keys.toml
-Тема: «nord» (каталог тем: C:\Users\me\AppData\Roaming\tessel\themes)
-  файл: C:\Users\me\AppData\Roaming\tessel\themes\nord.toml
-  файл: C:\Users\me\AppData\Roaming\tessel\themes\neon.toml
-  попередження: [dock].hover: «acent@0.2»: невідомий токен кольору «acent»
-Доступні теми: neon, nord, paper
-Попереджень: 1.
+Theme: "nord" (themes directory: C:\Users\me\AppData\Roaming\tessel\themes)
+  file: C:\Users\me\AppData\Roaming\tessel\themes\nord.toml
+  file: C:\Users\me\AppData\Roaming\tessel\themes\neon.toml
+  warning: [dock].hover: "acent@0.2": unknown color token "acent"
+Available themes: neon, nocturne, nord, paper
+Warnings: 1.
 ```
 
-Перевіряє: синтаксис і типи в конфігу та всіх `include`, клавіші й команди, ланцюжок тем,
-кожен токен, кольори й градієнти в секціях компонентів (усе, що схоже на колір: `#…`,
-`токен@0.5`, `grad:…`), секції `[osd]` і `[dock]`. Нічого не запускає і не змінює.
+It checks: syntax and types in the config and every `include`, keys and commands, the theme chain, every
+token, colors and gradients in component sections (anything that looks like a color: `#…`, `token@0.5`,
+`grad:…`), and the `[osd]` and `[dock]` sections. It starts nothing and changes nothing.
 
-Код виходу: `0` — усе гаразд, `1` — є попередження, `2` — конфіг не розбирається
-(Tessel у такому разі запуститься з типовим конфігом).
+Exit code: `0` all good, `1` there are warnings, `2` the config does not parse
+(in that case Tessel starts with the default config).
 
-## 8. Приклади
+## 8. Examples
 
-### Своя тема на основі nord
+### Your own theme based on nord
 
 ```toml
 # themes\nord-green.toml
@@ -414,7 +416,7 @@ position = "bottom"
 theme = "nord-green"
 ```
 
-### Неон з більшим шрифтом і круглим доком
+### Neon with a larger font and a rounded dock
 
 ```toml
 # themes\neon-big.toml
@@ -431,7 +433,7 @@ cut = 0
 label_radius = 6
 ```
 
-### Мінімалістична підказка воркспейсів
+### Minimalist workspace OSD
 
 ```toml
 [style.osd]
@@ -447,7 +449,7 @@ font = { family = "Segoe UI Variable Display", size = 26, weight = 500 }
 duration_ms = 450
 ```
 
-### Вимкнути підказку воркспейсів
+### Disable the workspace OSD
 
 ```toml
 [style.osd]

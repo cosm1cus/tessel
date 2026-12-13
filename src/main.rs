@@ -1,4 +1,4 @@
-// У релізі — без консольного вікна (лог у %LOCALAPPDATA%\tessel\tessel.log).
+// Release builds have no console window (log goes to %LOCALAPPDATA%\tessel\tessel.log).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -21,7 +21,7 @@ static DONE: AtomicBool = AtomicBool::new(false);
 
 unsafe extern "system" fn ctrl_handler(_: u32) -> BOOL {
     msg::send(Msg::Shutdown);
-    // Дати потоку стану повернути вікна і таскбар до того, як Windows уб'є процес.
+    // Give the state thread time to restore windows and the taskbar before Windows kills the process.
     for _ in 0..40 {
         if DONE.load(Ordering::SeqCst) {
             break;
@@ -35,25 +35,25 @@ fn spawn_guard() {
     let Ok(exe) = std::env::current_exe() else { return };
     let guard = exe.with_file_name("tessel-guard.exe");
     if !guard.exists() {
-        log::warn(format!("охоронця немає ({}): після аварії вікна доведеться повертати вручну", guard.display()));
+        log::warn(format!("no guard ({}): after a crash, windows will have to be restored by hand", guard.display()));
         return;
     }
     match std::process::Command::new(&guard).arg(std::process::id().to_string()).spawn() {
-        Ok(c) => log::info(format!("охоронець запущено, pid {}", c.id())),
-        Err(e) => log::error(format!("не вдалося запустити охоронця: {e}")),
+        Ok(c) => log::info(format!("guard started, pid {}", c.id())),
+        Err(e) => log::error(format!("failed to start the guard: {e}")),
     }
 }
 
-/// Оболонка (бар, док, лаунчер) — окремий процес без прав адміністратора:
-/// її падіння не зачіпає вікна, а програми з доку стартують як звичайні.
+/// The shell (bar, dock, launcher) is a separate process without admin rights:
+/// a crash there does not affect windows, and apps launched from the dock start as normal ones.
 fn spawn_shell(elevated: bool) {
     let Ok(exe) = std::env::current_exe() else { return };
     let shell = exe.with_file_name("tessel-shell.exe");
     if !shell.exists() {
-        log::warn(format!("оболонки немає ({}) — без бару і доку", shell.display()));
+        log::warn(format!("no shell ({}): running without bar and dock", shell.display()));
         return;
     }
-    log::info("запускаю оболонку");
+    log::info("starting the shell");
     let cfg = tessel::config::config_path();
     tessel::launch::spawn(format!("\"{}\" --config \"{}\"", shell.display(), cfg.display()), elevated);
 }
@@ -61,7 +61,7 @@ fn spawn_shell(elevated: bool) {
 fn main() {
     log::init("tessel");
     std::panic::set_hook(Box::new(|p| {
-        log::error(format!("ПАНІКА: {p}"));
+        log::error(format!("PANIC: {p}"));
     }));
 
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -70,7 +70,7 @@ fn main() {
             let _ =
                 windows::Win32::System::Console::AttachConsole(windows::Win32::System::Console::ATTACH_PARENT_PROCESS);
         }
-        // перевірити конфіг (з include) і тему: нічого не запускає і не змінює
+        // check the config (with includes) and the theme: starts and changes nothing
         let (report, code) = tessel::theme::check();
         for line in report {
             println!("{line}");
@@ -79,7 +79,7 @@ fn main() {
     }
     if args.iter().any(|a| a == "--version" || a == "--list") {
         unsafe {
-            // релізна збірка без консолі: під'єднатись до консолі, з якої запустили
+            // release build has no console: attach to the console we were launched from
             let _ =
                 windows::Win32::System::Console::AttachConsole(windows::Win32::System::Console::ATTACH_PARENT_PROCESS);
         }
@@ -90,11 +90,11 @@ fn main() {
         return;
     }
 
-    // Один екземпляр.
+    // Single instance.
     unsafe {
         let _m = CreateMutexW(None, true, w!("Local\\tessel-core"));
         if GetLastError() == ERROR_ALREADY_EXISTS {
-            log::warn("tessel уже запущено — виходжу");
+            log::warn("tessel is already running, exiting");
             return;
         }
         std::mem::forget(_m);
@@ -102,28 +102,28 @@ fn main() {
     }
     cloak::com_init_mta();
 
-    // Попередній запуск упав, а охоронець не встиг (або його не було)?
+    // Did the previous run crash before the guard could clean up (or was there no guard)?
     if let Some(old) = Journal::read()
         && !old.clean
         && (!old.cloaked.is_empty() || old.taskbar_hidden || !old.faded.is_empty() || !old.decor.is_empty())
     {
-        log::warn("журнал попереднього запуску не чистий — відновлюю");
+        log::warn("journal of the previous run is not clean, restoring");
         recovery::restore(&old);
     }
 
     let (cfg, warnings) = Config::load();
     for w in &warnings {
-        log::warn(format!("конфіг: {w}"));
+        log::warn(format!("config: {w}"));
     }
     if let Err(e) = tessel::theme::apply(&cfg) {
-        log::warn(format!("тема: {e}"));
+        log::warn(format!("theme: {e}"));
     }
     log::info(format!(
-        "права адміністратора: {}; клавіш: {}",
+        "admin rights: {}; bindings: {}",
         if win::self_elevated() {
-            "так"
+            "yes"
         } else {
-            "ні (гарячі клавіші не працюватимуть над вікнами адміністратора)"
+            "no (hotkeys will not work over elevated windows)"
         },
         cfg.bindings.len()
     ));
@@ -143,8 +143,8 @@ fn main() {
     }
     events::start();
     if hide_taskbar {
-        // Робоча область після автоприховування оновлюється не миттєво, а повідомлення
-        // про це могло прийти ще до вікна подій — перечитуємо монітори самі.
+        // The work area is not updated immediately after auto-hide, and the notification
+        // may have arrived before the event window existed, so re-read the monitors ourselves.
         std::thread::sleep(Duration::from_millis(300));
         wm.on_display_changed();
     }
@@ -163,7 +163,7 @@ fn main() {
     unsafe {
         let _ = SetConsoleCtrlHandler(Some(ctrl_handler), true);
     }
-    log::info("готово");
+    log::info("ready");
 
     while wm.running {
         let Ok(first) = rx.recv() else { break };
@@ -177,36 +177,36 @@ fn main() {
     hook::stop();
     events::stop();
     wm.shutdown();
-    // дати оболонці отримати «quit»
+    // let the shell receive "quit"
     std::thread::sleep(Duration::from_millis(150));
     DONE.store(true, Ordering::SeqCst);
-    log::info("вихід");
+    log::info("exit");
 }
 
-/// `tessel --list`: лише показує монітори і рішення фільтра для кожного вікна. Нічого не змінює.
+/// `tessel --list`: only shows the monitors and the filter verdict for each window. Changes nothing.
 fn list() {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
     let (cfg, warnings) = Config::load();
     for w in &warnings {
-        println!("конфіг: {w}");
+        println!("config: {w}");
     }
-    println!("права адміністратора: {}", if win::self_elevated() { "так" } else { "ні" });
-    println!("\nМонітори:");
+    println!("admin rights: {}", if win::self_elevated() { "yes" } else { "no" });
+    println!("\nMonitors:");
     for (i, m) in tessel::monitors::enumerate().iter().enumerate() {
         println!(
-            "  {} {} {:?} робоча {:?} dpi {}{} → воркспейс {}",
+            "  {} {} {:?} work {:?} dpi {}{} → workspace {}",
             i + 1,
             m.device,
             m.rect,
             m.work,
             m.dpi,
-            if m.primary { " (основний)" } else { "" },
+            if m.primary { " (primary)" } else { "" },
             i + 1
         );
     }
-    println!("\nВікна (згори вниз за Z):");
+    println!("\nWindows (top to bottom in Z order):");
     let me = std::process::id();
     for h in win::top_level_windows() {
         let i = win::info(h);
@@ -216,16 +216,16 @@ fn list() {
         }
         let rule = cfg.rule_for(&i.exe, &i.class, &i.title).and_then(|r| r.action);
         let verdict = match (v, rule) {
-            (win::Verdict::Ignore, _) => "не чіпати".to_string(),
-            (win::Verdict::NotYet, _) => "пропустити (сховане/без заголовка)".to_string(),
-            (_, Some(a)) => format!("правило: {a:?}"),
-            (win::Verdict::Float, None) => "плаваюче".to_string(),
-            (win::Verdict::Tile, None) => "тайл".to_string(),
+            (win::Verdict::Ignore, _) => "ignore".to_string(),
+            (win::Verdict::NotYet, _) => "skip (hidden/untitled)".to_string(),
+            (_, Some(a)) => format!("rule: {a:?}"),
+            (win::Verdict::Float, None) => "floating".to_string(),
+            (win::Verdict::Tile, None) => "tiled".to_string(),
         };
         let mut t = i.title.clone();
         if t.chars().count() > 50 {
             t = t.chars().take(50).collect::<String>() + "…";
         }
-        println!("  {h:#010x} {verdict:<36} {:<24} {:<32} «{t}»", i.exe, i.class);
+        println!("  {h:#010x} {verdict:<36} {:<24} {:<32} \"{t}\"", i.exe, i.class);
     }
 }

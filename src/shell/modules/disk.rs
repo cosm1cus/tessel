@@ -1,5 +1,5 @@
-//! Модуль disk: вільне місце на диску. Опитується у своєму потоці — мережевий диск,
-//! що «заснув», не загальмує бар.
+//! disk module: free disk space. Polled on its own thread, so a network drive
+//! that has "gone to sleep" won't stall the bar.
 
 use std::sync::Arc;
 use std::time::Duration;

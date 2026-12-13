@@ -1,5 +1,5 @@
-//! Tessel — тайлінговий віконний менеджер для Windows 11.
-//! Архітектура: docs/ARCHITECTURE.md. Підстава для рішень: probes/RESULTS.md.
+//! Tessel — a tiling window manager for Windows 11.
+//! Architecture: docs/ARCHITECTURE.md. Rationale behind the decisions: probes/RESULTS.md.
 
 pub mod anim;
 pub mod cloak;

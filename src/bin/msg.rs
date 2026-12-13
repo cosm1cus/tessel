@@ -1,6 +1,6 @@
-//! tessel-msg — консольний клієнт IPC ядра: команди, стан, підписка на події.
-//! Під'єднується до каналу ядра як звичайний клієнт (без Hello), тож оболонку не зачіпає.
-//! Довідка: `tessel-msg --help`, docs/customization/scripting.md.
+//! tessel-msg — console IPC client for the core: commands, state, event subscription.
+//! Connects to the core's pipe as a plain client (no Hello), so it does not affect the shell.
+//! Help: `tessel-msg --help`, docs/customization/scripting.md.
 
 use std::io::Write;
 use std::process::ExitCode;
@@ -11,9 +11,9 @@ use std::time::{Duration, Instant};
 use tessel::ctl::{self, EXIT_FAILED, EXIT_NO_CORE, EXIT_OK, EXIT_USAGE, Mode};
 use tessel::ipc::{Conn, Event, Request, State};
 
-/// Скільки чекати, поки ядро відкриє канал (воно могло щойно стартувати).
+/// How long to wait for the core to open the pipe (it may have just started).
 const CONNECT_WAIT: Duration = Duration::from_secs(1);
-/// Скільки чекати відповідь на команду / перший стан.
+/// How long to wait for a command reply / the first state.
 const REPLY_WAIT: Duration = Duration::from_secs(5);
 
 fn main() -> ExitCode {
@@ -21,7 +21,7 @@ fn main() -> ExitCode {
     let opts = match ctl::parse_args(&args) {
         Ok(o) => o,
         Err(e) => {
-            eprintln!("tessel-msg: {e}\nДовідка: tessel-msg --help");
+            eprintln!("tessel-msg: {e}\nSee: tessel-msg --help");
             return ExitCode::from(EXIT_USAGE);
         }
     };
@@ -64,13 +64,13 @@ fn connect() -> Result<Arc<Conn>, u8> {
     match Conn::connect_wait(CONNECT_WAIT) {
         Some(c) => Ok(Arc::new(c)),
         None => {
-            eprintln!("tessel-msg: ядро Tessel не запущене (немає каналу {})", tessel::ipc::PIPE);
+            eprintln!("tessel-msg: the Tessel core is not running (no pipe {})", tessel::ipc::PIPE);
             Err(EXIT_NO_CORE)
         }
     }
 }
 
-/// Читати рядки з каналу в окремому потоці (щоб головний міг чекати з таймаутом).
+/// Read lines from the pipe on a separate thread (so the main thread can wait with a timeout).
 fn reader(c: &Arc<Conn>) -> Receiver<String> {
     let (tx, rx) = channel::<String>();
     let c = c.clone();
@@ -82,7 +82,7 @@ fn reader(c: &Arc<Conn>) -> Receiver<String> {
     rx
 }
 
-/// Чекати першу подію, для якої `f` повертає Some.
+/// Wait for the first event for which `f` returns Some.
 fn wait_for<T>(rx: &Receiver<String>, mut f: impl FnMut(Event) -> Option<T>) -> Result<T, u8> {
     let deadline = Instant::now() + REPLY_WAIT;
     loop {
@@ -96,11 +96,11 @@ fn wait_for<T>(rx: &Receiver<String>, mut f: impl FnMut(Event) -> Option<T>) -> 
                 }
             }
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                eprintln!("tessel-msg: ядро не відповіло за {} с", REPLY_WAIT.as_secs());
+                eprintln!("tessel-msg: the core did not reply within {} s", REPLY_WAIT.as_secs());
                 return Err(EXIT_NO_CORE);
             }
             Err(_) => {
-                eprintln!("tessel-msg: ядро закрило з'єднання");
+                eprintln!("tessel-msg: the core closed the connection");
                 return Err(EXIT_NO_CORE);
             }
         }
@@ -110,7 +110,7 @@ fn wait_for<T>(rx: &Receiver<String>, mut f: impl FnMut(Event) -> Option<T>) -> 
 fn fetch_state() -> Result<State, u8> {
     let c = connect()?;
     let rx = reader(&c);
-    // ядро шле останній стан одразу після під'єднання
+    // the core sends the latest state right after connecting
     wait_for(&rx, |e| match e {
         Event::State(s) => Some(s),
         _ => None,
@@ -127,7 +127,7 @@ fn run_command(cmd: &str) -> u8 {
     let req = Request::Call { id, cmd: cmd.to_string(), client: 0 };
     let Ok(line) = serde_json::to_string(&req) else { return EXIT_USAGE };
     if !c.write_line(&line) {
-        eprintln!("tessel-msg: не вдалося надіслати команду");
+        eprintln!("tessel-msg: failed to send the command");
         return EXIT_NO_CORE;
     }
     let reply = wait_for(&rx, |e| match e {
@@ -140,7 +140,7 @@ fn run_command(cmd: &str) -> u8 {
             EXIT_OK
         }
         Ok((false, e)) => {
-            eprintln!("помилка: {}", e.unwrap_or_default());
+            eprintln!("error: {}", e.unwrap_or_default());
             EXIT_FAILED
         }
         Err(code) => code,
@@ -155,7 +155,7 @@ fn subscribe(filter: Vec<String>) -> u8 {
     let req = Request::Subscribe { events: filter.clone() };
     let Ok(line) = serde_json::to_string(&req) else { return EXIT_USAGE };
     if !c.write_line(&line) {
-        eprintln!("tessel-msg: не вдалося підписатися");
+        eprintln!("tessel-msg: failed to subscribe");
         return EXIT_NO_CORE;
     }
     let mut out = std::io::stdout().lock();
@@ -165,10 +165,10 @@ fn subscribe(filter: Vec<String>) -> u8 {
             .and_then(|v| v.get("t").and_then(|t| t.as_str()).map(String::from))
             .unwrap_or_default();
         if ctl::event_wanted(&filter, &t) && writeln!(out, "{}", ctl::ascii_json(l)).is_err() {
-            // читач виводу закрився (наприклад, `| Select-Object -First 1`)
+            // the output reader went away (e.g. `| Select-Object -First 1`)
             std::process::exit(EXIT_OK as i32);
         }
     });
-    // ядро завершилось і закрило канал
+    // the core exited and closed the pipe
     EXIT_OK
 }

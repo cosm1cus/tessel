@@ -1,70 +1,70 @@
-# Tessel: архітектура ядра (v0)
+# Tessel: core architecture (v0)
 
-Робоча назва — **Tessel** (від *tessellation*, «замощення»). Її можна змінити в будь-який момент.
+The working name is **Tessel** (from *tessellation*). It can be changed at any time.
 
-Цей документ спирається на два джерела: дослідження `reports/Дослідження тайлінгової оболонки Windows.md` і результати експериментів `probes/RESULTS.md`.
+This document is based on two sources: the research report `reports/Дослідження тайлінгової оболонки Windows.md` and the experiment results in `probes/RESULTS.md`.
 
-## Процеси
+## Processes
 
 ```
-tessel.exe  (ядро, бажано з правами адміністратора: тест 5)
-  ├─ потік «події»   SetWinEventHook + приховане вікно (WM_DISPLAYCHANGE, TaskbarCreated, сторож таскбару)
-  ├─ потік «клавіші» WH_KEYBOARD_LL; рішення приймає сам, нічого не чекає, команди віддає в канал
-  ├─ потік «таймер»  відкладені перевірки (повторно перечитати вікно через N мс)
-  └─ потік «стан»    єдиний власник стану; вичитує весь канал, потім один раз розставляє вікна
-tessel-guard.exe    (охоронець) чекає на смерть ядра → повертає вікна з журналу і таскбар
+tessel.exe  (core, preferably elevated: test 5)
+  ├─ "events" thread  SetWinEventHook + hidden window (WM_DISPLAYCHANGE, TaskbarCreated, taskbar watchdog)
+  ├─ "keys" thread    WH_KEYBOARD_LL; decides on its own, never waits, sends commands to the channel
+  ├─ "timer" thread   deferred checks (re-read a window after N ms)
+  └─ "state" thread   sole owner of the state; drains the whole channel, then arranges windows once
+tessel-guard.exe    (guard) waits for the core to die → restores windows from the journal and the taskbar
 ```
 
-**Чому окремий охоронець.** Тест 1 показав, що сховане вікно лишається схованим, коли процес помирає. Panic hook не ловить аварійне завершення через нестачу пам'яті (GlazeWM PR #1348), тому відновлення має жити поза ядром.
+**Why a separate guard.** Test 1 showed that a hidden window stays hidden when its process dies. A panic hook does not catch an abort caused by running out of memory (GlazeWM PR #1348), so recovery has to live outside the core.
 
-## Стан
+## State
 
-- **Вікно**: hwnd, воркспейс, `floating`, `minimized`, exe, клас, заголовок.
-- **Воркспейс 1–9** (спільні для моніторів, як у Hyprland): дерево dwindle, список плаваючих вікон, сфокусоване вікно, повноекранне вікно, монітор (якщо показаний).
-- **Монітор**: прямокутник, робоча область, показаний воркспейс.
-- Події з усіх потоків приходять в один канал. Потік стану забирає все, що накопичилось, і **тільки потім** один раз перераховує розкладку. Так шквал подій сам злипається в одну дію.
+- **Window**: hwnd, workspace, `floating`, `minimized`, exe, class, title.
+- **Workspaces 1–9** (shared across monitors, as in Hyprland): dwindle tree, list of floating windows, focused window, fullscreen window, monitor (if shown).
+- **Monitor**: rectangle, work area, shown workspace.
+- Events from all threads arrive on a single channel. The state thread takes everything that has piled up and **only then** recomputes the layout once. That way a storm of events naturally coalesces into a single action.
 
-## Дерево dwindle (проти бага GlazeWM #1186)
+## Dwindle tree (against GlazeWM bug #1186)
 
-- Дерево лежить в арені (`Vec`) з батьківськими посиланнями. Тому не буває вузлів, від'єднаних від дерева, на які ще хтось посилається.
-- Нове вікно ділить сфокусоване по довшій стороні.
-- Після кожної операції `validate()` перевіряє інваріанти. Якщо вони порушені, ядро **відновлює** дерево зі списку вікон і пише в лог, а не падає.
-- Модальних вікон з помилками немає зовсім (GlazeWM PR #1311).
+- The tree lives in an arena (`Vec`) with parent links. So there can be no nodes detached from the tree that something still points to.
+- A new window splits the focused one along its longer side.
+- After every operation `validate()` checks the invariants. If they are violated, the core **rebuilds** the tree from the window list and logs it instead of crashing.
+- There are no modal error dialogs at all (GlazeWM PR #1311).
 
-## Ховання вікон
+## Hiding windows
 
-- Неактивні воркспейси ховаються через `IApplicationView::SetCloak`: це перевірено в тестах 1 і 7, плюс 10 перезапусків Провідника в тесті 3.
-- hwnd записується в журнал `%LOCALAPPDATA%\tessel\journal.json` **до** cloak. Запис атомарний: спершу тимчасовий файл, потім rename.
-- Під час перемикання воркспейсу спершу показуємо нові вікна, потім ховаємо старі. Так менше мерехтіння.
+- Inactive workspaces are hidden with `IApplicationView::SetCloak`: verified in tests 1 and 7, plus 10 Explorer restarts in test 3.
+- The hwnd is written to the journal `%LOCALAPPDATA%\tessel\journal.json` **before** cloaking. The write is atomic: a temporary file first, then rename.
+- When switching workspaces, new windows are shown first and old ones hidden after. That reduces flicker.
 
-## Позиціонування
+## Positioning
 
-- `SetWindowPos(SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS)`. Асинхронний режим потрібен, щоб завислий застосунок не блокував ядро.
-- Невидиму рамку компенсуємо за `DWMWA_EXTENDED_FRAME_BOUNDS`.
-- Розгорнуте вікно спершу відновлюємо зі стану «розгорнуто».
-- Якщо прямокутник після переміщення не збігся з цільовим, робимо другий прохід (типово для різного DPI).
+- `SetWindowPos(SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS)`. Async mode is needed so that a hung app cannot block the core.
+- The invisible frame is compensated using `DWMWA_EXTENDED_FRAME_BOUNDS`.
+- A maximized window is first restored from the maximized state.
+- If the rectangle after the move does not match the target, a second pass is made (typical with mixed DPI).
 
-## Клавіші (тест 6/6b)
+## Keys (test 6/6b)
 
-- Модифікатор — **лише лівий Alt**. AltGr не чіпаємо.
-- Клавіші розпізнаються за скан-кодом, тому працюють у будь-якій розкладці.
-- Коли гаряча клавіша спрацювала, одразу надсилається маска `vkE8`. Відпускання Alt **ніколи** не ковтається і не підробляється.
-- Наші власні SendInput позначені `dwExtraInfo` і пропускаються. Події, які генерує Kanata, обробляються як звичайні.
-- Ігровий режим: якщо на передньому плані повноекранне вікно або `SHQueryUserNotificationState` каже «D3D fullscreen», хук пропускає все одразу.
-- Хук може тихо злетіти. Тому раз на 5 с перевіряємо: якщо введення було, а хук давно не викликався, ставимо його заново.
+- The modifier is **left Alt only**. AltGr is left alone.
+- Keys are recognized by scan code, so they work in any keyboard layout.
+- As soon as a hotkey fires, a `vkE8` mask is sent. Alt release is **never** swallowed or faked.
+- Our own SendInput events are tagged with `dwExtraInfo` and skipped. Events generated by Kanata are handled like any other.
+- Game mode: if a fullscreen window is in the foreground or `SHQueryUserNotificationState` reports "D3D fullscreen", the hook passes everything through immediately.
+- The hook can silently get dropped. So every 5 s we check: if there was input but the hook has not been called for a long time, we install it again.
 
-## Таскбар (тест 2)
+## Taskbar (test 2)
 
-- Вмикаємо автоприховування, ховаємо `Shell_TrayWnd` і `Shell_SecondaryTrayWnd`.
-- Сторож на `EVENT_OBJECT_SHOW` ховає їх щоразу, коли Explorer показує їх знову.
-- Після `TaskbarCreated` (Explorer перезапустився) ховаємо таскбар заново.
-- Початковий стан автоприховування записується в журнал. Його повертає ядро при виході, а при падінні — охоронець.
+- We enable autohide and hide `Shell_TrayWnd` and `Shell_SecondaryTrayWnd`.
+- A watchdog on `EVENT_OBJECT_SHOW` hides them every time Explorer shows them again.
+- After `TaskbarCreated` (Explorer restarted) the taskbar is hidden again.
+- The original autohide state is written to the journal. The core restores it on exit, and the guard does so after a crash.
 
-## Запуск програм
+## Launching programs
 
-- Якщо ядро має права адміністратора, програми запускаються через Explorer (`IShellDispatch2::ShellExecute`), тобто без прав адміністратора.
-- Якщо це не вдалося, запасний варіант — звичайний `ShellExecuteW`.
+- If the core is elevated, programs are launched through Explorer (`IShellDispatch2::ShellExecute`), i.e. without administrator rights.
+- If that fails, the fallback is a plain `ShellExecuteW`.
 
-## Що НЕ входить у v0
+## Not in v0
 
-Бар, док, лаунчер, трей, IPC для бару, групи-вкладки, scratchpad, анімації, огляд воркспейсів, ресайз мишею і автостарт.
+Bar, dock, launcher, tray, IPC for the bar, tab groups, scratchpad, animations, workspace overview, mouse resizing and autostart.

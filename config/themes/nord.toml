@@ -1,6 +1,6 @@
-# Tessel — тема «nord»: спокійна синьо-сіра (палітра Nord, nordtheme.com).
-# Заокруглені кути замість зрізаних, без неонового світіння.
-# Увімкнути: у config.toml  theme = "nord"
+# Tessel: the "nord" theme, calm blue-grey (the Nord palette, nordtheme.com).
+# Rounded corners instead of cut ones, no neon glow.
+# Enable it in config.toml:  theme = "nord"
 
 name = "nord"
 extends = "neon"
@@ -51,7 +51,7 @@ hover = "accent@0.12"
 letter_fg = "accent"
 
 [bar]
-# м'яка «пігулка» замість зрізаних кутів
+# a soft "pill" instead of cut corners
 cut = 0
 radius = 10
 background = ["bg2", "bg"]

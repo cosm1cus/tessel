@@ -1,8 +1,8 @@
-//! Налаштування лаунчера: `[launcher]` у config.toml (записи, вкладки, префікси, клавіші).
-//! Вигляд — окремо, у стилі теми `[style.launcher]` (src/shell/launcher/style.rs).
+//! Launcher settings: `[launcher]` in config.toml (entries, tabs, prefixes, keys).
+//! The look lives separately, in the theme style `[style.launcher]` (src/shell/launcher/style.rs).
 //!
-//! Тут лише дані й чиста логіка (розбір, перевірка, префікси, шаблони, glob) — щоб її
-//! можна було перевірити тестами без вікон.
+//! Only data and pure logic here (parsing, validation, prefixes, templates, glob), so it
+//! can be unit-tested without any windows.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -10,38 +10,38 @@ use std::time::SystemTime;
 
 use serde::Deserialize;
 
-/// Вбудовані вкладки.
+/// Built-in tabs.
 pub const APPS: &str = "apps";
 pub const FOLDERS: &str = "folders";
 pub const START: &str = "start";
 
-/// Поведінка лаунчера.
+/// Launcher behaviour.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
 pub struct LauncherCfg {
-    /// Вкладка, з якої відкривається лаунчер.
+    /// Tab the launcher opens on.
     pub default_tab: String,
-    /// Порядок і набір вкладок; порожній — apps, folders, start і всі власні вкладки.
+    /// Tab order and set; empty — apps, folders, start and all custom tabs.
     pub tabs: Vec<String>,
-    /// Які джерела показувати у вкладці «Програми».
+    /// Which sources to show in the Apps tab.
     pub sources: SourcesCfg,
-    /// Скільки результатів показувати щонайбільше.
+    /// Maximum number of results to show.
     pub max_results: usize,
-    /// Шаблон пошуку в інтернеті, `{q}` — запит.
+    /// Web search URL template, `{q}` is the query.
     pub web_search: String,
-    /// Назва пошуковика в підписі.
+    /// Search engine name shown in the label.
     pub web_name: String,
-    /// Вбудовані префікси (">", "?", "/", "="); порожній рядок — вимкнути.
+    /// Built-in prefixes (">", "?", "/", "="); an empty string disables one.
     pub builtin_prefixes: BuiltinPrefixes,
-    /// Дії на Enter / Ctrl+Enter / Shift+Enter / Ctrl+Shift+Enter за видом елемента.
+    /// Actions for Enter / Ctrl+Enter / Shift+Enter / Ctrl+Shift+Enter, per item kind.
     pub actions: HashMap<String, KeyActions>,
-    /// Власні записи: `[[launcher.entry]]`.
+    /// Custom entries: `[[launcher.entry]]`.
     pub entry: Vec<EntryCfg>,
-    /// Власні префікси: `[[launcher.prefix]]`.
+    /// Custom prefixes: `[[launcher.prefix]]`.
     pub prefix: Vec<PrefixCfg>,
-    /// Власні вкладки: `[[launcher.tab]]`.
+    /// Custom tabs: `[[launcher.tab]]`.
     pub tab: Vec<TabCfg>,
-    /// Індекс папок у ядрі: виключення і диски.
+    /// Folder index in the core: exclusions and drives.
     pub folders: FoldersCfg,
 }
 
@@ -67,15 +67,15 @@ impl Default for LauncherCfg {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
 pub struct SourcesCfg {
-    /// Програми з меню «Пуск».
+    /// Apps from the Start menu.
     pub apps: bool,
-    /// Відкриті вікна (коли є запит).
+    /// Open windows (when there is a query).
     pub windows: bool,
-    /// Калькулятор без префікса (з префіксом «=» працює завжди).
+    /// Calculator without a prefix (with the `=` prefix it always works).
     pub calc: bool,
-    /// Останній рядок «Шукати в інтернеті: …».
+    /// The trailing "Search the web: …" row.
     pub web: bool,
-    /// Власні записи `[[launcher.entry]]`.
+    /// Custom entries `[[launcher.entry]]`.
     pub entries: bool,
 }
 
@@ -88,13 +88,13 @@ impl Default for SourcesCfg {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
 pub struct BuiltinPrefixes {
-    /// «> команда» — виконати.
+    /// `> command` — run.
     pub run: String,
-    /// «? текст» — шукати в інтернеті.
+    /// `? text` — search the web.
     pub web: String,
-    /// «/» — перейти до пошуку папок.
+    /// `/` — switch to folder search.
     pub folders: String,
-    /// «= вираз» — калькулятор.
+    /// `= expression` — calculator.
     pub calc: String,
 }
 
@@ -104,7 +104,7 @@ impl Default for BuiltinPrefixes {
     }
 }
 
-/// Дії для однієї з чотирьох комбінацій з Enter; порожньо — типова дія для цього виду.
+/// Actions for the four Enter combinations; empty — the default action for this kind.
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct KeyActions {
@@ -114,44 +114,44 @@ pub struct KeyActions {
     pub ctrl_shift_enter: String,
 }
 
-/// Власний запис лаунчера.
+/// Custom launcher entry.
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct EntryCfg {
     pub name: String,
-    /// Що запускати: команда, шлях до файлу / папки / ярлика або URL.
+    /// What to launch: a command, a path to a file / folder / shortcut, or a URL.
     pub exec: String,
-    /// Аргументи (якщо exec — шлях з пробілами, аргументи краще писати тут).
+    /// Arguments (if exec is a path with spaces, better put the arguments here).
     pub args: String,
-    /// Іконка: шлях (exe, ico, png…) або гліф (`"\uE8B7"`).
+    /// Icon: a path (exe, ico, png…) or a glyph (`"\uE8B7"`).
     pub icon: String,
-    /// Додаткові слова для пошуку.
+    /// Extra search keywords.
     pub keywords: Vec<String>,
-    /// Завжди від адміністратора.
+    /// Always run as administrator.
     pub admin: bool,
-    /// У якій вкладці показувати; порожньо — «Програми».
+    /// Which tab to show it in; empty — Apps.
     pub tab: String,
-    /// Підпис під назвою; порожньо — exec.
+    /// Subtitle under the name; empty — exec.
     pub sub: String,
 }
 
-/// Власний префікс: рівно одне з url / exec / tab.
+/// Custom prefix: exactly one of url / exec / tab.
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct PrefixCfg {
     pub key: String,
-    /// URL з `{q}` (запит кодується для URL).
+    /// URL with `{q}` (the query is URL-encoded).
     pub url: String,
-    /// Команда з `{q}` (запит підставляється як є).
+    /// Command with `{q}` (the query is inserted as is).
     pub exec: String,
-    /// Перейти на вкладку і шукати там решту запиту.
+    /// Switch to the tab and search the rest of the query there.
     pub tab: String,
-    /// Назва в рядку результату; порожньо — key.
+    /// Title in the result row; empty — key.
     pub title: String,
     pub icon: String,
 }
 
-/// Що робить префікс.
+/// What a prefix does.
 #[derive(Debug, Clone, PartialEq)]
 pub enum PrefixKind {
     Url(String),
@@ -179,45 +179,45 @@ impl PrefixCfg {
     }
 }
 
-/// Власна вкладка (або перевизначення назви / іконки вбудованої: name = "apps" | "folders" | "start").
+/// Custom tab (or an override of a built-in tab's title / icon: name = "apps" | "folders" | "start").
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct TabCfg {
-    /// Ідентифікатор (на нього посилаються tabs, default_tab, entry.tab, prefix.tab).
+    /// Identifier (referenced by tabs, default_tab, entry.tab, prefix.tab).
     pub name: String,
-    /// Підпис на вкладці; порожньо — name.
+    /// Tab label; empty — name.
     pub title: String,
-    /// Гліф вкладки (`"\uE8B7"`).
+    /// Tab glyph (`"\uE8B7"`).
     pub icon: String,
-    /// Символ перед рядком вводу.
+    /// Symbol before the input line.
     pub prompt: String,
-    /// Підказка в порожньому рядку вводу.
+    /// Placeholder in the empty input line.
     pub placeholder: String,
-    /// Підказка внизу.
+    /// Footer hint.
     pub footer: String,
-    /// Дії для елементів цієї вкладки (поверх `[launcher.actions]`).
+    /// Actions for this tab's items (on top of `[launcher.actions]`).
     pub actions: HashMap<String, KeyActions>,
-    // ---- джерело «теки» ----
-    /// Теки, вміст яких показувати (%VAR% і ~ розкриваються).
+    // ---- "dirs" source ----
+    /// Folders whose contents to show (%VAR% and ~ are expanded).
     pub dirs: Vec<String>,
-    /// Глибина: 1 — лише безпосередній вміст.
+    /// Depth: 1 — direct contents only.
     pub depth: usize,
     /// "dirs" | "files" | "all".
     pub show: String,
-    /// Шаблон імені: "*.md", кілька — через «;» ("*.ps1;*.cmd").
+    /// Name pattern: "*.md", several separated by `;` ("*.ps1;*.cmd").
     pub pattern: String,
-    /// Імена (або шаблони) тек і файлів, які пропускати.
+    /// Names (or patterns) of folders and files to skip.
     pub exclude: Vec<String>,
-    /// Показувати приховані й системні.
+    /// Show hidden and system items.
     pub hidden: bool,
-    // ---- джерело «записи» ----
+    // ---- "entries" source ----
     pub entries: Vec<EntryCfg>,
-    // ---- джерело «скрипт» (як rofi script mode) ----
-    /// Команда; друкує рядки «текст\tпідпис\tіконка\tдані» або JSON-рядки.
+    // ---- "script" source (like rofi script mode) ----
+    /// Command; prints lines `text\tsubtitle\ticon\tdata` or JSON lines.
     pub script: String,
-    /// Скільки чекати на скрипт, мс.
+    /// How long to wait for the script, ms.
     pub timeout_ms: u64,
-    /// Робоча тека скрипту; порожньо — профіль користувача.
+    /// Script working directory; empty — the user profile.
     pub cwd: String,
 }
 
@@ -245,7 +245,7 @@ impl Default for TabCfg {
     }
 }
 
-/// Звідки вкладка бере елементи.
+/// Where a tab gets its items from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TabSource {
     Script,
@@ -277,18 +277,18 @@ impl TabCfg {
     }
 }
 
-/// Індекс папок (читає ядро).
+/// Folder index (read by the core).
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct FoldersCfg {
-    /// Не показувати: імена тек ("node_modules", "*.tmp") або шляхи ("D:\\Games").
+    /// Don't show: folder names ("node_modules", "*.tmp") or paths ("D:\\Games").
     pub exclude: Vec<String>,
-    /// Лише ці диски ("C", "D"); порожньо — усі NTFS.
+    /// Only these drives ("C", "D"); empty — all NTFS drives.
     pub drives: Vec<String>,
 }
 
 impl FoldersCfg {
-    /// Літери дисків з `drives` (великі), порожньо — усі.
+    /// Drive letters from `drives` (uppercase); empty — all.
     pub fn drive_letters(&self) -> Vec<char> {
         self.drives
             .iter()
@@ -298,14 +298,15 @@ impl FoldersCfg {
             .collect()
     }
 
-    /// Виключення в нижньому регістрі (для `excluded`).
+    /// Exclusions in lowercase (for `excluded`).
     pub fn exclude_lower(&self) -> Vec<String> {
         self.exclude.iter().map(|e| e.trim().trim_end_matches('\\').to_lowercase()).filter(|e| !e.is_empty()).collect()
     }
 }
 
-/// Чи шлях підпадає під виключення. `ex` — у нижньому регістрі (див. `FoldersCfg::exclude_lower`).
-/// Ім'я ("node_modules", "*.tmp") — будь-яка частина шляху; шлях ("d:\games") — сама тека і все в ній.
+/// Whether a path is excluded. `ex` is lowercase (see `FoldersCfg::exclude_lower`).
+/// A name ("node_modules", "*.tmp") matches any path component; a path ("d:\games") matches the folder
+/// itself and everything inside it.
 pub fn excluded(path: &str, ex: &[String]) -> bool {
     if ex.is_empty() {
         return false;
@@ -320,17 +321,17 @@ pub fn excluded(path: &str, ex: &[String]) -> bool {
     })
 }
 
-/// Шаблон з `*` і `?` (без урахування регістру); кілька шаблонів — через «;».
+/// Pattern with `*` and `?` (case-insensitive); several patterns separated by `;`.
 pub fn glob_any(patterns: &str, name: &str) -> bool {
     let ps: Vec<&str> = patterns.split(';').map(str::trim).filter(|p| !p.is_empty()).collect();
     ps.is_empty() || ps.iter().any(|p| glob(p, name))
 }
 
-/// Один шаблон з `*` і `?` (без урахування регістру).
+/// A single pattern with `*` and `?` (case-insensitive).
 pub fn glob(pattern: &str, name: &str) -> bool {
     let p: Vec<char> = pattern.to_lowercase().chars().collect();
     let n: Vec<char> = name.to_lowercase().chars().collect();
-    // класичний жадібний алгоритм з поверненням до останньої «*»
+    // classic greedy algorithm with backtracking to the last `*`
     let (mut pi, mut ni) = (0, 0);
     let mut star: Option<(usize, usize)> = None;
     while ni < n.len() {
@@ -351,11 +352,11 @@ pub fn glob(pattern: &str, name: &str) -> bool {
     p[pi..].iter().all(|c| *c == '*')
 }
 
-// ---------- префікси ----------
+// ---------- prefixes ----------
 
-/// Якщо запит починається з ключа — решта запиту (без пробілів на початку).
-/// Ключ із символу («>», «/», «!g») спрацьовує одразу, з літер («yt») — лише після пробілу,
-/// щоб «ytmusic» шукався як звичайно.
+/// If the query starts with the key — the rest of the query (leading whitespace trimmed).
+/// A symbol key (`>`, `/`, `!g`) triggers immediately, a letter key (`yt`) only after a space,
+/// so that `ytmusic` is searched as usual.
 pub fn strip_key<'a>(q: &'a str, key: &str) -> Option<&'a str> {
     let key = key.trim();
     let last = key.chars().last()?;
@@ -370,7 +371,7 @@ pub fn strip_key<'a>(q: &'a str, key: &str) -> Option<&'a str> {
     Some(rest.trim_start())
 }
 
-/// Підставити `{q}` у шаблон; якщо `{q}` немає — дописати в кінець.
+/// Substitutes `{q}` in the template; if there is no `{q}`, appends the query.
 pub fn fill_query(template: &str, q: &str) -> String {
     if template.contains("{q}") {
         template.replace("{q}", q)
@@ -393,12 +394,12 @@ pub fn url_encode(s: &str) -> String {
     out
 }
 
-/// URL пошуку: шаблон із запитом, закодованим для URL.
+/// Search URL: the template with the URL-encoded query.
 pub fn web_url(template: &str, q: &str) -> String {
     fill_query(template, &url_encode(q))
 }
 
-/// `%VAR%` і `~` на початку → значення.
+/// `%VAR%` and a leading `~` → their values.
 pub fn expand(s: &str) -> String {
     let mut out = String::new();
     let mut rest = s.trim();
@@ -430,15 +431,15 @@ pub fn expand(s: &str) -> String {
     out
 }
 
-/// Схоже на шлях до файлу (а не гліф і не команда без шляху).
+/// Looks like a file path (not a glyph and not a bare command).
 pub fn path_like(s: &str) -> bool {
     let s = s.trim();
     s.contains('\\') || s.contains('/') || s.as_bytes().get(1) == Some(&b':') || s.starts_with('%') || s.starts_with('~')
 }
 
-// ---------- дії ----------
+// ---------- actions ----------
 
-/// Комбінація з Enter.
+/// Enter combination.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Combo {
     Enter,
@@ -458,22 +459,22 @@ impl Combo {
     }
 }
 
-/// Дія над елементом.
+/// Action on an item.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
-    /// Запустити / відкрити / перейти до вікна / вибрати рядок скрипту.
+    /// Launch / open / switch to the window / select the script row.
     Open,
-    /// Від адміністратора.
+    /// As administrator.
     Admin,
-    /// Копіювати (шлях, результат, назву).
+    /// Copy (path, result, name).
     Copy,
-    /// Термінал у теці елемента.
+    /// Terminal in the item's folder.
     Terminal,
-    /// Показати в Провіднику.
+    /// Reveal in Explorer.
     Reveal,
-    /// Нічого.
+    /// Do nothing.
     Nothing,
-    /// Команда з підстановками {path} {name} {q} {data}.
+    /// Command with {path} {name} {q} {data} substitutions.
     Exec(String),
 }
 
@@ -495,10 +496,10 @@ impl Action {
     }
 }
 
-/// Види елементів, для яких можна задати дії.
+/// Item kinds that actions can be set for.
 pub const KINDS: &[&str] = &["app", "window", "calc", "run", "web", "folder", "file", "entry", "script"];
 
-/// Типова дія: так, як лаунчер працював завжди.
+/// Default action: how the launcher has always behaved.
 pub fn default_action(kind: &str, combo: Combo) -> Action {
     use Action::*;
     match (kind, combo) {
@@ -524,23 +525,23 @@ fn pick(map: &HashMap<String, KeyActions>, kind: &str, combo: Combo) -> Option<A
 }
 
 impl LauncherCfg {
-    /// Дія для виду елемента і комбінації (з `[launcher.actions.<вид>]` або типова).
+    /// Action for an item kind and combination (from `[launcher.actions.<kind>]` or the default).
     pub fn action(&self, kind: &str, combo: Combo) -> Action {
         pick(&self.actions, kind, combo).unwrap_or_else(|| default_action(kind, combo))
     }
 
-    /// Те саме у вкладці `tab`: спершу `actions` цієї вкладки.
+    /// Same, within tab `tab`: that tab's `actions` come first.
     pub fn action_in(&self, tab: &str, kind: &str, combo: Combo) -> Action {
         self.tab_cfg(tab).and_then(|t| pick(&t.actions, kind, combo)).unwrap_or_else(|| self.action(kind, combo))
     }
 
-    /// Чи є вкладка з таким id (вбудована чи власна).
+    /// Whether a tab with this id exists (built-in or custom).
     pub fn has_tab(&self, id: &str) -> bool {
         let id = id.trim().to_lowercase();
         [APPS, FOLDERS, START].contains(&id.as_str()) || self.tab.iter().any(|t| t.id() == id)
     }
 
-    /// Вкладки по порядку (id). Невідомі в `tabs` пропускаються; порожньо — щонайменше apps.
+    /// Tabs in order (ids). Unknown ones in `tabs` are skipped; if empty — at least apps.
     pub fn tab_order(&self) -> Vec<String> {
         let mut out: Vec<String> = vec![];
         if self.tabs.is_empty() {
@@ -565,12 +566,12 @@ impl LauncherCfg {
         out
     }
 
-    /// Власна вкладка за id.
+    /// Custom tab by id.
     pub fn tab_cfg(&self, id: &str) -> Option<&TabCfg> {
         self.tab.iter().find(|t| t.id() == id)
     }
 
-    /// Записи для вкладки (id): глобальні з `tab = id` (порожній tab = apps) і вбудовані у вкладку.
+    /// Entries for a tab (id): global ones with `tab = id` (empty tab = apps) plus those defined inside the tab.
     pub fn entries_for(&self, id: &str) -> Vec<EntryCfg> {
         let mut out: Vec<EntryCfg> = self
             .entry
@@ -588,72 +589,72 @@ impl LauncherCfg {
         out
     }
 
-    /// Префікси з валідним видом, довші ключі першими.
+    /// Prefixes with a valid kind, longer keys first.
     pub fn prefixes(&self) -> Vec<(PrefixCfg, PrefixKind)> {
         let mut v: Vec<(PrefixCfg, PrefixKind)> = self.prefix.iter().filter_map(|p| p.kind().map(|k| (p.clone(), k))).collect();
         v.sort_by_key(|(p, _)| std::cmp::Reverse(p.key.trim().len()));
         v
     }
 
-    /// Попередження про помилки в налаштуваннях (у лог).
+    /// Warnings about settings errors (for the log).
     pub fn validate(&self) -> Vec<String> {
         let mut w = vec![];
         let ids: Vec<String> = self.tab.iter().map(|t| t.id()).collect();
         for t in &self.tab {
             let id = t.id();
             if id.is_empty() {
-                w.push("[[launcher.tab]]: вкладка без name — пропущено".to_string());
+                w.push("[[launcher.tab]]: tab without name — skipped".to_string());
                 continue;
             }
             if ids.iter().filter(|x| **x == id).count() > 1 {
-                w.push(format!("[[launcher.tab]] «{id}»: дві вкладки з такою назвою — береться перша"));
+                w.push(format!("[[launcher.tab]] \"{id}\": two tabs with this name — using the first"));
             }
             let sources = [!t.script.trim().is_empty(), !t.dirs.is_empty(), !t.entries.is_empty()].iter().filter(|x| **x).count();
             if sources > 1 {
-                w.push(format!("[[launcher.tab]] «{id}»: кілька джерел (script / dirs / entries) — пріоритет script, потім dirs"));
+                w.push(format!("[[launcher.tab]] \"{id}\": several sources (script / dirs / entries) — script wins, then dirs"));
             }
             let builtin = [APPS, FOLDERS, START].contains(&id.as_str());
             if builtin && sources > 0 {
-                w.push(format!("[[launcher.tab]] «{id}»: це вбудована вкладка, її джерело змінити не можна (лише title / icon / prompt…)"));
+                w.push(format!("[[launcher.tab]] \"{id}\": built-in tab, its source can't be changed (only title / icon / prompt…)"));
             }
             if !["dirs", "files", "all"].contains(&t.show.to_lowercase().as_str()) {
-                w.push(format!("[[launcher.tab]] «{id}»: show = «{}» — потрібно \"dirs\", \"files\" або \"all\"", t.show));
+                w.push(format!("[[launcher.tab]] \"{id}\": show = \"{}\" — expected \"dirs\", \"files\" or \"all\"", t.show));
             }
         }
         for t in &self.tabs {
             if !self.has_tab(t) {
-                w.push(format!("[launcher] tabs: невідома вкладка «{t}»"));
+                w.push(format!("[launcher] tabs: unknown tab \"{t}\""));
             }
         }
         if !self.default_tab.trim().is_empty() && !self.has_tab(&self.default_tab) {
-            w.push(format!("[launcher] default_tab: невідома вкладка «{}»", self.default_tab));
+            w.push(format!("[launcher] default_tab: unknown tab \"{}\"", self.default_tab));
         }
         for e in self.entry.iter().chain(self.tab.iter().flat_map(|t| t.entries.iter())) {
             if e.name.trim().is_empty() || e.exec.trim().is_empty() {
-                w.push(format!("[[launcher.entry]] «{}»: потрібні name і exec — пропущено", e.name));
+                w.push(format!("[[launcher.entry]] \"{}\": name and exec are required — skipped", e.name));
             }
             if !e.tab.trim().is_empty() && !self.has_tab(&e.tab) {
-                w.push(format!("[[launcher.entry]] «{}»: невідома вкладка «{}»", e.name, e.tab));
+                w.push(format!("[[launcher.entry]] \"{}\": unknown tab \"{}\"", e.name, e.tab));
             }
         }
         for p in &self.prefix {
             match p.kind() {
-                None => w.push(format!("[[launcher.prefix]] «{}»: потрібні key і рівно одне з url / exec / tab — пропущено", p.key)),
+                None => w.push(format!("[[launcher.prefix]] \"{}\": key and exactly one of url / exec / tab are required — skipped", p.key)),
                 Some(PrefixKind::Tab(t)) if !self.has_tab(&t) => {
-                    w.push(format!("[[launcher.prefix]] «{}»: невідома вкладка «{t}»", p.key))
+                    w.push(format!("[[launcher.prefix]] \"{}\": unknown tab \"{t}\"", p.key))
                 }
                 _ => {}
             }
         }
-        let all = std::iter::once(("launcher".to_string(), &self.actions)).chain(self.tab.iter().map(|t| (format!("launcher.tab «{}»", t.id()), &t.actions)));
+        let all = std::iter::once(("launcher".to_string(), &self.actions)).chain(self.tab.iter().map(|t| (format!("launcher.tab \"{}\"", t.id()), &t.actions)));
         for (place, map) in all {
             for (kind, a) in map {
                 if !KINDS.contains(&kind.as_str()) {
-                    w.push(format!("[{place}] actions: невідомий вид «{kind}» (є: {})", KINDS.join(", ")));
+                    w.push(format!("[{place}] actions: unknown kind \"{kind}\" (valid: {})", KINDS.join(", ")));
                 }
                 for s in [&a.enter, &a.ctrl_enter, &a.shift_enter, &a.ctrl_shift_enter] {
                     if !s.trim().is_empty() && Action::parse(s).is_none() {
-                        w.push(format!("[{place}] actions.{kind}: невідома дія «{s}» — open, admin, copy, terminal, reveal, none, exec:…"));
+                        w.push(format!("[{place}] actions.{kind}: unknown action \"{s}\" — open, admin, copy, terminal, reveal, none, exec:…"));
                     }
                 }
             }
@@ -662,9 +663,9 @@ impl LauncherCfg {
     }
 }
 
-// ---------- завантаження ----------
+// ---------- loading ----------
 
-/// Конфіг користувача без створення файлу: немає — типовий, зламаний — типовий і помилка.
+/// User config without creating the file: missing — the default; broken — the default plus an error.
 pub fn read_config() -> (crate::config::Config, Vec<String>) {
     use crate::config::{Config, DEFAULT};
     let path = crate::config::config_path();
@@ -672,8 +673,8 @@ pub fn read_config() -> (crate::config::Config, Vec<String>) {
     match Config::parse(&text) {
         Ok(r) => r,
         Err(e) => {
-            let (c, mut w) = Config::parse(DEFAULT).expect("типовий конфіг валідний");
-            w.insert(0, format!("{}: {e} — використано типовий конфіг", path.display()));
+            let (c, mut w) = Config::parse(DEFAULT).expect("default config is valid");
+            w.insert(0, format!("{}: {e} — using the default config", path.display()));
             (c, w)
         }
     }
@@ -687,7 +688,7 @@ struct Cache {
 
 static CACHE: Mutex<Option<Cache>> = Mutex::new(None);
 
-/// `[launcher]` з конфігу; файл перечитується, лише коли змінився. Попередження — у лог.
+/// `[launcher]` from the config; the file is re-read only when it changes. Warnings go to the log.
 pub fn current() -> Arc<LauncherCfg> {
     let stamp = std::fs::metadata(crate::config::config_path()).and_then(|m| m.modified()).ok();
     let mut g = CACHE.lock().unwrap();
@@ -699,7 +700,7 @@ pub fn current() -> Arc<LauncherCfg> {
     }
     let (cfg, _) = read_config();
     for w in cfg.launcher.validate() {
-        crate::log::warn(format!("лаунчер: {w}"));
+        crate::log::warn(format!("launcher: {w}"));
     }
     let cfg = Arc::new(cfg.launcher);
     *g = Some(Cache { stamp, loaded: true, cfg: cfg.clone() });
@@ -734,7 +735,7 @@ mod tests {
         assert_eq!(c.action("web", Combo::CtrlShift), Action::Open);
         assert_eq!(web_url(&c.web_search, "a b&c"), "https://www.google.com/search?q=a+b%26c");
         assert!(c.validate().is_empty());
-        // порожня секція = типова
+        // an empty section = the default
         let e = parse("[launcher]");
         assert_eq!(e.tab_order(), c.tab_order());
         assert_eq!(e.builtin_prefixes.run, ">");
@@ -764,7 +765,7 @@ mod tests {
             exec = "D:\\tessel"
             keywords = ["wm"]
             [[launcher.entry]]
-            name = "У проєктах"
+            name = "In projects"
             exec = "x"
             tab = "projects"
             [[launcher.prefix]]
@@ -789,7 +790,7 @@ mod tests {
         assert!(!c.sources.windows && c.sources.calc);
         assert_eq!(c.builtin_prefixes.folders, "");
         assert_eq!(c.action("folder", Combo::Enter), Action::Exec("code \"{path}\"".into()));
-        assert_eq!(c.action("folder", Combo::Shift), Action::Copy); // зламана дія → типова
+        assert_eq!(c.action("folder", Combo::Shift), Action::Copy); // broken action → the default
         assert_eq!(c.folders.drive_letters(), vec!['C', 'D']);
         assert_eq!(c.entries_for(APPS).len(), 1);
         assert_eq!(c.entries_for("projects").len(), 1);
@@ -801,15 +802,15 @@ mod tests {
         assert_eq!(p.len(), 2);
         assert_eq!(p[0].1, PrefixKind::Url("https://www.youtube.com/results?search_query={q}".into()));
         let w = c.validate();
-        assert!(w.iter().any(|x| x.contains("«nope»")), "{w:?}");
-        assert!(w.iter().any(|x| x.contains("«bad»")), "{w:?}");
+        assert!(w.iter().any(|x| x.contains("\"nope\"")), "{w:?}");
+        assert!(w.iter().any(|x| x.contains("\"bad\"")), "{w:?}");
         assert!(w.iter().any(|x| x.contains("bogus")), "{w:?}");
         assert_eq!(w.len(), 3, "{w:?}");
     }
 
     #[test]
     fn config_part_is_valid() {
-        // config/parts/launcher.toml уже в типовому конфігу — має розбиратися без попереджень
+        // config/parts/launcher.toml is already in the default config — it must parse without warnings
         let (c, w) = crate::config::Config::parse(crate::config::DEFAULT).unwrap();
         assert!(w.is_empty(), "{w:?}");
         assert!(c.launcher.validate().is_empty(), "{:?}", c.launcher.validate());
@@ -867,7 +868,7 @@ mod tests {
 
     #[test]
     fn expands_vars() {
-        // SAFETY: тест у межах одного потоку, змінна унікальна
+        // SAFETY: single-threaded test, the variable name is unique
         unsafe { std::env::set_var("TESSEL_T_X", "C:\\x") };
         assert_eq!(expand("%TESSEL_T_X%\\y"), "C:\\x\\y");
         assert_eq!(expand("100% sure"), "100% sure");

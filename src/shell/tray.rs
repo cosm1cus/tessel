@@ -1,8 +1,8 @@
-//! Трей, як у ManagedShell/RetroBar: своє приховане вікно класу `Shell_TrayWnd` стоїть
-//! першим у FindWindow, тож програми шлють іконки (Shell_NotifyIcon → WM_COPYDATA) нам.
-//! Кожне повідомлення ми читаємо і пересилаємо справжньому трею Провідника, тож той
-//! працює як завжди (перевірено пробою: 13 іконок, 10 перезапусків Провідника).
-//! Вікно живе в потоці інтерфейсу; стан — thread_local, без блокувань.
+//! Tray, ManagedShell/RetroBar style: our own hidden window of class `Shell_TrayWnd` comes
+//! first in FindWindow, so apps send their icons (Shell_NotifyIcon → WM_COPYDATA) to us.
+//! We read every message and forward it to Explorer's real tray, so that one
+//! keeps working as usual (verified by testing: 13 icons, 10 Explorer restarts).
+//! The window lives on the UI thread; state is thread_local, no locking.
 
 use std::cell::RefCell;
 
@@ -14,7 +14,7 @@ use windows::core::{PCWSTR, w};
 
 use crate::{log, win};
 
-/// Іконку однозначно визначає або GUID, або пара (вікно, uID).
+/// An icon is identified either by a GUID or by the (window, uID) pair.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Key {
     Guid(u128),
@@ -28,9 +28,9 @@ pub struct Icon {
     pub uid: u32,
     pub callback: u32,
     pub version: u32,
-    /// Наша копія HICON (CopyIcon) або 0.
+    /// Our copy of the HICON (CopyIcon) or 0.
     pub hicon: isize,
-    /// Збільшується при кожній зміні картинки — для кешу растрів.
+    /// Incremented on every image change — for the bitmap cache.
     pub rev: u64,
     pub tip: String,
     pub hidden: bool,
@@ -40,13 +40,13 @@ pub struct Icon {
 #[derive(Default)]
 struct Tray {
     hwnd: isize,
-    /// Справжній Shell_TrayWnd Провідника: перезапуск = це вікно змінилось.
+    /// Explorer's real Shell_TrayWnd: a restart = this window changed.
     explorer: isize,
-    /// Ми самі зараз розсилаємо TaskbarCreated (і отримуємо його ж).
+    /// We are broadcasting TaskbarCreated ourselves right now (and receive it too).
     broadcasting: bool,
     icons: Vec<Icon>,
     rev: u64,
-    /// Лічильник змін (для перемальовування бару).
+    /// Change counter (for repainting the bar).
     pub changed: u64,
 }
 
@@ -54,7 +54,7 @@ thread_local! {
     static TRAY: RefCell<Tray> = RefCell::new(Tray::default());
 }
 
-/// Повідомлення прихованому вікну оболонки: трей змінився.
+/// Message to the shell's hidden window: the tray changed.
 pub const WM_TRAY_CHANGED: u32 = WM_APP + 3;
 const T_KEEP_FIRST: usize = 1;
 const T_REBROADCAST: usize = 2;
@@ -67,7 +67,7 @@ fn taskbar_created() -> u32 {
     unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) }
 }
 
-/// Справжній трей: перше вікно Shell_TrayWnd, що належить не нам.
+/// The real tray: the first Shell_TrayWnd window that isn't ours.
 fn real_tray() -> Option<HWND> {
     let me = unsafe { GetCurrentProcessId() };
     let mut h: Option<HWND> = None;
@@ -90,7 +90,7 @@ fn real_tray() -> Option<HWND> {
 
 fn forward(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let Some(real) = real_tray() else {
-        // Провідника немає (перезапускається) — для NIM_ADD кажемо «так»
+        // Explorer is missing (restarting) — answer "yes" to NIM_ADD
         return if msg == WM_COPYDATA { LRESULT(1) } else { unsafe { DefWindowProcW(h, msg, wp, lp) } };
     };
     unsafe {
@@ -122,7 +122,7 @@ fn wstr_at(d: &[u8], o: usize, chars: usize) -> String {
     String::from_utf16_lossy(&v[..n])
 }
 
-/// Розібрати SHELLTRAYDATA: сигнатура, NIM_*, NOTIFYICONDATAW (32-бітна розкладка).
+/// Parse SHELLTRAYDATA: signature, NIM_*, NOTIFYICONDATAW (32-bit layout).
 fn on_tray_data(d: &[u8]) {
     if d.len() < 288 || u32_at(d, 0) != 0x3475_3423 {
         return;
@@ -196,7 +196,7 @@ fn on_tray_data(d: &[u8]) {
                     ic.hidden = state & NIS_HIDDEN != 0;
                 }
                 if nim == 0 {
-                    log::debug(format!("трей: + {} «{}»", ic.pid, ic.tip.replace('\n', " ")));
+                    log::debug(format!("tray: + {} \"{}\"", ic.pid, ic.tip.replace('\n', " ")));
                 }
                 t.changed += 1;
             }
@@ -236,7 +236,7 @@ unsafe extern "system" fn tray_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
                 forward(h, msg, wp, lp)
             }
             WM_WINDOWPOSCHANGED => {
-                // хтось показав нас — лишаємось невидимими
+                // someone showed us — stay invisible
                 let p = &*(lp.0 as *const WINDOWPOS);
                 if p.flags.contains(SWP_SHOWWINDOW) {
                     let st = GetWindowLongPtrW(h, GWL_STYLE);
@@ -251,13 +251,13 @@ unsafe extern "system" fn tray_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
             WM_TIMER if wp.0 == T_REBROADCAST => {
                 let _ = KillTimer(Some(h), T_REBROADCAST);
                 keep_first(h);
-                log::info("трей: Провідник перезапустився — прошу програми повторити іконки");
+                log::info("tray: Explorer restarted — asking apps to re-add their icons");
                 broadcast();
                 LRESULT(0)
             }
             m if m == taskbar_created() => {
-                // Розсилають і наш власний broadcast, і чужі програми — реагуємо лише
-                // на справжній перезапуск Провідника, інакше вийде нескінченний цикл.
+                // Both our own broadcast and other apps' broadcasts arrive here — react only
+                // to a real Explorer restart, otherwise we'd get an infinite loop.
                 let explorer = crate::taskbar::explorer_tray().map(win::val).unwrap_or(0);
                 let restarted = TRAY.with(|t| {
                     let mut t = t.borrow_mut();
@@ -268,7 +268,7 @@ unsafe extern "system" fn tray_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
                     true
                 });
                 if restarted {
-                    // новий таскбар: стаємо першими і просимо іконки ще раз
+                    // new taskbar: become first again and ask for the icons once more
                     keep_first(h);
                     SetTimer(Some(h), T_REBROADCAST, 1500, None);
                 }
@@ -296,12 +296,12 @@ fn broadcast() {
     unsafe {
         let _ = SendNotifyMessageW(HWND_BROADCAST, taskbar_created(), WPARAM(0), LPARAM(0));
     }
-    // власне вікно отримує повідомлення синхронно, тож тут уже можна знімати прапорець;
-    // а якщо воно прийде пізніше — відсіє перевірка вікна Провідника
+    // our own window receives the message synchronously, so the flag can be cleared here;
+    // and if it arrives later, the Explorer window check filters it out
     TRAY.with(|t| t.borrow_mut().broadcasting = false);
 }
 
-/// Створити вікно трею. `notify` — куди слати WM_TRAY_CHANGED.
+/// Create the tray window. `notify` — where to send WM_TRAY_CHANGED.
 pub fn start(notify: HWND) {
     NOTIFY.store(win::val(notify), std::sync::atomic::Ordering::SeqCst);
     unsafe {
@@ -330,7 +330,7 @@ pub fn start(notify: HWND) {
             Some(hinst.into()),
             None,
         ) else {
-            log::warn("трей: не вдалося створити вікно");
+            log::warn("tray: failed to create the window");
             return;
         };
         let _ = CreateWindowExW(
@@ -347,7 +347,7 @@ pub fn start(notify: HWND) {
             Some(hinst.into()),
             None,
         );
-        // програми з правами адміністратора теж мають достукатись
+        // apps running as administrator must be able to reach us too
         let _ = ChangeWindowMessageFilterEx(h, WM_COPYDATA, MSGFLT_ALLOW, None);
         let _ = ChangeWindowMessageFilterEx(h, taskbar_created(), MSGFLT_ALLOW, None);
         TRAY.with(|t| {
@@ -359,10 +359,10 @@ pub fn start(notify: HWND) {
         SetTimer(Some(h), T_KEEP_FIRST, 200, None);
     }
     broadcast();
-    log::info("трей: перехоплюю іконки");
+    log::info("tray: intercepting icons");
 }
 
-/// Прибрати своє вікно і віддати іконки назад Провіднику.
+/// Remove our window and hand the icons back to Explorer.
 pub fn stop() {
     let h = TRAY.with(|t| {
         let mut t = t.borrow_mut();
@@ -383,7 +383,7 @@ pub fn stop() {
     }
 }
 
-/// Видимі іконки, по порядку появи; зникле вікно-власник — прибираємо.
+/// Visible icons, in order of appearance; icons whose owner window is gone are removed.
 pub fn icons() -> Vec<Icon> {
     TRAY.with(|t| {
         let mut t = t.borrow_mut();
@@ -415,7 +415,7 @@ pub enum Button {
     Double,
 }
 
-/// Передати клік власнику іконки. `anchor` — точка на екрані (для меню).
+/// Forward a click to the icon's owner. `anchor` — a point on screen (for the menu).
 pub fn click(key: Key, b: Button, anchor: (i32, i32)) {
     let Some(ic) = TRAY.with(|t| t.borrow().icons.iter().find(|i| i.key == key).cloned()) else { return };
     if ic.callback == 0 {
@@ -434,7 +434,7 @@ pub fn click(key: Key, b: Button, anchor: (i32, i32)) {
             (WPARAM(ic.uid as usize), LPARAM(m as isize))
         };
         if PostMessageW(Some(win::hwnd(ic.owner)), ic.callback, wp, lp).is_err() {
-            log::warn(format!("трей: не вдалося передати клік (pid {}) — програма від адміністратора?", ic.pid));
+            log::warn(format!("tray: failed to forward the click (pid {}) — app running as administrator?", ic.pid));
         }
     };
     match b {
@@ -496,7 +496,7 @@ mod tests {
         assert_eq!(get().unwrap().version, 4);
         on_tray_data(&data(2, 0x1234, 7, 0, ""));
         assert!(get().is_none());
-        // MODIFY невідомої іконки нічого не додає
+        // MODIFY of an unknown icon adds nothing
         on_tray_data(&data(1, 0x9999, 1, 0x4, "x"));
         assert!(TRAY.with(|t| t.borrow().icons.is_empty()));
     }

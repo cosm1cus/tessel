@@ -1,61 +1,61 @@
-# ---------- Лаунчер (Alt+Space) ----------
-# Повний довідник і приклади: docs/customization/launcher.md.
-# Вигляд (розміри, кольори, шрифти) — у [style.launcher], поведінка — тут.
+# ---------- Launcher (Alt+Space) ----------
+# Full reference and examples: docs/customization/launcher.md.
+# Look (sizes, colors, fonts) goes in [style.launcher], behaviour goes here.
 
 [launcher]
-# Вкладка, з якої відкривається лаунчер: "apps", "folders", "start" або name власної вкладки.
+# The tab the launcher opens on: "apps", "folders", "start" or the name of a custom tab.
 default_tab = "apps"
-# Порядок і набір вкладок (Ctrl+Tab / Ctrl+1…9). Порожньо — apps, folders, start і всі власні.
+# Tab order and set (Ctrl+Tab / Ctrl+1…9). Empty: apps, folders, start and all custom tabs.
 tabs = []
-# Скільки результатів показувати щонайбільше.
+# Maximum number of results to show.
 max_results = 60
-# Пошук в інтернеті: {q} — запит; web_name — підпис під рядком.
+# Web search: {q} is the query; web_name is the label under the entry.
 web_search = "https://www.google.com/search?q={q}"
 web_name = "Google"
 
 [launcher.sources]
-# Що шукати у вкладці «Програми».
-apps = true      # програми з меню «Пуск»
-windows = true   # відкриті вікна
-calc = true      # калькулятор без «=» (з «=» працює завжди)
-web = true       # останній рядок «Шукати в інтернеті: …»
-entries = true   # власні записи [[launcher.entry]]
+# What to search in the "Apps" tab.
+apps = true      # apps from the Start menu
+windows = true   # open windows
+calc = true      # calculator without "=" (with "=" it always works)
+web = true       # the last "Search the web: …" entry
+entries = true   # custom entries [[launcher.entry]]
 
 [launcher.builtin_prefixes]
-# Вбудовані префікси; порожній рядок — вимкнути.
-run = ">"       # > команда
-web = "?"       # ? пошук в інтернеті
-folders = "/"   # / одразу до пошуку папок
-calc = "="      # = вираз
+# Built-in prefixes; an empty string disables one.
+run = ">"       # > command
+web = "?"       # ? web search
+folders = "/"   # / jump straight to folder search
+calc = "="      # = expression
 
-# Дії на Enter / Ctrl+Enter / Shift+Enter / Ctrl+Shift+Enter за видом елемента:
+# Actions for Enter / Ctrl+Enter / Shift+Enter / Ctrl+Shift+Enter by item kind:
 # app, window, calc, run, web, folder, file, entry, script.
-# Дії: "open", "admin", "copy", "terminal", "reveal", "none", "exec:команда {path}".
+# Actions: "open", "admin", "copy", "terminal", "reveal", "none", "exec:command {path}".
 # [launcher.actions.folder]
 # ctrl_enter = "exec:code \"{path}\""
 
 [launcher.folders]
-# Не показувати в пошуку папок: імена ("node_modules", "*.tmp") або шляхи ("D:\\Games").
+# Hide from folder search: names ("node_modules", "*.tmp") or paths ("D:\\Games").
 exclude = []
-# Індексувати лише ці диски (["C", "D"]); порожньо — усі NTFS. Зміна — після перезапуску Tessel.
+# Index only these drives (["C", "D"]); empty means all NTFS drives. Takes effect after restarting Tessel.
 drives = []
 
-# Власний запис: name, exec (команда / шлях / URL), args, icon (шлях або гліф), keywords,
-# admin, tab (вкладка; порожньо — «Програми»), sub (підпис).
+# Custom entry: name, exec (command / path / URL), args, icon (path or glyph), keywords,
+# admin, tab (the tab; empty means "Apps"), sub (subtitle).
 # [[launcher.entry]]
-# name = "Конфіг Tessel"
+# name = "Tessel config"
 # exec = "%APPDATA%\\tessel\\config.toml"
-# keywords = ["settings", "налаштування"]
+# keywords = ["settings", "config"]
 
-# Власний префікс: key і рівно одне з url / exec / tab.
+# Custom prefix: key and exactly one of url / exec / tab.
 # [[launcher.prefix]]
 # key = "yt"
 # title = "YouTube"
 # url = "https://www.youtube.com/results?search_query={q}"
 
-# Власна вкладка: теки (dirs), записи (entries) або скрипт (script).
+# Custom tab: folders (dirs), entries or a script.
 # [[launcher.tab]]
-# name = "Проєкти"
+# name = "Projects"
 # icon = "\uE8B7"
 # dirs = ["D:\\Projects"]
 # depth = 1

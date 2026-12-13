@@ -1,6 +1,6 @@
-//! Коротке повідомлення на екрані (`notify <текст>`): плашка вгорі по центру монітора на ~2,5 с.
-//! Як і підказка воркспейсів (osd.rs) — GDI, не бере фокус, пропускає мишу. Вікно живе у власному
-//! потоці, який створюється лише при першому повідомленні.
+//! Short on-screen notification (`notify <text>`): a banner at the top center of the monitor for ~2.5 s.
+//! Like the workspace OSD (osd.rs) it uses GDI, never takes focus and lets the mouse through. The window
+//! lives in its own thread, created only on the first notification.
 
 use std::sync::Mutex;
 use std::sync::OnceLock;
@@ -26,7 +26,7 @@ const TIMER_HIDE: usize = 1;
 const TIMER_FADE: usize = 2;
 const ALPHA: u8 = 235;
 const SHOW_MS: u32 = 2500;
-/// Довший текст обрізається.
+/// Longer text is truncated.
 const MAX_CHARS: usize = 200;
 
 #[derive(Clone)]
@@ -36,7 +36,7 @@ struct Note {
     dpi: u32,
 }
 
-/// Текст для показу: один рядок, без керівних символів, не довший за MAX_CHARS.
+/// Text to display: a single line, no control characters, at most MAX_CHARS long.
 fn clean(text: &str) -> String {
     let one: String = text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
     let one = one.trim();
@@ -47,7 +47,7 @@ fn clean(text: &str) -> String {
     }
 }
 
-/// Показати повідомлення на моніторі `mon` (з будь-якого потоку, не блокує).
+/// Shows a notification on monitor `mon` (from any thread, non-blocking).
 pub fn show(text: &str, mon: Rect, dpi: u32) {
     let text = clean(text);
     if text.is_empty() {
@@ -56,7 +56,7 @@ pub fn show(text: &str, mon: Rect, dpi: u32) {
     *PENDING.lock().unwrap() = Some(Note { text, mon, dpi: dpi.max(96) });
     STARTED.get_or_init(|| {
         if let Err(e) = std::thread::Builder::new().name("notify".into()).spawn(thread_main) {
-            crate::log::error(format!("повідомлення: не вдалося запустити потік: {e}"));
+            crate::log::error(format!("notify: failed to start the thread: {e}"));
         }
     });
     let h = HWND_N.load(Ordering::SeqCst);
@@ -65,7 +65,7 @@ pub fn show(text: &str, mon: Rect, dpi: u32) {
             let _ = PostMessageW(Some(hwnd(h)), WM_NOTE, WPARAM(0), LPARAM(0));
         }
     }
-    // якщо вікна ще немає — потік покаже PENDING одразу після створення
+    // if the window doesn't exist yet, the thread shows PENDING right after creating it
 }
 
 fn thread_main() {
@@ -94,7 +94,7 @@ fn thread_main() {
             Some(hinst.into()),
             None,
         ) else {
-            crate::log::error("повідомлення: не вдалося створити вікно");
+            crate::log::error("notify: failed to create the window");
             return;
         };
         let _ = SetLayeredWindowAttributes(h, COLORREF(0), ALPHA, LWA_ALPHA);
@@ -130,12 +130,12 @@ fn font(dpi: u32) -> HFONT {
     }
 }
 
-/// Поставити вікно під новий текст і показати.
+/// Fits the window to the new text and shows it.
 unsafe fn place(h: HWND) {
     let Some(n) = PENDING.lock().unwrap().take() else { return };
     let s = |px: i32| px * n.dpi as i32 / 96;
     unsafe {
-        // ширина тексту
+        // text width
         let dc = GetDC(Some(h));
         let f = font(n.dpi);
         let old = SelectObject(dc, f.into());
@@ -172,7 +172,7 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
                 LRESULT(0)
             }
             WM_TIMER if wp.0 == TIMER_FADE => {
-                // згасання за ~150 мс
+                // fade out over ~150 ms
                 let step = FADE.fetch_add(1, Ordering::Relaxed) + 1;
                 if step >= 9 {
                     let _ = KillTimer(Some(h), TIMER_FADE);

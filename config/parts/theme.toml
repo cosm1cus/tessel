@@ -1,18 +1,18 @@
-# --- Тема, include і стилі (пропозиція для config/default.toml) ---
-# УВАГА: `theme` і `include` — ключі верхнього рівня, тож у default.toml вони мають стояти
-# ДО першої секції [general] (у TOML усе після [секції] належить їй).
+# --- Theme, include and styles (proposal for config/default.toml) ---
+# NOTE: `theme` and `include` are top-level keys, so in default.toml they must come
+# BEFORE the first section, [general] (in TOML everything after a [section] belongs to it).
 
-# Тема оформлення: "neon" (типова), "nord" (спокійна синьо-сіра), "paper" (світла)
-# або назва власного файлу %APPDATA%\tessel\themes\<назва>.toml.
-# Перевірити конфіг і тему: tessel.exe --check
+# Theme: "neon" (default), "nord" (calm blue-grey), "paper" (light)
+# or the name of your own file %APPDATA%\tessel\themes\<name>.toml.
+# Validate the config and theme: tessel.exe --check
 theme = "neon"
 
-# Підключити інші файли конфігу (шляхи — відносно цього файлу). Таблиці зливаються:
-# спершу файли по черзі, наприкінці — цей файл (він виграє).
+# Include other config files (paths are relative to this file). Tables are merged:
+# the included files first, in order, then this file last (it wins).
 # include = ["keys.toml", "rules.toml"]
 
-# Точкові зміни поверх теми: [style.<секція>] — ті самі ключі, що й у секціях файлу теми.
-# Довідка по всіх ключах: docs/customization/theme.md
+# Targeted overrides on top of the theme: [style.<section>] takes the same keys as the theme file sections.
+# Reference for all keys: docs/customization/theme.md
 #
 # [style.osd]
 # position = "top"            # center | top | bottom

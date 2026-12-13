@@ -1,9 +1,9 @@
-//! Модулі бару (як у waybar): вбудовані і власні (скрипти).
+//! Bar modules (like in waybar): built-in and custom (scripts).
 //!
-//! Тут — спільне: типи модулів і їхні типові налаштування, дії по кліку, рядки формату
-//! з `{заповнювачами}`, strftime для годинника, таблиця іконок, пороги станів і сховище
-//! даних фонових потоків (скрипти, медіа, GPU, диск). Потоки ніколи не блокують інтерфейс:
-//! пишуть у сховище і будять його через `post_bar`.
+//! The shared parts live here: module types and their defaults, click actions, format strings
+//! with `{placeholders}`, strftime for the clock, the icon table, state thresholds and the data
+//! store of background threads (scripts, media, GPU, disk). Threads never block the UI:
+//! they write into the store and wake it via `post_bar`.
 
 pub mod custom;
 pub mod disk;
@@ -20,7 +20,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use super::bar_cfg::{BarCfg, ModCfg};
 use crate::log;
 
-// ---------- типи модулів ----------
+// ---------- module types ----------
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
@@ -47,7 +47,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    /// Тип за назвою типу ("clock", "custom", синоніми).
+    /// Type by type name ("clock", "custom", aliases).
     pub fn parse(s: &str) -> Option<Kind> {
         Some(match s.trim().to_ascii_lowercase().as_str() {
             "logo" => Kind::Logo,
@@ -74,7 +74,7 @@ impl Kind {
         })
     }
 
-    /// Тип модуля за назвою в розкладці: "cpu", "clock#utc", "custom/miner" або `type = …` у конфігу.
+    /// Module type by its name in the layout: "cpu", "clock#utc", "custom/miner", or `type = …` in the config.
     pub fn of(name: &str, cfg: Option<&ModCfg>) -> Option<Kind> {
         if let Some(k) = cfg.and_then(|c| c.kind.as_deref()) {
             return Kind::parse(k);
@@ -85,7 +85,7 @@ impl Kind {
         Kind::parse(name.split('#').next().unwrap_or(name))
     }
 
-    /// Канонічна назва типу (ключ у `[style.bar.module.*]`).
+    /// Canonical type name (the key in `[style.bar.module.*]`).
     pub fn key(self) -> &'static str {
         match self {
             Kind::Logo => "logo",
@@ -136,7 +136,7 @@ impl Kind {
         }
     }
 
-    /// Чи модуль малюється «текстовим» блоком (підпис, іконка, шкала, значення).
+    /// Whether the module is drawn as a "text" block (label, icon, meter, value).
     pub fn texty(self) -> bool {
         matches!(
             self,
@@ -155,7 +155,7 @@ impl Kind {
     }
 }
 
-// Типові налаштування — рівно поточний вигляд бару. Текстові модулі спершу беруть BASE_TEXT.
+// Defaults reproduce the current bar look exactly. Text modules start from BASE_TEXT.
 const BASE_TEXT: &str = r##"
 color = "ink"
 label_color = "ink_faint"
@@ -278,6 +278,7 @@ min_monitor_width = 1400
 const BASE_CLOCK: &str = r##"
 format = "%H:%M"
 format_date = "%a, %-d %b"
+lang = "en"
 fill = "grad:chrome"
 color = "ink"
 label_color = "ink_dim"
@@ -419,7 +420,7 @@ mode = "interval"
 return = "text"
 "##;
 
-/// Типові налаштування типу модуля (текстові — поверх спільного BASE_TEXT).
+/// Defaults for a module type (text modules: on top of the shared BASE_TEXT).
 pub fn base(kind: Kind) -> ModCfg {
     static CACHE: OnceLock<Mutex<HashMap<Kind, ModCfg>>> = OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
@@ -428,7 +429,7 @@ pub fn base(kind: Kind) -> ModCfg {
     }
     let parse = |s: &str| {
         toml::from_str::<ModCfg>(s).unwrap_or_else(|e| {
-            log::error(format!("бар: вбудовані налаштування модуля {kind:?} зламані: {e}"));
+            log::error(format!("bar: built-in defaults of module {kind:?} are broken: {e}"));
             ModCfg::default()
         })
     };
@@ -438,7 +439,7 @@ pub fn base(kind: Kind) -> ModCfg {
     c
 }
 
-// ---------- дії ----------
+// ---------- actions ----------
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Button {
@@ -454,19 +455,19 @@ pub enum MediaCmd {
     Prev,
 }
 
-/// Що зробити по кліку чи колесу.
+/// What to do on a click or wheel scroll.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
     None,
-    /// Показати / сховати лаунчер.
+    /// Show / hide the launcher.
     Launcher,
-    /// Натиснути комбінацію клавіш (Win+A…).
+    /// Press a key combination (Win+A, ...).
     Keys(Vec<VIRTUAL_KEY>),
-    /// Команда ядру Tessel ("workspace next").
+    /// A command for the Tessel core ("workspace next").
     Command(String),
-    /// Запустити програму (видимо, без прав адміністратора).
+    /// Run a program (visible, without admin rights).
     Run(String),
-    /// Команда в прихованій консолі; після завершення — оновити модуль (назва).
+    /// A command in a hidden console; when it finishes, refresh the module (by name).
     Shell(String, Option<String>),
     VolumeMute,
     Volume(i32),
@@ -475,7 +476,7 @@ pub enum Action {
     TrayToggle,
 }
 
-/// Розібрати рядок дії: вбудовані назви, "exec …", "shell …", "keys win+a", інакше — команда ядру.
+/// Parse an action string: built-in names, "exec …", "shell …", "keys win+a", otherwise a core command.
 pub fn action(s: &str, step: i32) -> Action {
     let s = s.trim();
     let (head, arg) = match s.split_once(char::is_whitespace) {
@@ -501,7 +502,7 @@ pub fn action(s: &str, step: i32) -> Action {
         "keys" => match keys(arg) {
             Some(k) => Action::Keys(k),
             None => {
-                log::warn(format!("бар: не розумію клавіші «{arg}»"));
+                log::warn(format!("bar: unrecognized keys \"{arg}\""));
                 Action::None
             }
         },
@@ -509,7 +510,7 @@ pub fn action(s: &str, step: i32) -> Action {
         "shell" if !arg.is_empty() => Action::Shell(arg.to_string(), None),
         _ => {
             if let Err(e) = crate::config::parse_command(s) {
-                log::warn(format!("бар: дія «{s}»: {e}"));
+                log::warn(format!("bar: action \"{s}\": {e}"));
                 return Action::None;
             }
             Action::Command(s.to_string())
@@ -517,7 +518,7 @@ pub fn action(s: &str, step: i32) -> Action {
     }
 }
 
-/// "win+shift+s" → віртуальні клавіші.
+/// "win+shift+s" → virtual keys.
 pub fn keys(s: &str) -> Option<Vec<VIRTUAL_KEY>> {
     let mut v = vec![];
     for p in s.split('+').map(|p| p.trim().to_ascii_lowercase()) {
@@ -556,10 +557,10 @@ pub fn keys(s: &str) -> Option<Vec<VIRTUAL_KEY>> {
     (!v.is_empty()).then_some(v)
 }
 
-// ---------- рядки формату ----------
+// ---------- format strings ----------
 
-/// Підставити `{ключ}`, `{ключ:02}` (нулі), `{ключ:>6}` / `{ключ:<6}` / `{ключ:6}` (ширина),
-/// `{ключ:.20}` (обрізати до 20 символів з «…»). `{{` і `}}` — дужки. Невідомий ключ лишається як є.
+/// Substitute `{key}`, `{key:02}` (zero-padded), `{key:>6}` / `{key:<6}` / `{key:6}` (width),
+/// `{key:.20}` (truncate to 20 chars with "…"). `{{` and `}}` are literal braces. Unknown keys stay as is.
 pub fn fmt(tpl: &str, get: &dyn Fn(&str) -> Option<String>) -> String {
     let mut out = String::with_capacity(tpl.len() + 8);
     let mut it = tpl.char_indices().peekable();
@@ -619,7 +620,7 @@ fn apply_spec(v: &str, spec: &str) -> String {
         if left { f + &s } else { s + &f }
     };
     if let Some(w) = spec.strip_prefix('0').and_then(|w| w.parse::<usize>().ok()) {
-        // нулі — після знака мінус
+        // zeros go after the minus sign
         return match s.strip_prefix('-') {
             Some(rest) => format!("-{}", pad(rest.to_string(), w.saturating_sub(1), true, '0')),
             None => pad(s, w, true, '0'),
@@ -634,9 +635,9 @@ fn apply_spec(v: &str, spec: &str) -> String {
     s
 }
 
-// ---------- іконки ----------
+// ---------- icons ----------
 
-/// Короткі назви гліфів Segoe Fluent Icons.
+/// Short names for Segoe Fluent Icons glyphs.
 const GLYPHS: &[(&str, char)] = &[
     ("add", '\u{E710}'),
     ("airplane", '\u{E709}'),
@@ -706,16 +707,16 @@ const GLYPHS: &[(&str, char)] = &[
     ("wifi", '\u{E701}'),
 ];
 
-/// Іконка з конфігу.
+/// An icon from the config.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Icon {
-    /// Текст / гліф шрифту іконок.
+    /// Text / a glyph of the icon font.
     Glyph(String),
-    /// PNG-файл.
+    /// A PNG file.
     Png(String),
 }
 
-/// "\uE774", "wifi", "U+E774", "0xE774", "icons\\miner.png" (відносно папки конфігу).
+/// "\uE774", "wifi", "U+E774", "0xE774", "icons\\miner.png" (relative to the config folder).
 pub fn icon(spec: &str) -> Option<Icon> {
     let s = spec.trim();
     if s.is_empty() || s.eq_ignore_ascii_case("none") {
@@ -743,7 +744,7 @@ pub fn icon(spec: &str) -> Option<Icon> {
     Some(Icon::Glyph(s.to_string()))
 }
 
-/// Іконка за рівнем 0–100 зі списку `format_icons`. Перша — рівно для 0, решта ділять 1–100.
+/// Icon for a level 0–100 from the `format_icons` list. The first is for exactly 0, the rest split 1–100.
 pub fn level_icon(icons: &[String], v: u32) -> Option<String> {
     match icons.len() {
         0 => None,
@@ -755,9 +756,9 @@ pub fn level_icon(icons: &[String], v: u32) -> Option<String> {
     }
 }
 
-// ---------- стани ----------
+// ---------- states ----------
 
-/// Стан за порогами: найвищий пройдений поріг (`inverse` — найнижчий, для батареї).
+/// State by thresholds: the highest threshold passed (`inverse`: the lowest, for the battery).
 pub fn state_for(states: &HashMap<String, f32>, v: f32, inverse: bool) -> Option<String> {
     let mut pass: Vec<(&String, f32)> =
         states.iter().filter(|(_, t)| if inverse { v <= **t } else { v >= **t }).map(|(k, t)| (k, *t)).collect();
@@ -765,15 +766,15 @@ pub fn state_for(states: &HashMap<String, f32>, v: f32, inverse: bool) -> Option
     if inverse { pass.first() } else { pass.last() }.map(|(k, _)| (*k).clone())
 }
 
-// ---------- годинник ----------
+// ---------- clock ----------
 
-/// Час для `strftime` (місцевий).
+/// Time for `strftime` (local).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Tm {
     pub year: u16,
     pub month: u16,
     pub day: u16,
-    /// 0 — неділя.
+    /// 0 is Sunday.
     pub wday: u16,
     pub hour: u16,
     pub min: u16,
@@ -834,9 +835,10 @@ const MONTHS_UK_GEN: [&str; 12] = [
     "листопада",
     "грудня",
 ];
-const DAYS_EN: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+// short names are upper-case like the Ukrainian ones (the bar's date line is all caps)
+const DAYS_EN: [&str; 7] = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
 const DAYS_EN_LONG: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-const MONTHS_EN: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const MONTHS_EN: [&str; 12] = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
 const MONTHS_EN_LONG: [&str; 12] = [
     "January",
     "February",
@@ -852,8 +854,9 @@ const MONTHS_EN_LONG: [&str; 12] = [
     "December",
 ];
 
-/// strftime: %H %I %M %S %p %d %e %m %y %Y %a %A %b %B %q (місяць у родовому: «грудня») %j %u %w %%.
-/// `%-d`, `%-H`… — без нуля попереду. `en` — англійські назви.
+/// strftime: %H %I %M %S %p %d %e %m %y %Y %a %A %b %B %q (genitive month name in Ukrainian: "грудня";
+/// the same as %B in English) %j %u %w %%. `%-d`, `%-H`… drop the leading zero.
+/// `en`: English day / month names, otherwise Ukrainian (the clock module's `lang`, "en" by default).
 pub fn strftime(f: &str, t: &Tm, en: bool) -> String {
     let mut out = String::new();
     let mut it = f.chars().peekable();
@@ -908,9 +911,9 @@ pub fn strftime(f: &str, t: &Tm, en: bool) -> String {
     out
 }
 
-// ---------- фонові дані ----------
+// ---------- background data ----------
 
-/// Що віддав скрипт власного модуля.
+/// What a custom module's script returned.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Output {
     pub text: String,
@@ -927,7 +930,7 @@ pub struct MediaInfo {
     pub title: String,
     pub artist: String,
     pub album: String,
-    /// AppUserModelID програми-джерела.
+    /// AppUserModelID of the source app.
     pub app: String,
     pub playing: bool,
 }
@@ -935,12 +938,12 @@ pub struct MediaInfo {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GpuInfo {
     pub name: String,
-    /// Завантаження, %.
+    /// Utilization, %.
     pub util: u32,
     pub mem_util: u32,
     /// °C
     pub temp: u32,
-    /// Байти.
+    /// Bytes.
     pub mem_used: u64,
     pub mem_total: u64,
 }
@@ -951,7 +954,7 @@ pub struct DiskInfo {
     pub free: u64,
 }
 
-/// Дані фонових потоків (знімок для кадру).
+/// Data of the background threads (a snapshot for a frame).
 #[derive(Clone, Debug, Default)]
 pub struct Store {
     pub custom: HashMap<String, Output>,
@@ -962,12 +965,12 @@ pub struct Store {
 
 static STORE: Mutex<Option<Store>> = Mutex::new(None);
 
-/// Знімок даних для кадру.
+/// Data snapshot for a frame.
 pub fn store() -> Store {
     STORE.lock().unwrap().clone().unwrap_or_default()
 }
 
-/// Змінити сховище; якщо щось змінилось — розбудити бар.
+/// Modify the store; if anything changed, wake the bar.
 pub fn update(f: impl FnOnce(&mut Store) -> bool) {
     let changed = {
         let mut g = STORE.lock().unwrap();
@@ -978,7 +981,7 @@ pub fn update(f: impl FnOnce(&mut Store) -> bool) {
     }
 }
 
-/// Керування фоновим потоком: зупинка і «поштовх» (оновити зараз).
+/// Control of a background thread: stop and "kick" (refresh now).
 pub struct Ctl {
     stop: AtomicBool,
     kicked: Mutex<bool>,
@@ -1000,7 +1003,7 @@ impl Ctl {
         self.stop.load(Ordering::SeqCst)
     }
 
-    /// Чекати `d` або поштовху. false — потоку час завершуватись.
+    /// Wait for `d` or a kick. false means the thread should exit.
     pub fn wait(&self, d: Duration) -> bool {
         let g = self.kicked.lock().unwrap();
         let mut g = self.cv.wait_timeout_while(g, d, |k| !*k && !self.stopped()).unwrap().0;
@@ -1037,7 +1040,7 @@ fn secs(v: Option<f32>, default: f32, min: f32) -> Duration {
     Duration::from_secs_f32(v.filter(|v| v.is_finite()).unwrap_or(default).clamp(min, 86_400.0))
 }
 
-/// Ефективні налаштування модуля: типові для типу + `[bar.module.<назва>]`.
+/// Effective module settings: the type's defaults + `[bar.module.<name>]`.
 pub fn effective(name: &str, cfg: &BarCfg) -> Option<(Kind, ModCfg)> {
     let user = cfg.module_cfg(name);
     let kind = Kind::of(name, user.as_deref())?;
@@ -1048,10 +1051,10 @@ pub fn effective(name: &str, cfg: &BarCfg) -> Option<(Kind, ModCfg)> {
     Some((kind, c))
 }
 
-/// Тіло фонового потоку.
+/// Body of a background thread.
 type Run = Box<dyn FnOnce(Arc<Ctl>) + Send>;
 
-/// Запустити / зупинити фонові потоки під поточний конфіг (зайві — зупинити, змінені — перезапустити).
+/// Start / stop background threads to match the current config (stop the unneeded ones, restart changed ones).
 pub fn sync(cfg: &BarCfg) {
     let mut want: Vec<(String, String, Run)> = vec![];
     if cfg.enabled {
@@ -1060,7 +1063,7 @@ pub fn sync(cfg: &BarCfg) {
             match kind {
                 Kind::Custom => {
                     let Some(exec) = c.exec.clone().filter(|e| !e.trim().is_empty()) else {
-                        log::warn(format!("бар: модуль «{name}» без exec — пропускаю"));
+                        log::warn(format!("bar: module \"{name}\" has no exec, skipping"));
                         continue;
                     };
                     let job = custom::Spec {
@@ -1120,12 +1123,12 @@ pub fn sync(cfg: &BarCfg) {
             Ok(_) => {
                 workers.insert(key, Worker { sig, ctl });
             }
-            Err(e) => log::warn(format!("бар: не вдалось запустити потік {key}: {e}")),
+            Err(e) => log::warn(format!("bar: failed to start thread {key}: {e}")),
         }
     }
 }
 
-/// Прибрати дані зупиненого потоку, щоб модуль не показував застаріле.
+/// Drop the data of a stopped thread so the module does not show stale values.
 fn forget(key: &str) {
     let k = key.to_string();
     update(move |s| {
@@ -1143,21 +1146,21 @@ fn forget(key: &str) {
     });
 }
 
-/// Оновити власний модуль зараз (після кліку).
+/// Refresh a custom module now (after a click).
 pub fn kick(name: &str) {
     if let Some(w) = WORKERS.lock().unwrap().as_ref().and_then(|w| w.get(&format!("custom:{name}"))) {
         w.ctl.kick();
     }
 }
 
-/// Поштовх потоку за ключем ("media").
+/// Kick a thread by key ("media").
 pub(crate) fn kick_key(key: &str) {
     if let Some(w) = WORKERS.lock().unwrap().as_ref().and_then(|w| w.get(key)) {
         w.ctl.kick();
     }
 }
 
-/// Зупинити всі потоки і вбити дочірні процеси (вихід оболонки).
+/// Stop all threads and kill child processes (shell exit).
 pub fn shutdown() {
     if let Some(w) = WORKERS.lock().unwrap().take() {
         for (_, w) in w {
@@ -1166,7 +1169,7 @@ pub fn shutdown() {
     }
 }
 
-/// Виконати команду в прихованій консолі (дія "shell …"), потім оновити модуль `then`.
+/// Run a command in a hidden console (the "shell …" action), then refresh module `then`.
 pub fn shell(cmd: &str, then: Option<String>) {
     let cmd = cmd.to_string();
     let _ = std::thread::Builder::new().name("bar-shell".into()).spawn(move || {
@@ -1177,7 +1180,7 @@ pub fn shell(cmd: &str, then: Option<String>) {
     });
 }
 
-/// "12.3G", "512M", "900K" (двійкові одиниці).
+/// "12.3G", "512M", "900K" (binary units).
 pub fn bytes(b: u64) -> String {
     let b = b as f64;
     const K: f64 = 1024.0;
@@ -1264,12 +1267,22 @@ mod tests {
     #[test]
     fn clock_format() {
         let t = Tm { year: 2026, month: 12, day: 11, wday: 4, hour: 9, min: 5, sec: 7 };
+        // English (the default)
+        assert_eq!(strftime("%H:%M", &t, true), "09:05");
+        assert_eq!(strftime("%a, %-d %b", &t, true), "THU, 11 DEC");
+        assert_eq!(strftime("%A, %B %-d %Y", &t, true), "Thursday, December 11 2026");
+        assert_eq!(strftime("%-d %q %Y", &t, true), "11 December 2026");
+        assert_eq!(strftime("%I:%M:%S %p %%", &t, true), "09:05:07 AM %");
+        assert_eq!(strftime("%a %b %j %u", &t, true), "THU DEC 345 4");
+        assert_eq!(strftime("%-H:%M %x", &t, true), "9:05 %x");
+        // Ukrainian (`lang = "uk"`)
         assert_eq!(strftime("%H:%M", &t, false), "09:05");
         assert_eq!(strftime("%a, %-d %b", &t, false), "ЧТ, 11 ГРУ");
         assert_eq!(strftime("%-d %q %Y, %A", &t, false), "11 грудня 2026, четвер");
-        assert_eq!(strftime("%I:%M:%S %p %%", &t, true), "09:05:07 AM %");
-        assert_eq!(strftime("%a %b %j %u", &t, true), "Thu Dec 345 4");
+        assert_eq!(strftime("%B", &t, false), "грудень");
         assert_eq!(strftime("%-H:%M %x", &t, false), "9:05 %x");
+        // the clock module defaults to English
+        assert_eq!(base(Kind::Clock).lang.as_deref(), Some("en"));
     }
 
     #[test]

@@ -1,5 +1,5 @@
-//! Модуль media: що зараз грає (Windows SMTC — GlobalSystemMediaTransportControls).
-//! Усі виклики WinRT — у власному потоці (MTA): `.join()` блокує лише його.
+//! media module: what's playing now (Windows SMTC — GlobalSystemMediaTransportControls).
+//! All WinRT calls run on a dedicated thread (MTA): `.join()` blocks only that thread.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -13,7 +13,7 @@ use crate::log;
 
 static CMDS: Mutex<VecDeque<MediaCmd>> = Mutex::new(VecDeque::new());
 
-/// Передати команду (клік у модулі).
+/// Send a command (click on the module).
 pub fn send(c: MediaCmd) {
     {
         let mut q = CMDS.lock().unwrap();
@@ -31,7 +31,7 @@ fn manager(m: &mut Option<Manager>) -> Option<Manager> {
     if m.is_none() {
         *m = Manager::RequestAsync()
             .and_then(|op| op.join())
-            .map_err(|e| log::warn(format!("бар: media: SMTC недоступний: {e}")))
+            .map_err(|e| log::warn(format!("bar: media: SMTC unavailable: {e}")))
             .ok();
     }
     m.clone()
@@ -66,7 +66,7 @@ fn exec(m: &Manager, c: MediaCmd) {
         MediaCmd::Prev => s.TrySkipPreviousAsync(),
     };
     if let Err(e) = r.and_then(|op| op.join()) {
-        log::warn(format!("бар: media: {c:?}: {e}"));
+        log::warn(format!("bar: media: {c:?}: {e}"));
     }
 }
 
@@ -83,7 +83,7 @@ pub fn worker(ctl: Arc<Ctl>, interval: Duration) {
                 exec(m, *c);
             }
             if !cmds.is_empty() {
-                // програвач оновлює стан не миттєво
+                // the player doesn't update its state instantly
                 std::thread::sleep(Duration::from_millis(150));
             }
         }
@@ -98,7 +98,7 @@ pub fn worker(ctl: Arc<Ctl>, interval: Duration) {
             s.media = info;
             true
         });
-        // без SMTC — рідше пробуємо знову
+        // no SMTC — retry less often
         let wait = if m.is_some() { interval } else { Duration::from_secs(60) };
         if !ctl.wait(wait) {
             break;

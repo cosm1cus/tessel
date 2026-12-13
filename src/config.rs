@@ -1,4 +1,4 @@
-//! Конфіг TOML, команди і гарячі клавіші.
+//! TOML config, commands and hotkeys.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -22,12 +22,12 @@ pub fn verbose() -> bool {
 pub struct General {
     pub hide_taskbar: bool,
     pub workspace_back_and_forth: bool,
-    /// true — Alt+N тягне воркспейс на поточний монітор (обмін); false — як в i3/Hyprland.
+    /// true: Alt+N pulls the workspace to the current monitor (swap); false: as in i3/Hyprland.
     pub workspace_on_current_monitor: bool,
     pub game_mode: bool,
     pub verbose_log: bool,
     pub mouse_follows_focus: bool,
-    /// Запускати оболонку (бар, док, лаунчер) разом із ядром.
+    /// Start the shell (bar, dock, launcher) together with the core.
     pub shell: bool,
 }
 
@@ -50,11 +50,11 @@ impl Default for General {
 pub struct Gaps {
     pub inner: i32,
     pub outer: i32,
-    /// Одне тайлове вікно на воркспейсі — без відступів (як no_gaps_when_only у Hyprland).
+    /// A single tiled window on a workspace gets no gaps (like no_gaps_when_only in Hyprland).
     pub smart_gaps: bool,
-    /// Перевизначення для воркспейсів: `[gaps.workspace.3] inner = 0`.
+    /// Per-workspace overrides: `[gaps.workspace.3] inner = 0`.
     pub workspace: HashMap<String, GapOverride>,
-    /// Перевизначення для моніторів: `[gaps.monitor.DISPLAY2] outer = 20` ("primary", "2", частина імені).
+    /// Per-monitor overrides: `[gaps.monitor.DISPLAY2] outer = 20` ("primary", "2", part of the name).
     pub monitor: HashMap<String, GapOverride>,
 }
 
@@ -64,7 +64,7 @@ impl Default for Gaps {
     }
 }
 
-/// Відступи для окремого воркспейсу / монітора; не задане — із загальних.
+/// Gaps for a single workspace / monitor; anything unset comes from the global values.
 #[derive(Debug, Clone, Copy, Default, Deserialize)]
 #[serde(default)]
 pub struct GapOverride {
@@ -73,11 +73,11 @@ pub struct GapOverride {
 }
 
 impl Gaps {
-    /// (inner, outer) у px при 100% для воркспейсу `ws` (0..9) на моніторі, який
-    /// підходить під ключі `[gaps.monitor]` за `mon_matches`. Пріоритет: воркспейс > монітор > загальні.
+    /// (inner, outer) in px at 100% for workspace `ws` (0..9) on the monitor that
+    /// matches `[gaps.monitor]` keys via `mon_matches`. Priority: workspace > monitor > global.
     pub fn resolve(&self, ws: usize, mon_matches: impl Fn(&str) -> bool) -> (i32, i32) {
         let (mut inner, mut outer) = (self.inner, self.outer);
-        // ключі сортуємо, щоб результат не залежав від порядку в HashMap
+        // sort the keys so the result does not depend on HashMap order
         let mut keys: Vec<&String> = self.monitor.keys().collect();
         keys.sort();
         if let Some(o) = keys.into_iter().find(|k| mon_matches(k)).and_then(|k| self.monitor.get(k)) {
@@ -99,12 +99,12 @@ pub struct Reserve {
     pub bottom: i32,
 }
 
-/// Рамка навколо вікна у фокусі (DWM, Windows 11).
+/// Border around the focused window (DWM, Windows 11).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
 pub struct BorderCfg {
     pub enabled: bool,
-    /// Колір "#rrggbb".
+    /// Color "#rrggbb".
     pub color: String,
 }
 
@@ -115,7 +115,7 @@ impl Default for BorderCfg {
 }
 
 impl BorderCfg {
-    /// COLORREF (0x00bbggrr) або None, якщо колір не розібрався.
+    /// COLORREF (0x00bbggrr), or None if the color failed to parse.
     pub fn colorref(&self) -> Option<u32> {
         let h = self.color.trim().trim_start_matches('#');
         let v = u32::from_str_radix(h, 16).ok().filter(|_| h.len() == 6)?;
@@ -124,15 +124,15 @@ impl BorderCfg {
     }
 }
 
-/// Ефекти вікон: анімація тайлів і прозорість вікон без фокусу.
+/// Window effects: tile animation and opacity of unfocused windows.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
 pub struct EffectsCfg {
-    /// Тривалість анімації переміщення тайлів, мс; 0 — без анімації.
+    /// Duration of the tile move animation, ms; 0 = no animation.
     pub animation_ms: u32,
-    /// Непрозорість вікон без фокусу: 1.0 — вимкнено, 0.9 — трохи прозорі.
+    /// Opacity of unfocused windows: 1.0 = off, 0.9 = slightly transparent.
     pub inactive_opacity: f32,
-    /// Програми (exe), які завжди лишаються непрозорими.
+    /// Apps (exe) that always stay opaque.
     pub opacity_ignore: Vec<String>,
 }
 
@@ -143,7 +143,7 @@ impl Default for EffectsCfg {
 }
 
 impl EffectsCfg {
-    /// Альфа для вікон без фокусу (255 — прозорість вимкнена).
+    /// Alpha for unfocused windows (255 = transparency off).
     pub fn inactive_alpha(&self) -> u8 {
         (self.inactive_opacity.clamp(0.3, 1.0) * 255.0).round() as u8
     }
@@ -155,20 +155,20 @@ impl EffectsCfg {
 
 pub use crate::shell::bar_cfg::BarCfg;
 
-/// Док оболонки.
+/// Shell dock.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
 pub struct DockCfg {
     pub enabled: bool,
-    /// Закріплені програми: назва з меню «Пуск» ("Firefox"), exe ("wt.exe") або AUMID.
+    /// Pinned apps: Start menu name ("Firefox"), exe ("wt.exe") or AUMID.
     pub pinned: Vec<String>,
-    /// true — ховати і показувати, коли миша біля нижнього краю; false — резервувати місце.
+    /// true: hide and show when the mouse is near the bottom edge; false: reserve space.
     pub autohide: bool,
-    /// Розмір іконки, px при 100%.
+    /// Icon size, px at 100%.
     pub icon_size: f32,
-    /// "all" — на кожному моніторі, "primary" — лише на головному.
+    /// "all" = on every monitor, "primary" = on the primary monitor only.
     pub monitors: String,
-    /// Збільшення іконок під мишею (1.0 — вимкнено).
+    /// Icon magnification under the mouse (1.0 = off).
     pub magnify: f32,
 }
 
@@ -183,15 +183,15 @@ impl Default for DockCfg {
 pub struct LayoutCfg {
     pub split_ratio: f32,
     pub resize_step: f32,
-    /// Розкладка воркспейсів за замовчуванням: "dwindle" | "master".
+    /// Default workspace layout: "dwindle" | "master".
     pub default: LayoutKind,
-    /// Частка головного вікна в розкладці master.
+    /// Master window fraction in the master layout.
     pub master_ratio: f32,
-    /// Скільки головних вікон.
+    /// Number of master windows.
     pub master_count: usize,
-    /// Де головні: "left" | "right" | "top" | "bottom".
+    /// Where the masters go: "left" | "right" | "top" | "bottom".
     pub master_side: Side,
-    /// Розкладка окремих воркспейсів: `[layout.workspace] "2" = "master"`.
+    /// Per-workspace layout: `[layout.workspace] "2" = "master"`.
     pub workspace: HashMap<String, LayoutKind>,
 }
 
@@ -210,7 +210,7 @@ impl Default for LayoutCfg {
 }
 
 impl LayoutCfg {
-    /// Розкладка воркспейсу `ws` (0..9) за конфігом.
+    /// Layout of workspace `ws` (0..9) according to the config.
     pub fn kind_for(&self, ws: usize) -> LayoutKind {
         self.workspace
             .iter()
@@ -228,8 +228,8 @@ pub enum RuleAction {
     Ignore,
 }
 
-/// Правило вікна. `match_*` — підрядок без урахування регістру або регулярний вираз
-/// з префіксом `re:` (`match_title = "re:^Picture-in-Picture$"`; регістр — `(?i)`).
+/// Window rule. `match_*` is a case-insensitive substring or a regular expression
+/// with the `re:` prefix (`match_title = "re:^Picture-in-Picture$"`; for case-insensitivity use `(?i)`).
 #[derive(Debug, Clone, Deserialize)]
 pub struct Rule {
     pub match_exe: Option<String>,
@@ -237,38 +237,38 @@ pub struct Rule {
     pub match_title: Option<String>,
     pub action: Option<RuleAction>,
     pub workspace: Option<usize>,
-    /// Відкривати на воркспейсі, показаному на цьому моніторі ("primary", "2", "DISPLAY2").
+    /// Open on the workspace shown on this monitor ("primary", "2", "DISPLAY2").
     pub monitor: Option<String>,
-    /// Розмір плаваючого вікна: "800x600" (px при 100%) або "60%x70%" (від робочої області).
+    /// Floating window size: "800x600" (px at 100%) or "60%x70%" (of the work area).
     pub size: Option<String>,
-    /// Позиція плаваючого вікна: "center" або "x,y" (px при 100% чи "10%,5%" від робочої області).
+    /// Floating window position: "center" or "x,y" (px at 100%, or "10%,5%" of the work area).
     pub position: Option<String>,
-    /// Непрозорість вікна у фокусі (0.3…1).
+    /// Opacity of the window when focused (0.3…1).
     pub opacity_active: Option<f32>,
-    /// Непрозорість вікна без фокусу (замість `[effects] inactive_opacity`).
+    /// Opacity of the window when unfocused (overrides `[effects] inactive_opacity`).
     pub opacity_inactive: Option<f32>,
-    /// Без анімацій.
+    /// No animations.
     #[serde(default)]
     pub no_anim: bool,
-    /// Без рамки (ні кольору DWM, ні оверлею).
+    /// No border (neither DWM color nor overlay).
     #[serde(default)]
     pub no_border: bool,
-    /// Завжди непрозоре.
+    /// Always opaque.
     #[serde(default)]
     pub no_opacity: bool,
-    /// Одразу на весь монітор (як Alt+F).
+    /// Fullscreen on the monitor right away (like Alt+F).
     #[serde(default)]
     pub fullscreen: bool,
-    /// Оформлення DWM: `decor = { corners = "square", dark_title = true, backdrop = "mica" }`.
+    /// DWM decoration: `decor = { corners = "square", dark_title = true, backdrop = "mica" }`.
     pub decor: Option<crate::decor::WinDecor>,
-    /// Скомпільовані `re:` вирази (заповнює `compile`).
+    /// Compiled `re:` expressions (filled by `compile`).
     #[serde(skip)]
     re: [Option<regex::Regex>; 3],
 }
 
 impl Rule {
-    /// Скомпілювати регулярні вирази і перевірити значення. Повертає попередження для лога
-    /// (поле з поганим виразом нічого не збігає, поганий розмір / позиція ігноруються).
+    /// Compile regular expressions and validate values. Returns warnings for the log
+    /// (a field with a bad expression matches nothing; a bad size / position is ignored).
     pub fn compile(&mut self) -> Vec<String> {
         let mut w = vec![];
         for (i, p) in [&self.match_exe, &self.match_class, &self.match_title].into_iter().enumerate() {
@@ -276,20 +276,20 @@ impl Rule {
             if let Some(src) = p.as_deref().and_then(|p| p.strip_prefix("re:")) {
                 match regex::Regex::new(src) {
                     Ok(r) => self.re[i] = Some(r),
-                    Err(e) => w.push(format!("[[rules]]: поганий регулярний вираз «{src}»: {e}")),
+                    Err(e) => w.push(format!("[[rules]]: bad regular expression \"{src}\": {e}")),
                 }
             }
         }
         if let Some(s) = &self.size
             && parse_size(s).is_none()
         {
-            w.push(format!("[[rules]]: size = «{s}» — потрібно \"800x600\" або \"60%x70%\""));
+            w.push(format!("[[rules]]: size = \"{s}\": expected \"800x600\" or \"60%x70%\""));
         }
         if let Some(p) = &self.position
             && !p.trim().eq_ignore_ascii_case("center")
             && parse_position(p).is_none()
         {
-            w.push(format!("[[rules]]: position = «{p}» — потрібно \"center\" або \"x,y\""));
+            w.push(format!("[[rules]]: position = \"{p}\": expected \"center\" or \"x,y\""));
         }
         w
     }
@@ -312,7 +312,7 @@ impl Rule {
     }
 }
 
-/// Розмір або позиція з правила: пара чисел у px (при 100%) або відсотках.
+/// Size or position from a rule: a pair of numbers in px (at 100%) or percent.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Dim {
     Px(i32),
@@ -328,7 +328,7 @@ impl Dim {
         }
     }
 
-    /// У фізичних пікселях: `full` — розмір робочої області, `scale` — px при 100% → фізичні.
+    /// In physical pixels: `full` is the work area size, `scale` converts px at 100% to physical.
     pub fn resolve(self, full: i32, scale: impl Fn(i32) -> i32) -> i32 {
         match self {
             Dim::Px(v) => scale(v),
@@ -343,7 +343,7 @@ pub fn parse_size(s: &str) -> Option<(Dim, Dim)> {
     Some((Dim::parse(w)?, Dim::parse(h)?))
 }
 
-/// "x,y" / "10%,5%". "center" розбирає викликач.
+/// "x,y" / "10%,5%". "center" is handled by the caller.
 pub fn parse_position(s: &str) -> Option<(Dim, Dim)> {
     let (x, y) = s.split_once([',', ' '])?;
     Some((Dim::parse(x)?, Dim::parse(y)?))
@@ -365,27 +365,27 @@ struct RawConfig {
     border: BorderCfg,
     #[serde(default)]
     effects: EffectsCfg,
-    /// Назва теми: вбудована ("neon") або файл `themes\<назва>.toml` поруч із конфігом.
+    /// Theme name: built-in ("neon") or the file `themes\<name>.toml` next to the config.
     #[serde(default)]
     theme: Option<String>,
-    /// Перевизначення стилів поверх теми: `[style.bar]`, `[style.launcher]`…
+    /// Style overrides on top of the theme: `[style.bar]`, `[style.launcher]`…
     #[serde(default)]
     style: toml::Table,
     #[serde(default)]
     launcher: crate::shell::launcher_cfg::LauncherCfg,
     #[serde(default)]
     hooks: crate::hooks::HooksCfg,
-    /// Розбирається окремо (`DecorCfg::from_value`): зламана секція не ламає весь конфіг.
+    /// Parsed separately (`DecorCfg::from_value`): a broken section does not break the whole config.
     #[serde(default)]
     decor: Option<toml::Value>,
     #[serde(default)]
     bar: BarCfg,
     #[serde(default)]
     dock: DockCfg,
-    /// Гарячі клавіші "alt+h" = "focus left" і підмапи `[keys.submap.<назва>]`.
+    /// Hotkeys "alt+h" = "focus left" and submaps `[keys.submap.<name>]`.
     #[serde(default)]
     keys: toml::Table,
-    /// Закріплення воркспейсів за моніторами: "6" = "2" / "primary" / "DISPLAY2".
+    /// Pinning workspaces to monitors: "6" = "2" / "primary" / "DISPLAY2".
     #[serde(default)]
     workspaces: HashMap<String, String>,
 }
@@ -405,42 +405,42 @@ pub enum Command {
     Fullscreen,
     Close,
     Exec(String),
-    /// Показати / сховати лаунчер.
+    /// Show / hide the launcher.
     Launcher,
-    /// Показати / сховати scratchpad (special workspace у Hyprland).
+    /// Show / hide the scratchpad (special workspace in Hyprland).
     Scratchpad,
-    /// Сховати вікно у фокусі в scratchpad.
+    /// Move the focused window to the scratchpad.
     MoveToScratchpad,
     Reload,
     Pause,
     Quit,
-    /// Розкладка поточного воркспейсу; `None` — перемкнути dwindle ↔ master.
+    /// Layout of the current workspace; `None` toggles dwindle <-> master.
     Layout(Option<LayoutKind>),
-    /// Частка головного вікна (master): `relative` — додати до поточної.
+    /// Master window fraction: `relative` adds to the current value.
     MasterRatio { value: f32, relative: bool },
-    /// Кількість головних вікон (master).
+    /// Number of master windows.
     MasterCount { value: i32, relative: bool },
-    /// Увійти в підмапу клавіш (None — вийти: `submap reset`).
+    /// Enter a key submap (None exits: `submap reset`).
     Submap(Option<String>),
-    /// Фокус на конкретне вікно: за HWND або за exe (повторно — наступне вікно цієї програми).
+    /// Focus a specific window: by HWND or by exe (repeat to cycle to the app's next window).
     FocusWindow(WinTarget),
-    /// Перенести вікно у фокусі на монітор: номер (1…) або сусідній у напрямку.
+    /// Move the focused window to a monitor: by number (1…) or the neighbour in a direction.
     MoveToMonitor(MonTarget),
-    /// Виконати рядок через `cmd /c` без вікна консолі (від імені користувача, не адміна).
+    /// Run a line via `cmd /c` without a console window (as the user, not as admin).
     ExecShell(String),
-    /// Показати коротке повідомлення на екрані.
+    /// Show a short on-screen notification.
     Notify(String),
 }
 
-/// Ціль `focus-window`.
+/// Target of `focus-window`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum WinTarget {
     Hwnd(isize),
-    /// Ім'я exe без урахування регістру; «.exe» можна не писати.
+    /// Case-insensitive exe name; ".exe" may be omitted.
     Exe(String),
 }
 
-/// Ціль `move-to-monitor`.
+/// Target of `move-to-monitor`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum MonTarget {
     /// 1…
@@ -448,7 +448,7 @@ pub enum MonTarget {
     Dir(Dir),
 }
 
-/// HWND як десяткове число або 0x…
+/// HWND as a decimal number or 0x…
 pub fn parse_hwnd(s: &str) -> Option<isize> {
     let s = s.trim();
     let v = match s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
@@ -458,7 +458,7 @@ pub fn parse_hwnd(s: &str) -> Option<isize> {
     (v != 0).then_some(v)
 }
 
-/// "+0.05" / "-0.05" — відносно, "0.6" — абсолютно.
+/// "+0.05" / "-0.05" are relative, "0.6" is absolute.
 fn parse_adjust<T: std::str::FromStr>(a: &str) -> Option<(T, bool)> {
     let a = a.trim();
     let relative = a.starts_with('+') || a.starts_with('-');
@@ -477,11 +477,11 @@ pub fn parse_command(s: &str) -> Result<Command, String> {
         "right" => Ok(Dir::Right),
         "up" => Ok(Dir::Up),
         "down" => Ok(Dir::Down),
-        _ => Err(format!("невідомий напрям «{a}»")),
+        _ => Err(format!("unknown direction \"{a}\"")),
     };
     let ws = |a: &str| match a.parse::<usize>() {
         Ok(n) if (1..=9).contains(&n) => Ok(n),
-        _ => Err(format!("воркспейс має бути 1–9, а не «{a}»")),
+        _ => Err(format!("workspace must be 1–9, not \"{a}\"")),
     };
     Ok(match head {
         "focus" => Command::Focus(dir(arg)?),
@@ -508,19 +508,19 @@ pub fn parse_command(s: &str) -> Result<Command, String> {
         "layout" => match arg {
             "" | "toggle" => Command::Layout(None),
             a => Command::Layout(Some(
-                LayoutKind::parse(a).ok_or_else(|| format!("розкладка має бути dwindle | master | toggle, а не «{a}»"))?,
+                LayoutKind::parse(a).ok_or_else(|| format!("layout must be dwindle | master | toggle, not \"{a}\""))?,
             )),
         },
         "master-ratio" => match parse_adjust::<f32>(arg) {
             Some((value, relative)) if value.is_finite() => Command::MasterRatio { value, relative },
-            _ => return Err(format!("master-ratio: потрібно «+0.05», «-0.05» або «0.6», а не «{arg}»")),
+            _ => return Err(format!("master-ratio: expected \"+0.05\", \"-0.05\" or \"0.6\", not \"{arg}\"")),
         },
         "master-count" => match parse_adjust::<i32>(arg) {
             Some((value, relative)) => Command::MasterCount { value, relative },
-            None => return Err(format!("master-count: потрібно «+1», «-1» або «2», а не «{arg}»")),
+            None => return Err(format!("master-count: expected \"+1\", \"-1\" or \"2\", not \"{arg}\"")),
         },
         "submap" => match arg {
-            "" => return Err("submap: потрібна назва підмапи або reset".into()),
+            "" => return Err("submap: expected a submap name or reset".into()),
             "reset" => Command::Submap(None),
             a => Command::Submap(Some(a.to_string())),
         },
@@ -530,16 +530,16 @@ pub fn parse_command(s: &str) -> Result<Command, String> {
         }),
         "move-to-monitor" => Command::MoveToMonitor(match arg.parse::<usize>() {
             Ok(n) if n >= 1 => MonTarget::Index(n),
-            Ok(_) => return Err("монітори рахуються з 1".into()),
+            Ok(_) => return Err("monitors are numbered from 1".into()),
             Err(_) => MonTarget::Dir(dir(arg)?),
         }),
         "exec-shell" if !arg.is_empty() => Command::ExecShell(arg.to_string()),
         "notify" if !arg.is_empty() => Command::Notify(arg.to_string()),
-        _ => return Err(format!("невідома команда «{s}»")),
+        _ => return Err(format!("unknown command \"{s}\"")),
     })
 }
 
-/// Модифікатори гарячої клавіші (Alt — завжди лише лівий).
+/// Hotkey modifiers (Alt always means the left Alt only).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct Mods {
     pub alt: bool,
@@ -548,7 +548,7 @@ pub struct Mods {
     pub win: bool,
 }
 
-/// Клавіша: скан-код + прапор extended (стрілки тощо).
+/// Key: scan code + extended flag (arrows etc.).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Key {
     pub scan: u32,
@@ -638,16 +638,16 @@ pub fn key_by_name(name: &str) -> Option<Key> {
 pub fn parse_hotkey(s: &str) -> Result<(Mods, Key), String> {
     let (mods, key) = parse_combo(s)?;
     if !mods.alt {
-        return Err(format!("«{s}»: поки що підтримуються лише комбінації з Alt"));
+        return Err(format!("\"{s}\": only Alt combinations are supported for now"));
     }
     Ok((mods, key))
 }
 
-/// Комбінація клавіш без вимоги Alt (для підмап: "h", "shift+h", "esc").
+/// Key combination without the Alt requirement (for submaps: "h", "shift+h", "esc").
 pub fn parse_combo(s: &str) -> Result<(Mods, Key), String> {
     let mut mods = Mods::default();
     let mut key = None;
-    // "alt++" неможливий, тож просто ділимо по '+'
+    // "alt++" is impossible, so just split on '+'
     for part in s.split('+').map(|p| p.trim().to_lowercase()) {
         match part.as_str() {
             "alt" => mods.alt = true,
@@ -656,13 +656,13 @@ pub fn parse_combo(s: &str) -> Result<(Mods, Key), String> {
             "win" | "super" => mods.win = true,
             other => {
                 if key.is_some() {
-                    return Err(format!("дві клавіші в «{s}»"));
+                    return Err(format!("two keys in \"{s}\""));
                 }
-                key = Some(key_by_name(other).ok_or_else(|| format!("невідома клавіша «{other}» у «{s}»"))?);
+                key = Some(key_by_name(other).ok_or_else(|| format!("unknown key \"{other}\" in \"{s}\""))?);
             }
         }
     }
-    Ok((mods, key.ok_or_else(|| format!("немає клавіші в «{s}»"))?))
+    Ok((mods, key.ok_or_else(|| format!("no key in \"{s}\""))?))
 }
 
 #[derive(Debug, Clone)]
@@ -675,39 +675,39 @@ pub struct Config {
     pub bindings: HashMap<(Mods, Key), Command>,
     pub border: BorderCfg,
     pub effects: EffectsCfg,
-    /// Назва теми ("neon" — вбудована).
+    /// Theme name ("neon" is built in).
     pub theme: String,
-    /// Сирі `[style.*]` з конфігу (накладаються на секції теми).
+    /// Raw `[style.*]` from the config (merged over the theme sections).
     pub style: toml::Table,
     pub launcher: crate::shell::launcher_cfg::LauncherCfg,
     pub hooks: crate::hooks::HooksCfg,
     pub decor: crate::decor::DecorCfg,
     pub bar: BarCfg,
     pub dock: DockCfg,
-    /// Воркспейс (0..9) → монітор, за яким він закріплений (як `workspace N output X` в i3).
+    /// Workspace (0..9) -> the monitor it is pinned to (like `workspace N output X` in i3).
     pub pinned: [Option<String>; 9],
-    /// Файли конфігу: сам config.toml і всі `include` (для гарячого перечитування).
+    /// Config files: config.toml itself and every `include` (for hot reload).
     pub files: Vec<PathBuf>,
-    /// Підмапи клавіш (`[keys.submap.<назва>]`): назва → клавіші.
+    /// Key submaps (`[keys.submap.<name>]`): name -> keys.
     pub submaps: HashMap<String, HashMap<(Mods, Key), Command>>,
 }
 
-/// Розбирає `[keys.submap]`: кожна підтаблиця — підмапа "клавіша" = "команда".
+/// Parses `[keys.submap]`: every subtable is a submap of "key" = "command".
 fn parse_submaps(v: &toml::Value, warnings: &mut Vec<String>) -> HashMap<String, HashMap<(Mods, Key), Command>> {
     let mut out = HashMap::new();
     let Some(t) = v.as_table() else {
-        warnings.push("[keys.submap]: очікується таблиця [keys.submap.<назва>]".into());
+        warnings.push("[keys.submap]: expected a table [keys.submap.<name>]".into());
         return out;
     };
     for (name, keys) in t {
         let Some(keys) = keys.as_table() else {
-            warnings.push(format!("[keys.submap.{name}]: очікується таблиця \"клавіша\" = \"команда\""));
+            warnings.push(format!("[keys.submap.{name}]: expected a table of \"key\" = \"command\""));
             continue;
         };
         let mut b = HashMap::new();
         for (k, v) in keys {
             let Some(v) = v.as_str() else {
-                warnings.push(format!("[keys.submap.{name}]: «{k}» — команда має бути рядком"));
+                warnings.push(format!("[keys.submap.{name}]: \"{k}\": the command must be a string"));
                 continue;
             };
             match (parse_combo(k), parse_command(v)) {
@@ -723,7 +723,7 @@ fn parse_submaps(v: &toml::Value, warnings: &mut Vec<String>) -> HashMap<String,
 }
 
 pub fn config_path() -> PathBuf {
-    // для автотестів: TESSEL_CONFIG=шлях до іншого конфігу
+    // for automated tests: TESSEL_CONFIG=path to another config
     if let Some(p) = std::env::var_os("TESSEL_CONFIG") {
         return PathBuf::from(p);
     }
@@ -731,7 +731,7 @@ pub fn config_path() -> PathBuf {
     base.join("tessel").join("config.toml")
 }
 
-/// Глибоке злиття: таблиці зливаються рекурсивно, решта (числа, рядки, масиви) замінюється.
+/// Deep merge: tables merge recursively, everything else (numbers, strings, arrays) is replaced.
 pub fn deep_merge(base: &mut toml::Table, over: toml::Table) {
     for (k, v) in over {
         match (base.get_mut(&k), v) {
@@ -743,9 +743,9 @@ pub fn deep_merge(base: &mut toml::Table, over: toml::Table) {
     }
 }
 
-/// Розкрити `include = ["a.toml", …]` у таблиці конфігу: файли (шляхи відносно `dir`) зливаються
-/// по черзі, кожен наступний поверх попереднього, а сама таблиця — останньою (вона виграє).
-/// Вкладені include працюють; цикли й відсутні чи зламані файли — попередження і пропуск.
+/// Expand `include = ["a.toml", …]` in a config table: the files (paths relative to `dir`) are merged
+/// in order, each over the previous one, and the table itself goes last (it wins).
+/// Nested includes work; cycles and missing or broken files produce a warning and are skipped.
 fn expand_includes(
     mut table: toml::Table,
     dir: Option<&Path>,
@@ -761,18 +761,18 @@ fn expand_includes(
             .filter_map(|v| match v {
                 toml::Value::String(s) => Some(s),
                 v => {
-                    warnings.push(format!("include: {v} — потрібен рядок зі шляхом"));
+                    warnings.push(format!("include: {v}: expected a string with a path"));
                     None
                 }
             })
             .collect(),
         Some(v) => {
-            warnings.push(format!("include = {v} — потрібен список файлів, напр. [\"keys.toml\"]"));
+            warnings.push(format!("include = {v}: expected a list of files, e.g. [\"keys.toml\"]"));
             return table;
         }
     };
     let Some(dir) = dir else {
-        warnings.push("include: невідомо, де шукати файли (конфіг не з файлу) — пропущено".into());
+        warnings.push("include: no base directory to look for files in (config not from a file), skipped".into());
         return table;
     };
     let mut merged = toml::Table::new();
@@ -780,20 +780,20 @@ fn expand_includes(
         let p = dir.join(name.trim());
         let key = std::fs::canonicalize(&p).unwrap_or_else(|_| p.clone());
         if stack.contains(&key) {
-            warnings.push(format!("include «{name}»: цикл ({} уже підключено вище) — пропущено", p.display()));
+            warnings.push(format!("include \"{name}\": cycle ({} is already included above), skipped", p.display()));
             continue;
         }
         files.push(p.clone());
         let text = match std::fs::read_to_string(&p) {
             Ok(t) => t,
             Err(e) => {
-                warnings.push(format!("include «{name}»: не вдалося прочитати {}: {e}", p.display()));
+                warnings.push(format!("include \"{name}\": failed to read {}: {e}", p.display()));
                 continue;
             }
         };
-        // окремий розбір файлу — щоб помилка мала рядок і стовпчик саме цього файлу
+        // parse the file on its own so the error has the line and column of this very file
         if let Err(e) = toml::from_str::<RawConfig>(&text) {
-            warnings.push(format!("include «{name}» ({}): помилка TOML: {e} — файл пропущено", p.display()));
+            warnings.push(format!("include \"{name}\" ({}): TOML error: {e}; file skipped", p.display()));
             continue;
         }
         let Ok(t) = toml::from_str::<toml::Table>(&text) else { continue };
@@ -811,18 +811,18 @@ impl Config {
         Config::parse_at(text, None)
     }
 
-    /// Як `parse`, але текст — це файл `path`: його `include = [...]` шукаються поруч із ним.
-    /// `files` у результаті — `path` і всі підключені файли.
+    /// Like `parse`, but the text is the file `path`: its `include = [...]` are looked up next to it.
+    /// `files` in the result are `path` and every included file.
     pub fn parse_at(text: &str, path: Option<&Path>) -> Result<(Config, Vec<String>), String> {
-        let mut raw: RawConfig = toml::from_str(text).map_err(|e| format!("помилка TOML: {e}"))?;
+        let mut raw: RawConfig = toml::from_str(text).map_err(|e| format!("TOML error: {e}"))?;
         let mut warnings = vec![];
         let mut files: Vec<PathBuf> = path.map(Path::to_path_buf).into_iter().collect();
-        let table: toml::Table = toml::from_str(text).map_err(|e| format!("помилка TOML: {e}"))?;
+        let table: toml::Table = toml::from_str(text).map_err(|e| format!("TOML error: {e}"))?;
         if table.contains_key("include") {
             let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
             let mut stack: Vec<PathBuf> = path.map(canon).into_iter().collect();
             let merged = expand_includes(table, path.and_then(Path::parent), &mut stack, &mut files, &mut warnings);
-            raw = toml::Value::Table(merged).try_into().map_err(|e| format!("помилка конфігу після include: {e}"))?;
+            raw = toml::Value::Table(merged).try_into().map_err(|e| format!("config error after include: {e}"))?;
         }
         warnings.extend(raw.bar.warnings.iter().cloned());
         let mut bindings = HashMap::new();
@@ -833,7 +833,7 @@ impl Config {
                 continue;
             }
             let Some(v) = v.as_str() else {
-                warnings.push(format!("[keys]: «{k}» — команда має бути рядком"));
+                warnings.push(format!("[keys]: \"{k}\": the command must be a string"));
                 continue;
             };
             match (parse_hotkey(k), parse_command(v)) {
@@ -847,7 +847,7 @@ impl Config {
         for (k, v) in &raw.workspaces {
             match k.trim().parse::<usize>() {
                 Ok(n) if (1..=9).contains(&n) && !v.trim().is_empty() => pinned[n - 1] = Some(v.trim().to_string()),
-                _ => warnings.push(format!("[workspaces]: «{k}» = «{v}» — потрібно \"1\"…\"9\" = \"монітор\"")),
+                _ => warnings.push(format!("[workspaces]: \"{k}\" = \"{v}\": expected \"1\"…\"9\" = \"monitor\"")),
             }
         }
         VERBOSE.store(raw.general.verbose_log, Ordering::Relaxed);
@@ -858,7 +858,7 @@ impl Config {
         }
         for k in raw.gaps.workspace.keys().chain(raw.layout.workspace.keys()) {
             if !matches!(k.trim().parse::<usize>(), Ok(1..=9)) {
-                warnings.push(format!("[gaps.workspace] / [layout.workspace]: «{k}» — потрібно \"1\"…\"9\""));
+                warnings.push(format!("[gaps.workspace] / [layout.workspace]: \"{k}\": expected \"1\"…\"9\""));
             }
         }
         Ok((
@@ -886,8 +886,8 @@ impl Config {
         ))
     }
 
-    /// Читає конфіг користувача; якщо його немає — створює з типового.
-    /// Якщо конфіг зламаний — повертає типовий і текст помилки.
+    /// Reads the user config; creates it from the default if missing.
+    /// If the config is broken, returns the default one plus the error text.
     pub fn load() -> (Config, Vec<String>) {
         let path = config_path();
         if !path.exists() {
@@ -900,9 +900,9 @@ impl Config {
         match Config::parse_at(&text, Some(&path)) {
             Ok(r) => r,
             Err(e) => {
-                let (mut c, mut w) = Config::parse(DEFAULT).expect("типовий конфіг валідний");
+                let (mut c, mut w) = Config::parse(DEFAULT).expect("the default config is valid");
                 c.files = vec![path.clone()];
-                w.insert(0, format!("{}: {e} — використано типовий конфіг", path.display()));
+                w.insert(0, format!("{}: {e}; using the default config", path.display()));
                 (c, w)
             }
         }
@@ -996,11 +996,11 @@ mod tests {
         assert_eq!(r.get(&parse_combo("enter").unwrap()), Some(&Command::Submap(None)));
         assert!(c.submaps["empty"].is_empty());
         assert_eq!(w.len(), 2, "{w:?}");
-        // типовий конфіг: одна підмапа resize, без попереджень
+        // default config: one resize submap, no warnings
         let (c, w) = Config::parse(DEFAULT).unwrap();
         assert!(w.is_empty(), "{w:?}");
         assert_eq!(c.submaps.keys().collect::<Vec<_>>(), ["resize"]);
-        // неправильні типи — попередження, а не зламаний конфіг
+        // wrong types: warnings, not a broken config
         let (_, w) = Config::parse("[keys]\n\"alt+h\" = 1\nsubmap = \"x\"").unwrap();
         assert_eq!(w.len(), 2, "{w:?}");
     }
@@ -1043,13 +1043,13 @@ mod tests {
         assert_eq!(r.action, Some(RuleAction::Float));
         assert!(r.no_anim && !r.no_border && r.opacity_inactive == Some(0.8));
         assert_eq!(r.decor.as_ref().and_then(|d| d.corners), Some(crate::decor::Corners::Square));
-        // регулярний вираз — повний збіг, без підрядка
+        // regular expression: full match, not a substring
         assert!(c.rule_for("firefox.exe", "x", "Picture-in-Picture 2").is_none());
         assert_eq!(c.rule_for("Code.exe", "x", "y").and_then(|r| r.workspace), Some(2));
         assert!(c.rule_for("vscode.exe", "x", "y").is_none());
-        // поганий вираз нічого не збігає
+        // a bad expression matches nothing
         assert!(c.rule_for("a", "([bad", "b").is_none());
-        // старий синтаксис (підрядок) працює і без compile
+        // the old syntax (substring) works even without compile
         let r = Rule {
             match_exe: Some("TASKMGR".into()),
             match_class: None,
@@ -1166,23 +1166,23 @@ mod tests {
         let text = "include = [\"keys.toml\", \"missing.toml\", \"broken.toml\"]\ntheme = \"nord\"\n[gaps]\nouter = 20\n";
         w("config.toml", text);
         let (c, warn) = Config::parse_at(text, Some(&main)).unwrap();
-        // цикл (more → keys), відсутній і зламаний файли — попередження, не помилка
+        // cycle (more -> keys), missing and broken files: warnings, not an error
         assert_eq!(warn.len(), 3, "{warn:?}");
-        assert!(warn.iter().any(|x| x.contains("цикл")));
+        assert!(warn.iter().any(|x| x.contains("cycle")));
         assert!(warn.iter().any(|x| x.contains("missing.toml")));
         assert!(warn.iter().any(|x| x.contains("broken.toml")));
         let hk = |s: &str| parse_hotkey(s).unwrap();
         assert_eq!(c.bindings.get(&hk("alt+z")), Some(&Command::Workspace(2)));
         assert_eq!(c.bindings.get(&hk("alt+x")), Some(&Command::Workspace(3)));
-        // keys.toml поверх свого include, головний файл — останнім
+        // keys.toml over its own include, the main file last
         assert_eq!((c.gaps.inner, c.gaps.outer), (3, 20));
         assert_eq!(c.theme, "nord");
         assert_eq!(c.files[0], main);
         assert!(c.files.contains(&d.join("keys.toml")) && c.files.contains(&d.join("missing.toml")));
-        // без каталогу include пропускається з попередженням
+        // without a directory, include is skipped with a warning
         let (c, warn) = Config::parse(text).unwrap();
         assert_eq!((warn.len(), c.gaps.outer, c.files.len()), (1, 20, 0));
-        // помилка в головному файлі лишається помилкою
+        // an error in the main file stays an error
         assert!(Config::parse_at("include = [\"keys.toml\"]\n[gaps]\ninner = \"x\"", Some(&main)).is_err());
         let _ = std::fs::remove_dir_all(&d);
     }

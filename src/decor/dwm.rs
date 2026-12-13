@@ -1,6 +1,6 @@
-//! Атрибути DWM вікна: кути, темний заголовок, кольори заголовка і рамки, фон (Mica).
-//! Що змінили — записуємо в журнал (оригінальні значення), щоб повернути при виході
-//! або охоронцем після аварії.
+//! A window's DWM attributes: corners, dark title bar, title bar and border colors, backdrop (Mica).
+//! Whatever we change is written to the journal (the original values), so it can be restored on exit
+//! or by the guard after a crash.
 
 use std::ffi::c_void;
 
@@ -9,17 +9,17 @@ use windows::Win32::Graphics::Dwm::*;
 
 use crate::win::hwnd;
 
-/// DWMWA_COLOR_DEFAULT: системний колір.
+/// DWMWA_COLOR_DEFAULT: the system color.
 pub const COLOR_DEFAULT: u32 = 0xFFFF_FFFF;
-/// DWMWA_COLOR_NONE: без рамки / без кольору.
+/// DWMWA_COLOR_NONE: no border / no color.
 pub const COLOR_NONE: u32 = 0xFFFF_FFFE;
 
-/// Значення атрибутів DWM. `None` — атрибут не чіпаємо.
-/// Те саме використовується і як «що поставити», і як «що було до нас» (у журналі).
+/// DWM attribute values. `None` means the attribute is left alone.
+/// The same struct is used both as "what to set" and as "what it was before us" (in the journal).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Attrs {
-    /// DWMWA_WINDOW_CORNER_PREFERENCE: 0 — системні, 1 — прямі, 2 — круглі, 3 — малі круглі.
+    /// DWMWA_WINDOW_CORNER_PREFERENCE: 0 = system, 1 = square, 2 = round, 3 = small round.
     pub corners: Option<u32>,
     /// DWMWA_USE_IMMERSIVE_DARK_MODE: 0 / 1.
     pub dark: Option<u32>,
@@ -27,7 +27,7 @@ pub struct Attrs {
     pub caption: Option<u32>,
     /// DWMWA_TEXT_COLOR (COLORREF).
     pub text: Option<u32>,
-    /// DWMWA_SYSTEMBACKDROP_TYPE: 0 — авто, 1 — немає, 2 — Mica, 3 — Acrylic, 4 — Mica Alt (tabbed).
+    /// DWMWA_SYSTEMBACKDROP_TYPE: 0 = auto, 1 = none, 2 = Mica, 3 = Acrylic, 4 = Mica Alt (tabbed).
     pub backdrop: Option<u32>,
     /// DWMWA_BORDER_COLOR (COLORREF).
     pub border: Option<u32>,
@@ -38,7 +38,7 @@ impl Attrs {
         *self == Attrs::default()
     }
 
-    /// Поле за полем: `f(self.поле, o.поле)`.
+    /// Field by field: `f(self.field, o.field)`.
     fn zip(self, o: &Attrs, f: impl Fn(Option<u32>, Option<u32>) -> Option<u32>) -> Attrs {
         Attrs {
             corners: f(self.corners, o.corners),
@@ -50,22 +50,22 @@ impl Attrs {
         }
     }
 
-    /// Поля, задані в `self` або в `o` (`o` — пріоритетніше).
+    /// Fields set in `self` or in `o` (`o` takes priority).
     pub fn or(self, o: Attrs) -> Attrs {
         self.zip(&o, |a, b| b.or(a))
     }
 
-    /// Поля `self`, яких немає в `o`.
+    /// Fields of `self` that are not set in `o`.
     pub fn without(self, o: &Attrs) -> Attrs {
         self.zip(o, |a, b| if b.is_some() { None } else { a })
     }
 
-    /// Поля `self`, значення яких відрізняються від `o`.
+    /// Fields of `self` whose values differ from `o`.
     pub fn changed_from(self, o: &Attrs) -> Attrs {
         self.zip(o, |a, b| a.filter(|v| b != Some(*v)))
     }
 
-    /// Значення `self` лише для полів, заданих у `mask`.
+    /// Values of `self` only for the fields set in `mask`.
     pub fn masked(self, mask: &Attrs) -> Attrs {
         self.zip(mask, |a, m| m.and(a))
     }
@@ -91,8 +91,8 @@ fn set(h: isize, attr: DWMWINDOWATTRIBUTE, v: u32) -> bool {
     unsafe { DwmSetWindowAttribute(hwnd(h), attr, &v as *const u32 as *const c_void, 4) }.is_ok()
 }
 
-/// Що зараз стоїть у вікні для полів, заданих у `want` (щоб потім повернути).
-/// Кольори DWM прочитати не можна — для них «було» означає системний колір.
+/// What the window currently has for the fields set in `want` (so it can be restored later).
+/// DWM colors cannot be read back, so for them "before" means the system color.
 pub fn original(h: isize, want: &Attrs) -> Attrs {
     Attrs {
         corners: want.corners.map(|_| get(h, DWMWA_WINDOW_CORNER_PREFERENCE).filter(|v| *v <= 3).unwrap_or(0)),
@@ -104,13 +104,13 @@ pub fn original(h: isize, want: &Attrs) -> Attrs {
     }
 }
 
-/// Поставити задані поля. Темний заголовок перемальовує рамку (інакше зміниться лише при активації).
+/// Set the given fields. The dark title bar redraws the frame (otherwise it changes only on activation).
 pub fn apply(h: isize, a: &Attrs) {
     for (attr, v) in a.fields() {
         if let Some(v) = v
             && !set(h, attr, v)
         {
-            crate::log::debug(format!("DWM: вікно {h:#x} не прийняло атрибут {} = {v:#x}", attr.0));
+            crate::log::debug(format!("DWM: window {h:#x} rejected attribute {} = {v:#x}", attr.0));
         }
     }
     if a.dark.is_some() {
@@ -121,7 +121,7 @@ pub fn apply(h: isize, a: &Attrs) {
     }
 }
 
-/// Повернути як було (поля, записані в `orig`).
+/// Restore the previous state (the fields recorded in `orig`).
 pub fn restore(h: isize, orig: &Attrs) {
     apply(h, orig);
 }
@@ -142,7 +142,7 @@ mod tests {
         assert_eq!(b.masked(&a), Attrs { corners: Some(2), ..Default::default() });
         let j = serde_json::to_string(&a).unwrap();
         assert_eq!(serde_json::from_str::<Attrs>(&j).unwrap(), a);
-        // старий журнал без полів читається
+        // an old journal without these fields still deserializes
         assert_eq!(serde_json::from_str::<Attrs>("{}").unwrap(), Attrs::default());
     }
 }

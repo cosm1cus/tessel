@@ -1,8 +1,8 @@
-//! Нечіткий пошук для лаунчера і калькулятор.
-//! «vsc» знаходить Visual Studio Code, «тел» — Telegram, а «сркщьу» (набране в
-//! українській розкладці замість англійської) — Chrome.
+//! Fuzzy search for the launcher, plus a calculator.
+//! "vsc" finds Visual Studio Code, "тел" finds Telegram, and "сркщьу" (typed in the
+//! Ukrainian keyboard layout instead of the English one) finds Chrome.
 
-/// Оцінка збігу `query` з `name` (більше — краще), None — не збігається.
+/// Score of `query` matching `name` (higher is better), None — no match.
 pub fn score(query: &str, name: &str) -> Option<i32> {
     let q: Vec<char> = query.to_lowercase().chars().filter(|c| !c.is_whitespace()).collect();
     if q.is_empty() {
@@ -10,10 +10,10 @@ pub fn score(query: &str, name: &str) -> Option<i32> {
     }
     let n: Vec<char> = name.to_lowercase().chars().collect();
     let best = match_chars(&q, &n);
-    // та сама послідовність клавіш в іншій розкладці
+    // the same key sequence in the other keyboard layout
     let swapped: Vec<char> = q.iter().map(|c| swap_layout(*c)).collect();
     let alt = if swapped != q { match_chars(&swapped, &n).map(|s| s - 5) } else { None };
-    // кирилиця фонетично: «тел» → «tel» (Telegram), «хром» → «khrom»/«hrom» (Chrome)
+    // Cyrillic phonetically: "тел" → "tel" (Telegram), "хром" → "khrom"/"hrom" (Chrome)
     let tr: Vec<char> = q
         .iter()
         .flat_map(|c| {
@@ -25,7 +25,7 @@ pub fn score(query: &str, name: &str) -> Option<i32> {
     [best, alt, tr_score].into_iter().flatten().max()
 }
 
-/// Той самий запит, набраний в іншій розкладці, і кирилиця латиницею (для пошуку папок).
+/// The same query typed in the other keyboard layout, and Cyrillic transliterated to Latin (for folder search).
 pub fn variants(q: &str) -> Vec<String> {
     let low = q.to_lowercase();
     let swapped: String = low.chars().map(swap_layout).collect();
@@ -77,7 +77,7 @@ fn is_boundary(n: &[char], i: usize) -> bool {
 }
 
 fn match_chars(q: &[char], n: &[char]) -> Option<i32> {
-    // жадібний пошук з перевагою початків слів: спершу пробуємо з кожного початку слова
+    // greedy search that prefers word starts: first try starting from each word start
     let mut best: Option<i32> = None;
     let starts: Vec<usize> = (0..n.len()).filter(|&i| n[i] == q[0]).collect();
     for &st in starts.iter().take(8) {
@@ -107,9 +107,9 @@ fn match_chars(q: &[char], n: &[char]) -> Option<i32> {
             if st == 0 {
                 score += 30;
             }
-            score -= (n.len() as i32 - q.len() as i32).max(0) / 4; // коротші назви трохи вище
-            // розкидані по назві літери («note» у «NVIDIA Control Panel») — не збіг
-            // (суцільний шматок від 3 літер — завжди збіг: «хром» → «hrom» у «Chrome»)
+            score -= (n.len() as i32 - q.len() as i32).max(0) / 4; // shorter names rank slightly higher
+            // letters scattered across the name ("note" in "NVIDIA Control Panel") — not a match
+            // (a contiguous run of 3+ letters always matches: "хром" → "hrom" in "Chrome")
             let solid = q.len() >= 3 && n.windows(q.len()).any(|w| w == q);
             if score >= 22 * q.len() as i32 || solid {
                 best = Some(best.map_or(score, |b: i32| b.max(score)));
@@ -119,7 +119,7 @@ fn match_chars(q: &[char], n: &[char]) -> Option<i32> {
     best
 }
 
-/// Клавіша в українській розкладці → та сама клавіша в англійській і навпаки.
+/// A key in the Ukrainian keyboard layout → the same key in the English one, and vice versa.
 fn swap_layout(c: char) -> char {
     const UA: &str = "йцукенгшщзхїфівапролджєячсмитьбю.ґ";
     const EN: &str = "qwertyuiop[]asdfghjkl;'zxcvbnm,./`";
@@ -138,9 +138,9 @@ fn swap_layout(c: char) -> char {
     }
 }
 
-// ---------- калькулятор ----------
+// ---------- calculator ----------
 
-/// Обчислити вираз: + - * / % ^, дужки, десяткові (кома теж). None — це не вираз.
+/// Evaluate an expression: + - * / % ^, parentheses, decimals (comma too). None — not an expression.
 pub fn calc(expr: &str) -> Option<f64> {
     let e = expr.trim().trim_start_matches('=').replace(',', ".").replace('×', "*").replace('÷', "/");
     if !e.chars().any(|c| "+-*/%^".contains(c)) || !e.chars().any(|c| c.is_ascii_digit()) {
@@ -270,7 +270,7 @@ mod tests {
 
     #[test]
     fn fuzzy_wrong_layout() {
-        // «срк» = «chr» в українській розкладці
+        // "срк" = "chr" typed in the Ukrainian keyboard layout
         assert!(score("срк", "Chrome").is_some());
         assert!(score("еуд", "Telegram").is_some());
         assert!(score("тел", "Telegram").is_some());

@@ -1,8 +1,8 @@
-//! Вигляд лаунчера: стиль із теми (секція `[launcher]` теми + `[style.launcher]` з конфігу)
-//! і малювання спільних частин — панель, рядок вводу, вкладки, рядки списку, підказка внизу.
-//! Тим самим кодом малює і tessel-dmenu.
+//! Launcher look: the style from the theme (the theme's `[launcher]` section + `[style.launcher]` from the config)
+//! and drawing of the shared parts: panel, input line, tabs, list rows, footer hint.
+//! tessel-dmenu draws with the same code.
 //!
-//! Типові значення стилю повторюють вигляд лаунчера до появи тем піксель у піксель.
+//! The default style values reproduce the pre-theme launcher look pixel for pixel.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -16,55 +16,55 @@ use crate::shell::gfx::{Align, Canvas, Color, Font, Gfx, Paint, RectF};
 use crate::shell::ornament;
 use crate::theme::{ColorRef, Fill, FontSpec, Theme};
 
-/// Стиль лаунчера. Розміри — px при масштабі 100%.
+/// Launcher style. Sizes are px at 100% scale.
 #[derive(Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct LauncherStyle {
     pub width: f32,
-    /// Скільки рядків списку видно.
+    /// How many list rows are visible.
     pub rows: usize,
     pub row_height: f32,
-    /// Висота рядка вводу.
+    /// Height of the input line.
     pub head_height: f32,
     pub tabs_height: f32,
     pub footer_height: f32,
-    /// Відступ від верху монітора — частка його висоти.
+    /// Offset from the top of the monitor, as a fraction of its height.
     pub top: f32,
-    /// Те саме для вкладки «Start».
+    /// The same for the "Start" tab.
     pub start_top: f32,
-    /// Заливка панелі (вертикальний градієнт).
+    /// Panel fill (vertical gradient).
     pub panel: Fill,
     pub border: ColorRef,
     pub border_width: f32,
-    /// Зрізаний кут панелі, px; не задано — розмір `cut` теми (14).
+    /// Panel corner cut, px; unset means the theme's `cut` size (14).
     pub cut: Option<f32>,
-    /// > 0 — заокруглені кути замість зрізаних.
+    /// > 0: rounded corners instead of cut ones.
     pub radius: f32,
-    /// Символ рядка вводу, гліф стрілки ↵, курсор.
+    /// Input line prompt symbol, the ↵ arrow glyph, the caret.
     pub accent: ColorRef,
-    /// Смуга під рядком вводу (горизонтальний градієнт).
+    /// Line under the input line (horizontal gradient).
     pub head_line: Fill,
     pub text: ColorRef,
     pub text_selected: ColorRef,
-    /// Підписи під назвами.
+    /// Subtitles under the names.
     pub dim: ColorRef,
-    /// Підказки, лічильник, порожній рядок вводу.
+    /// Hints, counter, empty input line.
     pub hint: ColorRef,
     pub separator: ColorRef,
-    /// Повідомлення про стан (індексація, помилка скрипту).
+    /// Status messages (indexing, script error).
     pub status: ColorRef,
-    /// Підсвітка вибраного рядка (горизонтальний градієнт).
+    /// Highlight of the selected row (horizontal gradient).
     pub selection: Fill,
     pub selection_bar: ColorRef,
     pub selection_bar_width: f32,
-    /// Активна вкладка (вертикальний градієнт).
+    /// Active tab (vertical gradient).
     pub tab_active: Fill,
     pub tab_underline: ColorRef,
     pub tab_text: ColorRef,
     pub tab_text_active: ColorRef,
     pub tab_icon: ColorRef,
     pub tab_icon_active: ColorRef,
-    /// Кольори гліфів за видом елемента: calc, run, web, folder, file, entry, script, app.
+    /// Glyph colors by item kind: calc, run, web, folder, file, entry, script, app.
     pub glyph_colors: HashMap<String, ColorRef>,
     pub font_prompt: FontSpec,
     pub font_query: FontSpec,
@@ -81,13 +81,13 @@ pub struct LauncherStyle {
     pub show_footer: bool,
     pub show_tabs: bool,
     pub show_counter: bool,
-    /// Символ рядка вводу; для окремих вкладок — `prompts` (папки — «/»).
+    /// Input line prompt symbol; per-tab overrides go in `prompts` (folders: "/").
     pub prompt: String,
     pub prompts: HashMap<String, String>,
-    /// Плавна поява: з якої непрозорості (0…255) і крок за 12 мс; fade_step = 0 — одразу.
+    /// Fade-in: starting opacity (0..255) and the step per 12 ms; fade_step = 0 means instant.
     pub fade_from: u8,
     pub fade_step: u8,
-    // ---- вкладка Start ----
+    // ---- Start tab ----
     pub start_height: f32,
     pub start_columns: usize,
     pub start_cell_height: f32,
@@ -101,14 +101,14 @@ pub struct LauncherStyle {
     pub font_start_item: FontSpec,
     pub font_start_header: FontSpec,
     pub font_start_letter: FontSpec,
-    // ---- прикраси тем ----
-    /// XMB-хвиля на тлі панелі.
+    // ---- theme ornaments ----
+    /// XMB wave on the panel background.
     pub wave: Option<ornament::Wave>,
-    /// Рамка з ромбами всередині панелі.
+    /// Frame with diamonds inside the panel.
     pub frame: Option<ornament::Frame>,
-    /// Світіння за іконкою вибраного рядка (як на PSP).
+    /// Glow behind the selected row's icon (PSP style).
     pub selection_glow: Option<ColorRef>,
-    /// Знак праворуч у вибраному рядку замість «↵».
+    /// Mark on the right of the selected row instead of "↵".
     pub selection_mark: Option<String>,
 }
 
@@ -195,7 +195,7 @@ impl Default for LauncherStyle {
 }
 
 impl LauncherStyle {
-    /// Стиль з поточної теми (знімок; читати під час малювання — тоді гаряче перезавантаження працює саме).
+    /// Style from the current theme (a snapshot; read it at draw time so hot reload just works).
     pub fn current() -> (LauncherStyle, std::sync::Arc<Theme>) {
         let th = crate::theme::current();
         let mut st: LauncherStyle = th.section("launcher");
@@ -203,7 +203,7 @@ impl LauncherStyle {
         (st, th)
     }
 
-    /// Безглузді значення → межі, з якими вікно лишається придатним.
+    /// Clamp nonsensical values to limits that keep the window usable.
     pub fn sanitize(&mut self) {
         let d = LauncherStyle::default();
         let fix = |v: &mut f32, lo: f32, hi: f32, def: f32| {
@@ -233,7 +233,7 @@ impl LauncherStyle {
     }
 }
 
-/// Колір гліфа за видом елемента (як було: калькулятор і команди — акцент, пошук — accent2, теки — бурштин).
+/// Glyph color by item kind (as before: calculator and commands use accent, search accent2, folders amber).
 fn default_glyph_color(kind: &str) -> &'static str {
     match kind {
         "calc" | "run" | "entry" | "script" => "accent",
@@ -243,7 +243,7 @@ fn default_glyph_color(kind: &str) -> &'static str {
     }
 }
 
-/// Імена шрифтів з конфігу → `&'static str` для `gfx::Font` (кожне ім'я — один раз на процес).
+/// Font names from the config → `&'static str` for `gfx::Font` (each name is leaked once per process).
 pub fn intern(s: &str) -> &'static str {
     static NAMES: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
     let mut g = NAMES.lock().unwrap();
@@ -266,7 +266,7 @@ fn gstops(th: &Theme, f: &Fill) -> Vec<(f32, Color)> {
     th.fill(f).into_iter().map(|(p, c)| (p, c.into())).collect()
 }
 
-/// Заливка зі списку зупинок: один колір — суцільна.
+/// Fill from a list of stops: a single color means a solid fill.
 pub fn paint(stops: &[(f32, Color)], vertical: bool) -> Paint<'_> {
     match stops {
         [] => Paint::Solid(Color(0.0, 0.0, 0.0, 0.0)),
@@ -276,16 +276,16 @@ pub fn paint(stops: &[(f32, Color)], vertical: bool) -> Paint<'_> {
     }
 }
 
-/// Стиль, розв'язаний для одного кадру: кольори, шрифти з масштабом, розміри в логічних px.
+/// Style resolved for one frame: colors, scaled fonts, sizes in logical px.
 pub struct Look {
     pub s: f32,
     pub width: f32,
     pub rows: usize,
     pub row: f32,
     pub head: f32,
-    /// 0, якщо вкладки сховані.
+    /// 0 if the tabs are hidden.
     pub tabs: f32,
-    /// 0, якщо підказку внизу сховано.
+    /// 0 if the footer hint is hidden.
     pub foot: f32,
     pub cut: f32,
     pub radius: f32,
@@ -425,39 +425,39 @@ impl Look {
         self.glyph_colors.get(kind).copied().unwrap_or(self.dim)
     }
 
-    /// Верх області списку, логічні px.
+    /// Top of the list area, logical px.
     pub fn body_y(&self) -> f32 {
         self.head + self.tabs + 6.0
     }
 
-    /// Розмір вікна (фізичні px) для області списку висотою `body` (логічні px).
+    /// Window size (physical px) for a list area of height `body` (logical px).
     pub fn window_size(&self, body: f32) -> (i32, i32) {
         let foot = if self.foot > 0.0 { self.foot + 2.0 } else { 0.0 };
         (self.px(self.width).round() as i32, self.px(self.body_y() + body + 6.0 + foot).round() as i32)
     }
 }
 
-/// Верхня й нижня частини панелі.
+/// Top and bottom parts of the panel.
 pub struct Chrome<'a> {
     pub prompt: &'a str,
     pub query: &'a str,
     pub placeholder: &'a str,
     pub caret: bool,
-    /// Курсор (байтовий індекс у `query`).
+    /// Caret (byte index into `query`).
     pub cursor: usize,
-    /// Виділення (від, до), байтові індекси.
+    /// Selection (from, to), byte indices.
     pub selection: Option<(usize, usize)>,
     pub counter: &'a str,
-    /// (назва, гліф, активна)
+    /// (name, glyph, active)
     pub tabs: &'a [(String, String, bool)],
     pub tabs_hint: &'a str,
     pub footer: &'a str,
-    /// Підказка внизу — повідомлення про стан (інший колір).
+    /// The footer hint is a status message (different color).
     pub footer_status: bool,
 }
 
-/// Панель, рядок вводу, вкладки, підказка внизу. `panel_h` — висота області списку (логічні px).
-/// Повертає прямокутники вкладок (для кліків).
+/// Panel, input line, tabs, footer hint. `panel_h` is the height of the list area (logical px).
+/// Returns the tab rectangles (for clicks).
 pub fn draw_chrome(c: &mut Canvas, lk: &Look, wf: f32, panel_h: f32, ch: &Chrome) -> Vec<RectF> {
     let px = |v: f32| lk.px(v);
     let body_y = lk.body_y();
@@ -482,13 +482,13 @@ pub fn draw_chrome(c: &mut Canvas, lk: &Look, wf: f32, panel_h: f32, ch: &Chrome
     if let Some(f) = &lk.frame {
         ornament::frame(c, f, panel, lk.s);
     }
-    // рядок вводу
+    // input line
     let (pw, _) = if ch.prompt.chars().count() > 1 { c.g.measure(ch.prompt, &lk.f_prompt) } else { (0.0, 0.0) };
     let pr = RectF::new(px(18.0), px(8.0), px(24.0).max(pw + px(4.0)), px(lk.head - 16.0));
     c.text(ch.prompt, &lk.f_prompt, pr, Paint::Solid(lk.accent), Align::Left);
     let qx = px(46.0).max(px(18.0) + pw + px(12.0));
     let qr = RectF::new(qx, px(8.0), wf - qx - px(24.0), px(lk.head - 16.0));
-    // ширина тексту до байтового індексу i
+    // text width up to byte index i
     let upto = |c: &mut Canvas, i: usize| {
         let i = i.min(ch.query.len());
         if i == 0 || !ch.query.is_char_boundary(i) { 0.0 } else { c.g.measure(&ch.query[..i], &lk.f_query).0 }
@@ -513,7 +513,7 @@ pub fn draw_chrome(c: &mut Canvas, lk: &Look, wf: f32, panel_h: f32, ch: &Chrome
         c.text(ch.counter, &lk.f_counter, RectF::new(wf - px(60.0), px(8.0), px(44.0), px(lk.head - 16.0)), Paint::Solid(lk.hint), Align::Right);
     }
     c.fill(RectF::new(px(14.0), px(lk.head - 2.0), wf - px(28.0), px(1.5)), paint(&lk.head_line, false));
-    // вкладки
+    // tabs
     let mut rects = vec![];
     if lk.tabs > 0.0 && !ch.tabs.is_empty() {
         let mut tx = px(14.0);
@@ -535,7 +535,7 @@ pub fn draw_chrome(c: &mut Canvas, lk: &Look, wf: f32, panel_h: f32, ch: &Chrome
             c.text(ch.tabs_hint, &lk.f_counter, RectF::new(wf - px(120.0), px(lk.head + 5.0), px(104.0), px(lk.tabs - 8.0)), Paint::Solid(lk.hint), Align::Right);
         }
     }
-    // підказка внизу
+    // footer hint
     if lk.foot > 0.0 {
         let fy = px(body_y + panel_h + 4.0);
         c.line(px(14.0), fy, wf - px(14.0), fy, px(1.0), lk.sep);
@@ -545,17 +545,17 @@ pub fn draw_chrome(c: &mut Canvas, lk: &Look, wf: f32, panel_h: f32, ch: &Chrome
     rects
 }
 
-/// Один рядок списку.
+/// One list row.
 pub struct RowView<'a> {
     pub title: &'a str,
     pub sub: &'a str,
     pub icon: Option<&'a IWICBitmapSource>,
-    /// Гліф, якщо іконки немає.
+    /// Glyph used when there is no icon.
     pub glyph: Option<(&'a str, Color)>,
     pub selected: bool,
 }
 
-/// Прямокутник рядка `row` (0 — перший видимий), фізичні px.
+/// Rectangle of row `row` (0 is the first visible one), physical px.
 pub fn row_rect(lk: &Look, row: usize) -> RectF {
     let px = |v: f32| lk.px(v);
     RectF::new(px(10.0), px(lk.body_y()) + row as f32 * px(lk.row), px(lk.width - 20.0), px(lk.row - 4.0))
@@ -594,7 +594,7 @@ pub fn draw_row(c: &mut Canvas, lk: &Look, r: RectF, v: &RowView) {
         c.text(v.title, &lk.f_title, RectF::new(tx, ty, tw, px(20.0)), Paint::Solid(tc), Align::Left);
         c.text(v.sub, &lk.f_sub, RectF::new(tx, ty + px(19.0), tw, px(14.0)), Paint::Solid(lk.dim), Align::Left);
     } else if lk.show_subtitles {
-        // без підпису — як раніше: назва там само, де й з підписом
+        // without a subtitle, as before: the name stays where it is with a subtitle
         let ty = r.y + (r.h - px(34.0)) / 2.0;
         c.text(v.title, &lk.f_title, RectF::new(tx, ty, tw, px(20.0)), Paint::Solid(tc), Align::Left);
     } else {
@@ -602,13 +602,13 @@ pub fn draw_row(c: &mut Canvas, lk: &Look, r: RectF, v: &RowView) {
     }
 }
 
-/// Повідомлення в порожньому списку.
+/// Message in an empty list.
 pub fn draw_empty(c: &mut Canvas, lk: &Look, wf: f32, msg: &str) {
     let px = |v: f32| lk.px(v);
     c.text(msg, &lk.f_title, RectF::new(px(24.0), px(lk.body_y()), wf - px(48.0), px(lk.row)), Paint::Solid(lk.dim), Align::Left);
 }
 
-/// Картинка з файлу (png, jpg, bmp, gif) для іконки власного запису, з масштабуванням до `size`.
+/// Image from a file (png, jpg, bmp, gif) for a custom entry's icon, scaled to `size`.
 pub fn load_image(g: &Gfx, path: &str, size: u32) -> Option<IWICBitmapSource> {
     unsafe {
         let p = crate::win::wide(path);
@@ -623,7 +623,7 @@ pub fn load_image(g: &Gfx, path: &str, size: u32) -> Option<IWICBitmapSource> {
     }
 }
 
-/// Чи це картинка, яку треба читати через WIC (а не іконка файлу з оболонки).
+/// Whether this is an image to load via WIC (rather than a file icon from the Windows shell).
 pub fn is_image(path: &str) -> bool {
     let l = path.to_lowercase();
     [".png", ".jpg", ".jpeg", ".bmp", ".gif"].iter().any(|e| l.ends_with(e))
@@ -652,7 +652,7 @@ mod tests {
         assert_eq!((lk.f_sub.family, lk.f_sub.size, lk.f_sub.weight), ("Geist Mono", 9.5, 400));
         assert_eq!((lk.f_tab_icon.family, lk.f_tab_icon.size), ("Segoe Fluent Icons", 13.0));
         assert_eq!(lk.cut, 14.0);
-        // висота вікна як раніше: 60 + 34 + 6 + 8·48 + 6 + 30 + 2
+        // window height as before: 60 + 34 + 6 + 8·48 + 6 + 30 + 2
         assert_eq!(lk.window_size(8.0 * 48.0), (680, 522));
         assert_eq!(lk.body_y(), 100.0);
     }
@@ -672,7 +672,7 @@ mod tests {
         assert_eq!((lk.f_title.family, lk.f_title.size, lk.f_title.weight), ("Geist", 27.0, 500));
         assert_eq!(lk.tabs, 0.0);
         assert_eq!(st.prompts.get("apps").map(String::as_str), Some(">"));
-        // зламана секція — типовий стиль
+        // broken section: default style
         th.sections = toml::from_str("[launcher]\nwidth = \"wide\"").unwrap();
         let st: LauncherStyle = th.section("launcher");
         assert_eq!(st.width, 680.0);

@@ -1,7 +1,7 @@
-//! Док: закріплені програми і запущені вікна, згруповані за програмою (AUMID або exe).
-//! Клік — фокус (повторний — наступне вікно цієї програми), середня кнопка або
-//! Shift+клік — нове вікно, без вікон — запуск. Під мишею іконки плавно збільшуються.
-//! Вигляд — секція `[dock]` теми (`DockStyle`); типові значення — поточний вигляд.
+//! Dock: pinned apps and running windows, grouped by app (AUMID or exe).
+//! Click — focus (again — the next window of that app), middle button or
+//! Shift+click — new window, no windows — launch. Icons under the mouse smoothly magnify.
+//! The look is the theme's `[dock]` section (`DockStyle`); the defaults are the current look.
 
 use std::collections::HashMap;
 
@@ -26,39 +26,39 @@ use crate::win;
 pub const T_ANIM: usize = 11;
 pub const T_AUTOHIDE: usize = 12;
 
-/// Стиль доку: секція `[dock]` теми / `[style.dock]` конфігу. Розміри — px при 100%.
+/// Dock style: the theme's `[dock]` section / the config's `[style.dock]`. Sizes are px at 100%.
 #[derive(Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct DockStyle {
-    /// Фон панелі (згори донизу).
+    /// Panel background (top to bottom).
     pub panel: Fill,
     pub border: ColorRef,
     pub border_width: f32,
-    /// Зрізані верхні кути панелі; 0 — прямі.
+    /// Cut top corners of the panel; 0 — square.
     pub cut: f32,
-    /// Заокруглення панелі (якщо > 0 — замість зрізаних кутів).
+    /// Panel corner radius (if > 0 — instead of cut corners).
     pub radius: f32,
-    /// Світна лінія по нижньому краю панелі (зліва направо).
+    /// Glowing line along the bottom edge of the panel (left to right).
     pub underline: Fill,
     pub underline_height: f32,
-    /// Роздільник між закріпленими й рештою програм.
+    /// Separator between pinned apps and the rest.
     pub separator: ColorRef,
-    /// Підсвітка іконки під мишею.
+    /// Highlight of the icon under the mouse.
     pub hover: ColorRef,
     pub hover_radius: f32,
-    /// Риска під програмою у фокусі.
+    /// Dash under the focused app.
     pub focus: ColorRef,
-    /// Крапки — кількість вікон: видимих і схованих на інших воркспейсах.
+    /// Dots — window count: visible and hidden on other workspaces.
     pub dot: ColorRef,
     pub dot_hidden: ColorRef,
-    /// Непрозорість іконки закріпленої програми без вікон.
+    /// Opacity of a pinned app's icon when it has no windows.
     pub idle_opacity: f32,
-    /// Плитка з літерою, коли іконки немає. Розмір шрифту береться від розміру іконки.
+    /// Letter tile when there is no icon. The font size follows the icon size.
     pub letter_bg: ColorRef,
     pub letter_fg: ColorRef,
     pub letter_font: FontSpec,
     pub letter_radius: f32,
-    /// Підпис над іконкою під мишею.
+    /// Label above the icon under the mouse.
     pub label_bg: ColorRef,
     pub label_border: ColorRef,
     pub label_fg: ColorRef,
@@ -97,7 +97,7 @@ impl Default for DockStyle {
     }
 }
 
-/// Стиль доку з розв'язаними кольорами (перераховується лише після зміни теми).
+/// Dock style with resolved colors (recomputed only after a theme change).
 #[derive(Clone, Debug)]
 struct Look {
     panel: Vec<(f32, Color)>,
@@ -162,18 +162,18 @@ impl Look {
 #[derive(Clone, Debug)]
 pub struct Item {
     pub name: String,
-    /// Чим запускати нове вікно.
+    /// What to launch a new window with.
     pub launch: Option<String>,
     pub pinned: bool,
-    /// Вікна програми (у порядку стану ядра).
+    /// The app's windows (in core state order).
     pub windows: Vec<isize>,
     pub focused: bool,
-    /// Скільки вікон видно зараз (на показаних воркспейсах).
+    /// How many windows are visible now (on shown workspaces).
     pub visible: usize,
     icon_path: Option<String>,
 }
 
-/// Чим вікно себе називає: AUMID і повний шлях exe (кеш на час життя вікна).
+/// What a window calls itself: AUMID and full exe path (cached for the window's lifetime).
 #[derive(Default)]
 pub struct Identity {
     cache: HashMap<isize, (Option<String>, String)>,
@@ -191,12 +191,12 @@ impl Identity {
     }
 }
 
-/// Чи належить вікно програмі з id з AppsFolder (AUMID, шлях з {GUID}\…, або *.exe).
+/// Whether a window belongs to the app with this AppsFolder id (AUMID, {GUID}\… path, or *.exe).
 fn app_matches(app_id: &str, aumid: Option<&str>, exe: &str) -> bool {
     if aumid.is_some_and(|a| a.eq_ignore_ascii_case(app_id)) {
         return true;
     }
-    // вікна Провідника не мають AUMID у сховищі властивостей
+    // Explorer windows have no AUMID in the property store
     if aumid.is_none() && app_id.eq_ignore_ascii_case("Microsoft.Windows.Explorer") {
         return exe.ends_with("\\explorer.exe");
     }
@@ -208,7 +208,7 @@ fn app_matches(app_id: &str, aumid: Option<&str>, exe: &str) -> bool {
     false
 }
 
-/// Знайти закріплену програму в каталозі: точна назва, потім id, потім exe.
+/// Find a pinned app in the catalog: exact name, then id, then exe.
 fn resolve_pin(spec: &str, catalog: &[App]) -> Option<App> {
     let s = spec.trim();
     catalog
@@ -223,7 +223,7 @@ fn resolve_pin(spec: &str, catalog: &[App]) -> Option<App> {
         .or_else(|| s.to_lowercase().ends_with(".exe").then(|| App { name: s.trim_end_matches(".exe").into(), id: s.into() }))
 }
 
-/// Скласти список доку: спершу закріплені (у порядку з конфігу), далі решта запущених.
+/// Build the dock list: pinned first (in config order), then the other running apps.
 pub fn build_items(cfg: &DockCfg, st: &State, ident: &mut Identity, catalog: &[App]) -> Vec<Item> {
     let shown: Vec<usize> = st.monitors.iter().map(|m| m.ws).collect();
     let mut all: Vec<(isize, bool)> = vec![];
@@ -245,7 +245,7 @@ pub fn build_items(cfg: &DockCfg, st: &State, ident: &mut Identity, catalog: &[A
             windows: vec![],
             focused: false,
             visible: 0,
-            // з голої exe-назви іконку візьмемо з вікна
+            // for a bare exe name, take the icon from the window
             icon_path: (!bare_exe).then(|| app.target()),
         };
         for (i, (h, vis)) in all.iter().enumerate() {
@@ -261,7 +261,7 @@ pub fn build_items(cfg: &DockCfg, st: &State, ident: &mut Identity, catalog: &[A
         }
         items.push(it);
     }
-    // решта вікон — групуємо за AUMID або exe
+    // the remaining windows — grouped by AUMID or exe
     let mut groups: Vec<(String, Item)> = vec![];
     for (i, (h, vis)) in all.iter().enumerate() {
         if taken[i] {
@@ -311,7 +311,7 @@ pub struct Dock {
     appbar: bool,
     pub hidden: bool,
     autohide: bool,
-    /// автоприховування: зараз висунутий
+    /// autohide: currently shown
     pub shown: bool,
     pub items: Vec<Item>,
     hits: Vec<(RectF, usize)>,
@@ -322,7 +322,7 @@ pub struct Dock {
     last_sig: u64,
     icon_size: f32,
     magnify: f32,
-    /// Стиль і покоління теми, з якого його пораховано.
+    /// Style and the theme generation it was computed from.
     look: Option<(u64, Look)>,
 }
 
@@ -438,7 +438,7 @@ impl Dock {
         self.hits.iter().find(|(r, _)| r.contains(x as f32, y as f32)).map(|(_, i)| *i)
     }
 
-    /// Миша рухається над доком (None — пішла).
+    /// The mouse moves over the dock (None — it left).
     pub fn mouse(&mut self, pos: Option<(i32, i32)>) -> bool {
         let x = pos.map(|p| p.0 as f32);
         let hover = pos.and_then(|(x, y)| self.hit(x, y));
@@ -488,7 +488,7 @@ impl Dock {
         unsafe { SetTimer(Some(self.hwnd), T_ANIM, 16, None) };
     }
 
-    /// Крок анімації; false — усе стало, таймер зупинено.
+    /// Animation step; false — everything settled, timer stopped.
     pub fn anim_tick(&mut self) -> bool {
         let target_amt = if self.mouse_x.is_some() && self.magnify > 1.0 { 1.0 } else { 0.0 };
         let tx = self.mouse_x.unwrap_or(self.anim_x);
@@ -510,7 +510,7 @@ impl Dock {
         if self.hidden {
             return;
         }
-        // підпис стану: якщо нічого не змінилось — не малюємо
+        // state signature: if nothing changed, don't draw
         let mut sig: u64 = 1469598103934665603;
         let mut mix = |v: u64| sig = (sig ^ v).wrapping_mul(1099511628211);
         for it in items {
@@ -537,7 +537,7 @@ impl Dock {
         let base = px(self.icon_size);
         let slot = base + px(12.0);
         let n = items.len();
-        // збільшення: гаусоподібно навколо миші
+        // magnification: Gaussian-like around the mouse
         let total_base = n as f32 * slot;
         let x0_base = (self.w as f32 - total_base) / 2.0;
         let amt = self.anim_amt;
@@ -554,7 +554,7 @@ impl Dock {
         let panel_h = base + px(22.0);
         let hf = self.h as f32;
         let panel = RectF::new((self.w as f32 - panel_w) / 2.0, hf - px(6.0) - panel_h, panel_w, panel_h);
-        // іконки
+        // icons
         let req = (base * self.magnify).round() as i32;
         let pics: Vec<Option<IWICBitmapSource>> = items
             .iter()
@@ -570,7 +570,7 @@ impl Dock {
         let (wi, mon_x, mon_bottom) = (self.w, self.mon.rect.x, self.mon.rect.y + self.mon.rect.h);
         surf.present(g, self.hwnd, mon_x, mon_bottom - self.h, |c| {
             if autohide && !shown {
-                // смужка внизу, що ловить мишу (альфа 1 — невидима, але не прозора для кліків)
+                // strip at the bottom that catches the mouse (alpha 1 — invisible, but not transparent to clicks)
                 c.fill(RectF::new(panel.x, hf - px(3.0), panel.w, px(3.0)), Paint::Solid(Color(0.0, 0.0, 0.0, 0.01)));
                 return;
             }
@@ -599,7 +599,7 @@ impl Dock {
             let mut sep_drawn = false;
             for (i, it) in items.iter().enumerate() {
                 if !it.pinned && !sep_drawn && i > 0 {
-                    // роздільник між закріпленими і рештою
+                    // separator between pinned apps and the rest
                     c.line(x, panel.y + px(10.0), x, panel.bottom() - px(10.0), px(1.0), lk.separator);
                     sep_drawn = true;
                 }
@@ -628,7 +628,7 @@ impl Dock {
                         c.text(&letter, &f, RectF::new(ix, iy, sz, sz), Paint::Solid(lk.letter_fg), Align::Center);
                     }
                 }
-                // індикатори: риска для фокусу, крапки — кількість вікон
+                // indicators: a dash for focus, dots for window count
                 let cx = x + wslot / 2.0;
                 let dy = panel.bottom() - px(5.0);
                 if it.focused {
@@ -644,7 +644,7 @@ impl Dock {
                 hits.push((hit, i));
                 x += wslot;
             }
-            // підпис над іконкою під мишею
+            // label above the icon under the mouse
             if let Some(i) = hover
                 && let Some(it) = items.get(i)
                 && let Some((r, _)) = hits.iter().find(|(_, j)| *j == i)
@@ -669,7 +669,7 @@ impl Dock {
         self.hits = hits;
     }
 
-    /// Прямокутник іконки (екранні координати) — для меню трею тощо.
+    /// Icon rectangle (screen coordinates) — for the tray menu and such.
     pub fn item_rect(&self, i: usize) -> Option<RECT> {
         let (r, _) = self.hits.iter().find(|(_, j)| *j == i)?;
         let ox = self.mon.rect.x;

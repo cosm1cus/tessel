@@ -1,78 +1,78 @@
-# Вікна: правила, оформлення, рамка, анімації, розкладки, відступи
+# Windows: rules, decorations, border, animations, layouts, gaps
 
-Усе описане тут — у `%APPDATA%\tessel\config.toml`. Перечитати конфіг: **Alt+Shift+R**
-(або команда `reload`). Кожна секція необов'язкова: якщо ключа немає, Tessel поводиться
-як раніше. Зламана секція `[decor]` не ламає решту конфігу — у лозі з'явиться попередження,
-а оформлення лишиться як було.
+Everything described here goes into `%APPDATA%\tessel\config.toml`. Reload the config with **Alt+Shift+R**
+(or the `reload` command). Every section is optional: if a key is missing, Tessel behaves
+as before. A broken `[decor]` section does not break the rest of the config — a warning appears in the log
+and the decorations stay as they were.
 
-Розміри в пікселях задаються **при масштабі 100%** і множаться на масштаб монітора
-(як `[gaps]` і `[reserve]`).
+Sizes in pixels are given **at 100% scaling** and multiplied by the monitor's scale factor
+(like `[gaps]` and `[reserve]`).
 
-Кольори можна задавати так:
+Colors can be written as:
 
-| Запис | Що означає |
+| Entry | Meaning |
 |---|---|
-| `"accent"` | токен теми (`bg`, `bg2`, `line`, `line2`, `ink`, `ink_dim`, `ink_faint`, `accent`, `accent2`, `accent3`, `warn`, `crit`, `white`, `black`, `panel_top`, `panel_bottom`) |
-| `"accent@0.5"` | токен із прозорістю (для рамки-оверлею; DWM прозорість ігнорує) |
-| `"#7fe9ff"`, `"#7fe9ff80"` | значення |
-| `"default"` | системний колір Windows (лише для кольорів DWM) |
-| `"none"` | без кольору; для рамки DWM — рамки немає |
+| `"accent"` | a theme token (`bg`, `bg2`, `line`, `line2`, `ink`, `ink_dim`, `ink_faint`, `accent`, `accent2`, `accent3`, `warn`, `crit`, `white`, `black`, `panel_top`, `panel_bottom`) |
+| `"accent@0.5"` | a token with alpha (for the overlay border; DWM ignores alpha) |
+| `"#7fe9ff"`, `"#7fe9ff80"` | a literal value |
+| `"default"` | the Windows system color (DWM colors only) |
+| `"none"` | no color; for the DWM border, no border at all |
 
 ---
 
-## 1. Правила вікон `[[rules]]`
+## 1. Window rules `[[rules]]`
 
-Правило перевіряється, коли Tessel бере вікно під керування. Спрацьовує **перше** правило,
-у якого збіглися всі задані `match_*`.
+A rule is checked when Tessel takes a window under management. The **first** rule whose
+`match_*` conditions all match wins.
 
-### Умови
+### Conditions
 
-| Ключ | Що порівнюється |
+| Key | Compared against |
 |---|---|
-| `match_exe` | ім'я exe процесу (`firefox.exe`) |
-| `match_class` | клас вікна (`MozillaWindowClass`; подивитися — `list.cmd`) |
-| `match_title` | заголовок вікна |
+| `match_exe` | the process exe name (`firefox.exe`) |
+| `match_class` | the window class (`MozillaWindowClass`; look it up with `list.cmd`) |
+| `match_title` | the window title |
 
-Значення — **підрядок без урахування регістру** (старий синтаксис, працює як раніше) або
-**регулярний вираз** із префіксом `re:`:
+The value is either a **case-insensitive substring** (the old syntax, works as before) or a
+**regular expression** prefixed with `re:`:
 
 ```toml
-match_title = "re:^Picture-in-Picture$"   # точний збіг
-match_exe = "re:(?i)^(mpv|vlc)\\.exe$"     # (?i) — без урахування регістру
-match_title = 're:\d+ нових повідомлень'   # у '…' (літеральний рядок TOML) не треба подвоювати \
+match_title = "re:^Picture-in-Picture$"   # exact match
+match_exe = "re:(?i)^(mpv|vlc)\\.exe$"     # (?i) — case-insensitive
+match_title = 're:\d+ new messages'        # inside '…' (a TOML literal string) \ does not need doubling
 ```
 
-Регулярні вирази — синтаксис Rust `regex` (як PCRE без зворотних посилань). Регістр
-**враховується**, якщо не написати `(?i)`. Поганий вираз — попередження в лозі, поле нічого не збігає.
+Regular expressions use Rust `regex` syntax (like PCRE without backreferences). Matching is
+**case-sensitive** unless you write `(?i)`. An invalid expression logs a warning and the field matches nothing.
 
-### Дії
+### Actions
 
-| Ключ | Тип | Що робить |
+| Key | Type | What it does |
 |---|---|---|
-| `action` | `"tile"` \| `"float"` \| `"ignore"` | тайлити, зробити плаваючим, не чіпати взагалі |
-| `workspace` | 1…9 | відкривати на цьому воркспейсі |
-| `monitor` | `"primary"`, `"2"`, `"DISPLAY2"` | відкривати на воркспейсі, який зараз показано на цьому моніторі (якщо немає `workspace`) |
-| `size` | `"800x600"`, `"60%x70%"` | розмір плаваючого вікна (px при 100% або відсоток робочої області монітора) |
-| `position` | `"center"`, `"40,40"`, `"10%,5%"` | позиція плаваючого вікна відносно лівого верхнього кута робочої області (з відступами) |
-| `opacity_active` | 0.3…1.0 | непрозорість вікна у фокусі |
-| `opacity_inactive` | 0.3…1.0 | непрозорість без фокусу (замість `[effects] inactive_opacity`) |
-| `no_opacity` | bool | завжди непрозоре (як `[effects] opacity_ignore`) |
-| `no_anim` | bool | без анімацій (переміщення, появи, перемикання воркспейсу) |
-| `no_border` | bool | без рамки: колір DWM не чіпаємо, оверлей не малюємо |
-| `fullscreen` | bool | одразу на весь монітор (як Alt+F) |
-| `decor` | таблиця | оформлення DWM лише цього вікна (див. розділ 2) |
+| `action` | `"tile"` \| `"float"` \| `"ignore"` | tile it, make it floating, or leave it alone entirely |
+| `workspace` | 1…9 | open on this workspace |
+| `monitor` | `"primary"`, `"2"`, `"DISPLAY2"` | open on the workspace currently shown on this monitor (if there is no `workspace`) |
+| `size` | `"800x600"`, `"60%x70%"` | size of a floating window (px at 100% or a percentage of the monitor's work area) |
+| `position` | `"center"`, `"40,40"`, `"10%,5%"` | position of a floating window relative to the top-left corner of the work area (gaps included) |
+| `opacity_active` | 0.3…1.0 | opacity of the window when focused |
+| `opacity_inactive` | 0.3…1.0 | opacity when unfocused (overrides `[effects] inactive_opacity`) |
+| `no_opacity` | bool | always opaque (like `[effects] opacity_ignore`) |
+| `no_anim` | bool | no animations (moves, open, workspace switch) |
+| `no_border` | bool | no border: the DWM color is left alone and no overlay is drawn |
+| `fullscreen` | bool | fullscreen on the whole monitor right away (like Alt+F) |
+| `decor` | table | DWM decorations for this window only (see section 2) |
 
-`size`/`position` діють лише на **плаваючі** вікна і лише при відкритті. Розмір без позиції —
-вікно по центру; позиція без розміру — розмір лишається як є. `size`, `position`, `fullscreen`
-і анімація появи застосовуються до нових вікон, а не до тих, що вже були відкриті до запуску Tessel.
+`size`/`position` only apply to **floating** windows and only when they open. Size without position
+centers the window; position without size keeps the current size. `size`, `position`, `fullscreen`
+and the open animation apply to new windows, not to windows that were already open before Tessel started.
 
-Після `reload` правила заново зіставляються з уже відкритими вікнами: змінюються прозорість,
-рамка й оформлення, але не воркспейс і не плаваючий / тайловий стан.
+After a `reload`, rules are matched again against the windows that are already open: opacity,
+border and decorations change, but not the workspace or the floating / tiled state.
 
-### Приклади
+### Examples
 
 ```toml
-# Картинка в картинці — плаваюча, 480×270 у правому нижньому куті, завжди непрозора
+# Picture-in-picture: floating, 480×270 in the bottom-right corner, always opaque
 [[rules]]
 match_title = "re:^Picture-in-Picture$"
 action = "float"
@@ -80,27 +80,27 @@ size = "480x270"
 position = "75%,75%"
 no_opacity = true
 
-# Відеоплеєри: без прозорості, анімацій, з прямими кутами
+# Video players: no transparency, no animations, square corners
 [[rules]]
 match_exe = "re:(?i)^(mpv|vlc)\\.exe$"
 no_opacity = true
 no_anim = true
 decor = { corners = "square" }
 
-# Telegram — завжди на 3-му воркспейсі, трохи прозорий без фокусу
+# Telegram: always on workspace 3, slightly transparent when unfocused
 [[rules]]
 match_exe = "Telegram.exe"
 workspace = 3
 opacity_inactive = 0.8
 
-# Калькулятор — плаваючий по центру другого монітора
+# Calculator: floating, centered on the second monitor
 [[rules]]
 match_exe = "CalculatorApp.exe"
 action = "float"
 monitor = "2"
 position = "center"
 
-# Гра у вікні — одразу на весь екран, без рамки
+# Windowed game: fullscreen right away, no border
 [[rules]]
 match_class = "UnityWndClass"
 fullscreen = true
@@ -109,35 +109,35 @@ no_border = true
 
 ---
 
-## 2. Оформлення DWM `[decor]`
+## 2. DWM decorations `[decor]`
 
-Атрибути DWM Windows 11, які Tessel ставить **керованим** вікнам. Не задане — не чіпаємо.
-При виході Tessel повертає все як було; після аварії це робить охоронець (`tessel-guard.exe`) —
-оригінали записуються в журнал `%LOCALAPPDATA%\tessel\journal.json` **до** зміни.
+Windows 11 DWM attributes that Tessel sets on **managed** windows. Anything not set is left alone.
+On exit Tessel restores everything; after a crash the guard (`tessel-guard.exe`) does it —
+the original values are written to the journal `%LOCALAPPDATA%\tessel\journal.json` **before** the change.
 
-| Ключ | Значення | Атрибут DWM |
+| Key | Value | DWM attribute |
 |---|---|---|
 | `corners` | `"default"` \| `"round"` \| `"round_small"` \| `"square"` | DWMWA_WINDOW_CORNER_PREFERENCE |
 | `dark_title` | bool | DWMWA_USE_IMMERSIVE_DARK_MODE |
-| `caption_color` | колір | DWMWA_CAPTION_COLOR (фон заголовка) |
-| `text_color` | колір | DWMWA_TEXT_COLOR (текст заголовка) |
-| `active_border` | колір | DWMWA_BORDER_COLOR вікна у фокусі (замість `[border] color`) |
-| `inactive_border` | колір | DWMWA_BORDER_COLOR вікон без фокусу |
+| `caption_color` | color | DWMWA_CAPTION_COLOR (title bar background) |
+| `text_color` | color | DWMWA_TEXT_COLOR (title bar text) |
+| `active_border` | color | DWMWA_BORDER_COLOR of the focused window (overrides `[border] color`) |
+| `inactive_border` | color | DWMWA_BORDER_COLOR of unfocused windows |
 | `backdrop` | `"auto"` \| `"none"` \| `"mica"` \| `"acrylic"` \| `"tabbed"` | DWMWA_SYSTEMBACKDROP_TYPE (Windows 11 22H2+) |
 
-Зауваги:
+Notes:
 
-- Кольори заголовка діють лише на вікна зі **стандартним** заголовком. Браузери, VS Code,
-  Telegram малюють заголовок самі — для них це не змінить нічого (рамка й кути — змінять).
-- Фон Mica/Acrylic видно лише там, де застосунок лишає фон прозорим (звичайно — заголовок
-  і програми WinUI). Для класичних Win32 вікон зміниться хіба заголовок.
-- `[border]` працює як раніше: `enabled = false` вимикає рамку вікна у фокусі (і оверлей),
-  `color` — її колір, якщо не задано `active_border`.
+- Title bar colors only affect windows with a **standard** title bar. Browsers, VS Code and
+  Telegram draw their own title bar — for them this changes nothing (the border and corners still change).
+- The Mica/Acrylic backdrop is only visible where the app leaves its background transparent (usually the
+  title bar and WinUI apps). For classic Win32 windows, at most the title bar changes.
+- `[border]` works as before: `enabled = false` turns off the focused window's border (and the overlay),
+  `color` sets its color unless `active_border` is set.
 
-Значення можна задати і в темі: секція `[decor]` файлу теми (або `[style.decor]` у конфігу).
-Значення з `[decor]` конфігу мають пріоритет.
+Values can also be set in the theme: the `[decor]` section of the theme file (or `[style.decor]` in the config).
+Values from the config's `[decor]` take precedence.
 
-Перевизначення для окремих вікон — у правилі:
+Per-window overrides go in a rule:
 
 ```toml
 [[rules]]
@@ -145,7 +145,7 @@ match_exe = "WindowsTerminal.exe"
 decor = { backdrop = "acrylic", corners = "round_small", inactive_border = "none" }
 ```
 
-### Приклад
+### Example
 
 ```toml
 [decor]
@@ -160,26 +160,26 @@ backdrop = "mica"
 
 ---
 
-## 3. Власна рамка `[decor.border]`
+## 3. Overlay border `[decor.border]`
 
-| Ключ | Типово | Що робить |
+| Key | Default | What it does |
 |---|---|---|
-| `mode` | як у темі, інакше `"dwm"` | `"dwm"` — колір системної рамки; `"overlay"` — власна рамка |
-| `width` | `2` | товщина, px при 100% |
-| `radius` | `8` | радіус кутів (внутрішній край; у Windows 11 вікна заокруглені на 8) |
-| `active` | `["accent", "accent3"]` | заливка: колір, рівномірний градієнт `["a", "b", …]`, з позиціями `[[0.0, "a"], [1.0, "b"]]` або іменований градієнт теми `"grad:accent"` |
-| `inactive` | — | колір **рамки DWM** вікон без фокусу (оверлей малюється лише навколо вікна у фокусі) |
-| `angle` | `45` | напрям градієнта, градуси (0 — зліва направо, 90 — згори вниз) |
-| `rotate` | `false` | повільно обертати градієнт |
-| `rotate_period` | `6` | секунд на повний оберт |
+| `mode` | from the theme, otherwise `"dwm"` | `"dwm"` — color the DWM border; `"overlay"` — the overlay border |
+| `width` | `2` | thickness, px at 100% |
+| `radius` | `8` | corner radius (inner edge; Windows 11 rounds windows by 8) |
+| `active` | `["accent", "accent3"]` | fill: a color, an evenly spaced gradient `["a", "b", …]`, one with stops `[[0.0, "a"], [1.0, "b"]]`, or a named theme gradient `"grad:accent"` |
+| `inactive` | — | color of the **DWM border** of unfocused windows (the overlay is drawn only around the focused window) |
+| `angle` | `45` | gradient direction in degrees (0 — left to right, 90 — top to bottom) |
+| `rotate` | `false` | slowly rotate the gradient |
+| `rotate_period` | `6` | seconds per full turn |
 
-Рамка-оверлей — окреме прозоре вікно ядра одразу над вікном у фокусі: пропускає мишу,
-ніколи не бере фокус, не видно в Alt+Tab. Іде за вікном під час анімацій і перетягування.
-Ховається, коли вікно згорнуте, на весь екран (Alt+F або гра), у режимі гри і на паузі.
-У режимі `"overlay"` колір системної рамки вікна у фокусі не змінюється.
+The overlay border is a separate transparent core window right above the focused window: it passes the mouse
+through, never takes focus and does not show up in Alt+Tab. It follows the window during animations and drags.
+It hides when the window is minimized or fullscreen (Alt+F or a game), in game mode and during pause.
+In `"overlay"` mode the DWM border color of the focused window is not changed.
 
-Значення можна задати і в темі (секція `[border]` теми / `[style.border]`); конфіг має пріоритет.
-Колір рамки з правила (`decor = { active_border = "warn" }`) замінює заливку для цього вікна.
+Values can also be set in the theme (the theme's `[border]` section / `[style.border]`); the config takes precedence.
+A border color from a rule (`decor = { active_border = "warn" }`) replaces the fill for that window.
 
 ```toml
 [decor.border]
@@ -192,48 +192,48 @@ rotate = true
 rotate_period = 8
 ```
 
-Обертання перемальовує рамку ~30 разів на секунду — це трохи процесора. Без обертання
-рамка малюється лише коли вікно змінює розмір.
+Rotation redraws the border ~30 times per second, which costs a little CPU. Without rotation
+the border is redrawn only when the window changes size.
 
 ---
 
-## 4. Анімації `[decor.animations]`
+## 4. Animations `[decor.animations]`
 
-### Криві
+### Curves
 
 ```toml
 [decor.animations]
 curves = { smooth = [0.05, 0.9, 0.1, 1.05], snappy = [0.2, 0.9, 0.1, 1.0] }
 ```
 
-Крива — cubic-bezier `[x1, y1, x2, y2]` (як `bezier` у Hyprland чи `cubic-bezier()` у CSS).
-`x1`, `x2` — у межах 0…1; `y` може виходити за 1 — тоді вікно трохи «перелітає» ціль і повертається.
+A curve is a cubic-bezier `[x1, y1, x2, y2]` (like `bezier` in Hyprland or `cubic-bezier()` in CSS).
+`x1`, `x2` must be within 0…1; `y` may go above 1 — then the window slightly overshoots the target and comes back.
 
-Вбудовані назви: `default` (стара крива Tessel — швидкий старт, м'яка посадка), `linear`,
+Built-in names: `default` (the old Tessel curve — fast start, soft landing), `linear`,
 `ease`, `ease-in`, `ease-out`, `ease-in-out`.
 
-### Події
+### Events
 
-| Ключ | Поля | Типово |
+| Key | Fields | Default |
 |---|---|---|
-| `move` | `curve`, `ms` | крива `default`, `ms` = `[effects] animation_ms` (180) |
-| `open` | `style` = `"none"` \| `"fade"` \| `"pop"`, `ms`, `curve`, `scale` | `"none"`, 160 мс, `scale = 0.85` |
-| `workspace` | `style` = `"none"` \| `"fade"` \| `"slide"` \| `"slidevert"`, `ms`, `curve`, `distance` | `"none"`, 220 мс, `distance = 0.2` |
+| `move` | `curve`, `ms` | curve `default`, `ms` = `[effects] animation_ms` (180) |
+| `open` | `style` = `"none"` \| `"fade"` \| `"pop"`, `ms`, `curve`, `scale` | `"none"`, 160 ms, `scale = 0.85` |
+| `workspace` | `style` = `"none"` \| `"fade"` \| `"slide"` \| `"slidevert"`, `ms`, `curve`, `distance` | `"none"`, 220 ms, `distance = 0.2` |
 
-- `move` — переміщення тайлів (розкладка змінилась, Alt+V, переміщення, ресайз).
-  `[effects] animation_ms` лишається скороченням: `move.ms`, якщо задано, має пріоритет;
-  `0` — без анімації.
-- `open` — поява нового вікна. `"fade"` — проявляється з прозорого (тайлове при цьому ще й
-  пливе на своє місце, як раніше); `"pop"` — виростає з `scale` розміру і проявляється.
-  Вікно з'являється на екрані трохи раніше, ніж Tessel про нього дізнається, тож на мить
-  може блимнути.
-- `workspace` — перемикання воркспейсу на моніторі. `"fade"` — вікна нового воркспейсу
-  проявляються; `"slide"` — заїжджають збоку (з правого, якщо номер воркспейсу більший,
-  з лівого — якщо менший) на `distance` ширини монітора і проявляються; `"slidevert"` — те
-  саме згори / знизу. Анімація закінчується рівно там, де вікна стали б без неї.
-  Вікна, що вже прозорі самі по собі, не анімуються.
+- `move` — tiles moving (layout changed, Alt+V, moving, resizing).
+  `[effects] animation_ms` remains as a shorthand: `move.ms`, if set, takes precedence;
+  `0` means no animation.
+- `open` — a new window appearing. `"fade"` fades it in from transparent (a tiled window also
+  glides into place, as before); `"pop"` grows it from `scale` of its size while fading it in.
+  A window appears on screen slightly before Tessel learns about it, so it may
+  flash for a moment.
+- `workspace` — switching the workspace on a monitor. `"fade"` fades in the windows of the new workspace;
+  `"slide"` slides them in from the side (from the right if the workspace number is higher,
+  from the left if it is lower) over `distance` of the monitor width while fading in; `"slidevert"` does the
+  same from the top / bottom. The animation ends exactly where the windows would be without it.
+  Windows that are already transparent on their own are not animated.
 
-Анімації вимикаються для вікон із правилом `no_anim` і в режимі гри.
+Animations are disabled for windows with a `no_anim` rule and in game mode.
 
 ```toml
 [decor.animations]
@@ -245,17 +245,17 @@ workspace = { style = "slide", ms = 250, curve = "smooth", distance = 0.15 }
 
 ---
 
-## 5. Відступи `[gaps]`
+## 5. Gaps `[gaps]`
 
-| Ключ | Типово | Що робить |
+| Key | Default | What it does |
 |---|---|---|
-| `inner` | 8 | між вікнами |
-| `outer` | 8 | від країв робочої області |
-| `smart_gaps` | `false` | одне тайлове вікно на воркспейсі — без відступів |
-| `[gaps.workspace.N]` | — | `inner` / `outer` для воркспейсу N (1…9) |
-| `[gaps.monitor."<монітор>"]` | — | `inner` / `outer` для монітора: `"primary"`, номер `"2"` або частина імені `"DISPLAY2"` |
+| `inner` | 8 | between windows |
+| `outer` | 8 | from the edges of the work area |
+| `smart_gaps` | `false` | a single tiled window on a workspace gets no gaps |
+| `[gaps.workspace.N]` | — | `inner` / `outer` for workspace N (1…9) |
+| `[gaps.monitor."<monitor>"]` | — | `inner` / `outer` for a monitor: `"primary"`, a number `"2"` or part of the name `"DISPLAY2"` |
 
-Пріоритет: воркспейс > монітор > загальні. Не задане в перевизначенні береться з рівня нижче.
+Precedence: workspace > monitor > global. Anything not set in an override is taken from the level below.
 
 ```toml
 [gaps]
@@ -263,7 +263,7 @@ inner = 8
 outer = 8
 smart_gaps = true
 
-[gaps.workspace.5]      # «кінотеатр»: без відступів
+[gaps.workspace.5]      # "cinema": no gaps
 inner = 0
 outer = 0
 
@@ -273,37 +273,37 @@ outer = 16
 
 ---
 
-## 6. Розкладки `[layout]`
+## 6. Layouts `[layout]`
 
-| Ключ | Типово | Що робить |
+| Key | Default | What it does |
 |---|---|---|
-| `default` | `"dwindle"` | розкладка воркспейсів: `"dwindle"` \| `"master"` |
-| `[layout.workspace]` | — | розкладка окремих воркспейсів: `"2" = "master"` |
-| `split_ratio` | 0.5 | dwindle: частка першого вікна в новому поділі |
-| `resize_step` | 0.05 | крок ресайзу (і для master) |
-| `master_ratio` | 0.55 | master: частка головного вікна |
-| `master_count` | 1 | master: скільки головних вікон |
-| `master_side` | `"left"` | master: де головні — `"left"` \| `"right"` \| `"top"` \| `"bottom"` |
+| `default` | `"dwindle"` | workspace layout: `"dwindle"` \| `"master"` |
+| `[layout.workspace]` | — | layout of individual workspaces: `"2" = "master"` |
+| `split_ratio` | 0.5 | dwindle: share of the first window in a new split |
+| `resize_step` | 0.05 | resize step (also for master) |
+| `master_ratio` | 0.55 | master: share of the master area |
+| `master_count` | 1 | master: number of master windows |
+| `master_side` | `"left"` | master: where the master windows go — `"left"` \| `"right"` \| `"top"` \| `"bottom"` |
 
-**dwindle** — дерево, як у Hyprland: нове вікно ділить вікно у фокусі по довшій стороні.
+**dwindle** — a tree, like in Hyprland: a new window splits the focused window along its longer side.
 
-**master** — головні вікна займають `master_ratio` області з боку `master_side`, решта —
-стосом поруч, порівну. Порядок вікон — той самий, що й у дереві: переміщення (Alt+Shift+H/J/K/L)
-міняє вікна місцями, зокрема з головним. Ресайз (Alt+Ctrl+H/L для лівого / правого боку,
-Alt+Ctrl+J/K для верхнього / нижнього) змінює частку головного: вікно у фокусі ширшає.
-Дерево dwindle при цьому зберігається — повернення до dwindle повертає попередню розкладку.
+**master** — the master windows take `master_ratio` of the area on the `master_side` side; the rest are
+stacked next to them, evenly. The window order is the same as in the tree: moving (Alt+Shift+H/J/K/L)
+swaps windows, including with the master. Resizing (Alt+Ctrl+H/L for the left / right edge,
+Alt+Ctrl+J/K for the top / bottom edge) changes the master share: the focused window grows.
+The dwindle tree is kept meanwhile — switching back to dwindle restores the previous layout.
 
-### Команди
+### Commands
 
-| Команда | Що робить |
+| Command | What it does |
 |---|---|
-| `layout dwindle` / `layout master` | розкладка воркспейсу вікна у фокусі |
-| `layout toggle` (або `layout`) | перемкнути dwindle ↔ master |
-| `master-ratio +0.05` / `master-ratio -0.05` | змінити частку головного |
-| `master-ratio 0.6` | задати частку (0.1…0.9) |
-| `master-count +1` / `master-count -1` / `master-count 2` | кількість головних (1…9) |
+| `layout dwindle` / `layout master` | set the layout of the focused window's workspace |
+| `layout toggle` (or `layout`) | toggle dwindle ↔ master |
+| `master-ratio +0.05` / `master-ratio -0.05` | change the master share |
+| `master-ratio 0.6` | set the share (0.1…0.9) |
+| `master-count +1` / `master-count -1` / `master-count 2` | number of master windows (1…9) |
 
-Вибране командами живе до перезапуску Tessel (і переживає `reload`).
+Whatever you pick with commands lasts until Tessel restarts (and survives `reload`).
 
 ```toml
 [layout]
@@ -325,7 +325,7 @@ master_side = "left"
 
 ---
 
-## 7. Повний приклад
+## 7. Full example
 
 ```toml
 [gaps]
@@ -367,11 +367,11 @@ position = "75%,75%"
 no_opacity = true
 ```
 
-## Що відновлюється після виходу / аварії
+## What is restored after exit / a crash
 
-| Що змінюємо | Повертаємо |
+| What we change | How it is restored |
 |---|---|
-| прозорість вікон (`[effects]`, правила, анімації проявлення) | як була (`journal.faded`) |
-| кути, темний заголовок, кольори заголовка, фон | значення до Tessel, кольори — системні (`journal.decor`) |
-| колір рамки DWM | системний |
-| рамка-оверлей | вікно ядра, зникає разом із ним |
+| window opacity (`[effects]`, rules, fade-in animations) | back to what it was (`journal.faded`) |
+| corners, dark title bar, title bar colors, backdrop | pre-Tessel values; colors go back to system defaults (`journal.decor`) |
+| DWM border color | system default |
+| overlay border | a core window, disappears together with the core |

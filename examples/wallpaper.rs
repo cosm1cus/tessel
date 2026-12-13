@@ -1,9 +1,9 @@
-//! Шпалери до теми «nocturne»: темне вино, XMB-хвиля (як у меню PSP) з кривавих і золотих
-//! ниток, віньєтка і легке зерно (заодно прибирає смуги на темних градієнтах).
+//! Wallpapers for the "nocturne" theme: dark wine, an XMB wave (like the PSP menu) of blood-red and gold
+//! threads, a vignette and light grain (which also removes banding on dark gradients).
 //!
-//!     cargo run --release --example wallpaper -- [тека] [ШxВ ...]
+//!     cargo run --release --example wallpaper -- [dir] [WxH ...]
 //!
-//! Типово — assets\wallpapers, розміри 2560x1440 і 1080x1920.
+//! Defaults: assets\wallpapers, sizes 2560x1440 and 1080x1920.
 
 use std::f32::consts::TAU;
 use std::path::PathBuf;
@@ -18,14 +18,14 @@ impl Rgb {
     fn lerp(self, o: Rgb, t: f32) -> Rgb {
         Rgb(self.0 + (o.0 - self.0) * t, self.1 + (o.1 - self.1) * t, self.2 + (o.2 - self.2) * t)
     }
-    /// «Екран»: світло додається, але не перепалює.
+    /// "Screen" blend: light adds up but never blows out.
     fn screen(self, o: Rgb, a: f32) -> Rgb {
         let f = |b: f32, c: f32| 1.0 - (1.0 - b) * (1.0 - c * a);
         Rgb(f(self.0, o.0), f(self.1, o.1), f(self.2, o.2))
     }
 }
 
-/// Стрічка хвилі: середня лінія, товщина і кольори.
+/// A wave ribbon: centre line, thickness and colors.
 struct Ribbon {
     y: f32,
     amp: f32,
@@ -48,7 +48,7 @@ fn hash(x: u32, y: u32) -> f32 {
 
 fn render(w: usize, h: usize) -> Vec<u8> {
     let (wf, hf) = (w as f32, h as f32);
-    let unit = hf.min(wf * 0.5625).max(1.0) / 1440.0; // масштаб відносно 1440p
+    let unit = hf.min(wf * 0.5625).max(1.0) / 1440.0; // scale relative to 1440p
     let top = Rgb::hex(0x0c0608);
     let bottom = Rgb::hex(0x16060d);
     let wine = Rgb::hex(0x4a0c19);
@@ -62,7 +62,7 @@ fn render(w: usize, h: usize) -> Vec<u8> {
         Ribbon { y: base + 0.03, amp: 0.05, len: 0.9, phase: 2.2, thick: 0.07, lines: 16, color: wine, edge: blood, alpha: 0.12 },
         Ribbon { y: base - 0.04, amp: 0.06, len: 1.6, phase: 4.1, thick: 0.05, lines: 12, color: amethyst, edge: gold, alpha: 0.07 },
     ];
-    // параметри стрічок по стовпцях: (верх, низ) кожної
+    // per-column ribbon parameters: (top, bottom) of each
     let cols: Vec<Vec<(f32, f32)>> = (0..w)
         .map(|x| {
             let u = x as f32 / wf;
@@ -83,25 +83,25 @@ fn render(w: usize, h: usize) -> Vec<u8> {
         let v = y as f32 / hf;
         for (x, col) in cols.iter().enumerate() {
             let u = x as f32 / wf;
-            // тло: вертикальний градієнт + винне сяйво трохи лівіше центру
+            // background: vertical gradient + a wine glow slightly left of centre
             let mut c = top.lerp(bottom, v.powf(1.3));
             let (gx, gy) = ((u - 0.38) * wf / hf, v - 0.55);
             let g = (-(gx * gx * 2.2 + gy * gy * 5.0)).exp();
             c = c.screen(wine, 0.55 * g);
-            // хвиля: нитки між верхом і низом кожної стрічки, яскраві кромки, м'яке світіння
+            // wave: threads between the top and bottom of each ribbon, bright edges, a soft glow
             let fade = (u * 5.0).min((1.0 - u) * 5.0).clamp(0.0, 1.0);
             let fade = fade * fade * (3.0 - 2.0 * fade);
             let yf = y as f32;
             for (k, r) in ribbons.iter().enumerate() {
                 let (t, b) = col[k];
                 let th = (b - t).max(1.0);
-                // заливка стрічки
+                // ribbon fill
                 if yf > t && yf < b {
                     let q = (yf - t) / th;
                     let body = (q * std::f32::consts::PI).sin();
                     c = c.screen(r.color, r.alpha * 0.55 * body * fade);
                 }
-                // нитки
+                // threads
                 let lw = 0.9 * unit.max(0.6);
                 for i in 0..=r.lines {
                     let q = i as f32 / r.lines as f32;
@@ -114,18 +114,18 @@ fn render(w: usize, h: usize) -> Vec<u8> {
                         c = c.screen(col, a * e * fade);
                     }
                 }
-                // світіння верхньої кромки
+                // glow of the top edge
                 let d = yf - t;
                 if d.abs() < 60.0 * unit {
                     let s = 18.0 * unit;
                     c = c.screen(r.edge, 0.10 * (-(d * d) / (2.0 * s * s)).exp() * fade);
                 }
             }
-            // віньєтка
+            // vignette
             let (vx, vy) = (u - 0.5, v - 0.5);
             let vig = 1.0 - 0.75 * ((vx * vx + vy * vy) * 1.6).min(1.0).powf(1.4);
             c = Rgb(c.0 * vig, c.1 * vig, c.2 * vig);
-            // зерно / дизеринг
+            // grain / dithering
             let n = (hash(x as u32, y as u32) - 0.5) * (2.2 / 255.0);
             let i = (y * w + x) * 3;
             out[i] = ((c.0 + n).clamp(0.0, 1.0) * 255.0).round() as u8;
@@ -151,17 +151,17 @@ fn main() {
     if sizes.is_empty() {
         sizes = vec![(2560, 1440), (1080, 1920)];
     }
-    std::fs::create_dir_all(&dir).expect("тека для шпалер");
+    std::fs::create_dir_all(&dir).expect("wallpaper directory");
     for (w, h) in sizes {
         let t = std::time::Instant::now();
         let px = render(w, h);
         let path = dir.join(format!("nocturne-{w}x{h}.png"));
-        let f = std::io::BufWriter::new(std::fs::File::create(&path).expect("файл"));
+        let f = std::io::BufWriter::new(std::fs::File::create(&path).expect("file"));
         let mut enc = png::Encoder::new(f, w as u32, h as u32);
         enc.set_color(png::ColorType::Rgb);
         enc.set_depth(png::BitDepth::Eight);
         enc.set_compression(png::Compression::Best);
         enc.write_header().and_then(|mut wr| wr.write_image_data(&px)).expect("png");
-        println!("{} ({:.1} с)", path.display(), t.elapsed().as_secs_f32());
+        println!("{} ({:.1} s)", path.display(), t.elapsed().as_secs_f32());
     }
 }

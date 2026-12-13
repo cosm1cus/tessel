@@ -1,5 +1,5 @@
-# Tessel — тема «paper»: світла, «паперова», з синім акцентом.
-# Увімкнути: у config.toml  theme = "paper"
+# Tessel: the "paper" theme, light and papery, with a blue accent.
+# Enable it in config.toml:  theme = "paper"
 
 name = "paper"
 extends = "neon"
@@ -23,7 +23,7 @@ panel_top = "#ffffff@0.99"
 panel_bottom = "#f0ede6@0.99"
 
 [gradients]
-# «хром» на світлому фоні — темний графіт
+# "chrome" on a light background is dark graphite
 chrome = [[0.0, "#2b3037"], [0.5, "#57606a"], [1.0, "#1f2328"]]
 accent = [[0.0, "accent@0"], [0.3, "accent"], [0.7, "accent2"], [1.0, "accent2@0"]]
 

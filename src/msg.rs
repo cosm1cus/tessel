@@ -1,4 +1,4 @@
-//! Повідомлення, які всі потоки надсилають потоку стану.
+//! Messages that all threads send to the state thread.
 
 use std::sync::OnceLock;
 use std::sync::mpsc::Sender;
@@ -8,30 +8,30 @@ use crate::config::Command;
 
 #[derive(Debug, Clone)]
 pub enum Msg {
-    /// Гаряча клавіша.
+    /// Hotkey.
     Command(Command),
-    /// Вікно з'явилось (SHOW / UNCLOAKED / перевірка через таймер).
+    /// A window appeared (SHOW / UNCLOAKED / timer check).
     Shown(isize),
     Destroyed(isize),
-    /// Вікно сховалось (SW_HIDE). Для керованих вікон — як закриття.
+    /// A window was hidden (SW_HIDE). For managed windows this counts as closing.
     Hidden(isize),
     Foreground(isize),
     MinimizeStart(isize),
     MinimizeEnd(isize),
     MoveSizeEnd(isize),
-    /// Змінились монітори / пробудження / робоча область (з затримкою на «заспокоєння»).
+    /// Monitors / wake-up / work area changed (debounced until things settle).
     DisplayChanged,
-    /// Explorer перезапустився.
+    /// Explorer restarted.
     TaskbarCreated,
-    /// Через 200 мс після розкладки: доставити вікна, що не стали на місце.
+    /// 200 ms after a layout pass: nudge windows that didn't land in place.
     VerifyLayout(u64),
-    /// Перевірити, чи на передньому плані повноекранна гра.
+    /// Check whether a fullscreen game is in the foreground.
     GameCheck,
-    /// Раз на 5 с: стан хука, сторож таскбару.
+    /// Every 5 s: hook state, taskbar watchdog.
     Tick,
-    /// Запит від оболонки (бар, док, лаунчер).
+    /// Request from the shell (bar, dock, launcher).
     Ipc(crate::ipc::Request),
-    /// Завершити роботу (Ctrl+C у консолі / WM_ENDSESSION).
+    /// Shut down (Ctrl+C in the console / WM_ENDSESSION).
     Shutdown,
 }
 
@@ -42,7 +42,7 @@ pub fn init(tx: Sender<Msg>) {
     let _ = TX.set(tx);
     let (ttx, trx) = std::sync::mpsc::channel::<(Instant, Msg)>();
     let _ = TIMER.set(ttx);
-    std::thread::Builder::new().name("timer".into()).spawn(move || timer_loop(trx)).expect("потік таймера");
+    std::thread::Builder::new().name("timer".into()).spawn(move || timer_loop(trx)).expect("timer thread");
 }
 
 pub fn send(m: Msg) {
@@ -51,7 +51,7 @@ pub fn send(m: Msg) {
     }
 }
 
-/// Надіслати повідомлення через `delay`.
+/// Sends a message after `delay`.
 pub fn send_later(delay: Duration, m: Msg) {
     if let Some(t) = TIMER.get() {
         let _ = t.send((Instant::now() + delay, m));
@@ -63,7 +63,7 @@ fn timer_loop(rx: std::sync::mpsc::Receiver<(Instant, Msg)>) {
     let mut next_tick = Instant::now() + Duration::from_secs(5);
     loop {
         let now = Instant::now();
-        // віддати все, що настало
+        // deliver everything that is due
         let mut i = 0;
         while i < pending.len() {
             if pending[i].0 <= now {

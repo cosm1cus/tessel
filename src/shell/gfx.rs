@@ -1,6 +1,6 @@
-//! Малювання оболонки: Direct2D у пам'ять → UpdateLayeredWindow (попіксельна прозорість,
-//! справжні заокруглення і «скло» без артефактів). Текст — DirectWrite, свої шрифти
-//! (Geist, Geist Mono, Michroma) вантажимо з exe без встановлення в систему.
+//! Shell drawing: Direct2D into memory → UpdateLayeredWindow (per-pixel transparency,
+//! real rounded corners and "glass" without artifacts). Text is DirectWrite; our own fonts
+//! (Geist, Geist Mono, Michroma) are loaded from the exe without installing them system-wide.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -29,10 +29,10 @@ pub const SANS: &str = "Geist";
 pub const MONO: &str = "Geist Mono";
 pub const DISPLAY: &str = "Michroma";
 pub const ICONS: &str = "Segoe Fluent Icons";
-/// Вбудовані шрифти тем (OFL): класична антиква з кирилицею і римські капітелі (лише латиниця).
+/// Built-in theme fonts (OFL): a classic serif with Cyrillic and Roman small caps (Latin only).
 pub const SERIF: &str = "Cormorant Garamond";
 pub const CAPS: &str = "Cinzel";
-/// Шрифти, що беруться з власної колекції, а не з системи.
+/// Fonts taken from our own collection rather than the system.
 const EMBEDDED: [&str; 5] = [SANS, MONO, DISPLAY, SERIF, CAPS];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -101,7 +101,7 @@ struct FontKey {
     align: Align,
 }
 
-/// Фабрики й кеші. Одна на потік інтерфейсу.
+/// Factories and caches. One per UI thread.
 pub struct Gfx {
     pub d2d: ID2D1Factory,
     pub dw: IDWriteFactory5,
@@ -118,7 +118,7 @@ impl Gfx {
             let dw: IDWriteFactory5 = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
             let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
             let fonts = load_fonts(&dw)
-                .map_err(|e| crate::log::warn(format!("шрифти оболонки не завантажились: {e}")))
+                .map_err(|e| crate::log::warn(format!("shell fonts failed to load: {e}")))
                 .ok();
             Ok(Gfx { d2d, dw, wic, fonts, formats: Default::default(), ellipsis: Default::default() })
         }
@@ -130,7 +130,7 @@ impl Gfx {
         }
         unsafe {
             let family = wide(key.family);
-            // вбудовані шрифти — з власної колекції, решта (з теми) — системні
+            // built-in fonts come from our own collection, the rest (from the theme) are system fonts
             let custom = EMBEDDED.contains(&key.family);
             let coll: Option<IDWriteFontCollection> =
                 if custom { self.fonts.as_ref().and_then(|c| c.cast().ok()) } else { None };
@@ -163,7 +163,7 @@ impl Gfx {
         }
     }
 
-    /// Ширина й висота тексту в пікселях.
+    /// Text width and height in pixels.
     pub fn measure(&self, text: &str, font: &Font) -> (f32, f32) {
         let Some(f) = self.format(&font.key(Align::Left)) else { return (0.0, 0.0) };
         let t: Vec<u16> = text.encode_utf16().collect();
@@ -190,7 +190,7 @@ fn load_fonts(dw: &IDWriteFactory5) -> windows::core::Result<IDWriteFontCollecti
     }
 }
 
-/// Опис шрифту (розмір у пікселях).
+/// Font description (size in pixels).
 #[derive(Clone, Copy, Debug)]
 pub struct Font {
     pub family: &'static str,
@@ -207,7 +207,7 @@ impl Font {
         self.italic = true;
         self
     }
-    /// Шрифт зі стилю теми (уже розв'язаного `Theme::font_or`); `scale` — масштаб монітора.
+    /// Font from the theme style (already resolved by `Theme::font_or`); `scale` — monitor scale.
     pub fn from_spec(f: &crate::theme::FontSpec, scale: f32) -> Font {
         Font { family: intern(&f.family), size: f.size * scale, weight: f.weight as i32, italic: f.italic }
     }
@@ -222,8 +222,8 @@ impl Font {
     }
 }
 
-/// Назва шрифту як `&'static str` (ключ кешу форматів). Кожна нова назва виділяється
-/// один раз на процес — їх стільки, скільки різних шрифтів у темах.
+/// Font name as `&'static str` (format cache key). Each new name is allocated
+/// once per process — there are as many as there are distinct fonts in themes.
 pub fn intern(s: &str) -> &'static str {
     static NAMES: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
     if let Some(k) = [SANS, MONO, DISPLAY, ICONS, SERIF, CAPS].into_iter().find(|k| *k == s) {
@@ -238,12 +238,12 @@ pub fn intern(s: &str) -> &'static str {
     k
 }
 
-/// Градієнт теми (`Theme::fill`) у кольори gfx.
+/// Theme gradient (`Theme::fill`) to gfx colors.
 pub fn stops(v: &[(f32, crate::theme::Rgba)]) -> Vec<(f32, Color)> {
     v.iter().map(|(p, c)| (*p, Color::from(*c))).collect()
 }
 
-/// Заливка зі списку зупинок: один колір — суцільна, більше — вертикальний градієнт.
+/// Fill from a list of stops: one color — solid, more — vertical gradient.
 pub fn paint_v(st: &[(f32, Color)]) -> Paint<'_> {
     match st {
         [(_, c)] => Paint::Solid(*c),
@@ -251,7 +251,7 @@ pub fn paint_v(st: &[(f32, Color)]) -> Paint<'_> {
     }
 }
 
-/// Як `paint_v`, але градієнт горизонтальний.
+/// Like `paint_v`, but the gradient is horizontal.
 pub fn paint_h(st: &[(f32, Color)]) -> Paint<'_> {
     match st {
         [(_, c)] => Paint::Solid(*c),
@@ -259,7 +259,7 @@ pub fn paint_h(st: &[(f32, Color)]) -> Paint<'_> {
     }
 }
 
-/// Полотно розміром з вікно: малюємо в пам'ять, показуємо через UpdateLayeredWindow.
+/// Window-sized canvas: draw into memory, show via UpdateLayeredWindow.
 pub struct Surface {
     pub w: i32,
     pub h: i32,
@@ -316,12 +316,12 @@ impl Surface {
         }
     }
 
-    /// Намалювати кадр і показати його у вікні `hwnd` у точці (x, y) екрана.
+    /// Draw a frame and show it in window `hwnd` at screen point (x, y).
     pub fn present(&self, g: &Gfx, hwnd: HWND, x: i32, y: i32, draw: impl FnOnce(&mut Canvas)) {
         self.present_alpha(g, hwnd, x, y, 255, draw);
     }
 
-    /// Те саме з прозорістю всього вікна (для плавної появи).
+    /// Same, with whole-window opacity (for fade-in).
     pub fn present_alpha(&self, g: &Gfx, hwnd: HWND, x: i32, y: i32, alpha: u8, draw: impl FnOnce(&mut Canvas)) {
         unsafe {
             let rc = RECT { left: 0, top: 0, right: self.w, bottom: self.h };
@@ -359,7 +359,7 @@ impl Surface {
     }
 }
 
-/// Контекст малювання одного кадру.
+/// Drawing context of one frame.
 pub struct Canvas<'a> {
     pub g: &'a Gfx,
     rt: &'a ID2D1DCRenderTarget,
@@ -367,9 +367,9 @@ pub struct Canvas<'a> {
 
 pub enum Paint<'a> {
     Solid(Color),
-    /// Вертикальний градієнт: (позиція 0..1, колір)
+    /// Vertical gradient: (position 0..1, color)
     VGrad(&'a [(f32, Color)]),
-    /// Горизонтальний градієнт.
+    /// Horizontal gradient.
     HGrad(&'a [(f32, Color)]),
 }
 
@@ -428,7 +428,7 @@ impl Canvas<'_> {
         }
     }
 
-    /// Багатокутник (наприклад, панель зі зрізаними кутами).
+    /// Polygon (e.g. a panel with cut corners).
     pub fn polygon(&mut self, pts: &[(f32, f32)], fill: Option<Paint>, stroke: Option<(f32, Color)>) {
         if pts.len() < 3 {
             return;
@@ -462,7 +462,7 @@ impl Canvas<'_> {
         }
     }
 
-    /// М'яке світіння: еліпс, вписаний у `r`, з кольором `c` у центрі, що згасає до країв.
+    /// Soft glow: an ellipse inscribed in `r`, color `c` at the center, fading toward the edges.
     pub fn glow(&mut self, r: RectF, c: Color) {
         if r.w <= 0.0 || r.h <= 0.0 || c.3 <= 0.0 {
             return;
@@ -487,7 +487,7 @@ impl Canvas<'_> {
         }
     }
 
-    /// Ламана (відкрита) лінія — для хвиль і орнаментів.
+    /// Open polyline — for waves and ornaments.
     pub fn polyline(&mut self, pts: &[(f32, f32)], width: f32, p: Paint) {
         if pts.len() < 2 {
             return;
@@ -508,7 +508,7 @@ impl Canvas<'_> {
         }
     }
 
-    /// Текст у прямокутнику (вертикально по центру, з «…», якщо не влазить).
+    /// Text in a rectangle (vertically centered, with "…" if it doesn't fit).
     pub fn text(&mut self, s: &str, font: &Font, r: RectF, p: Paint, align: Align) {
         let Some(f) = self.g.format(&font.key(align)) else { return };
         let Some(b) = self.brush(&p, &r) else { return };
@@ -518,7 +518,7 @@ impl Canvas<'_> {
         }
     }
 
-    /// Картинка (іконка) у прямокутнику.
+    /// Image (icon) in a rectangle.
     pub fn image(&mut self, src: &IWICBitmapSource, r: RectF, opacity: f32) {
         unsafe {
             if let Ok(bmp) = self.rt.CreateBitmapFromWicBitmap(src, None) {
@@ -536,7 +536,7 @@ impl Canvas<'_> {
     }
 }
 
-/// Іконка з HICON → WIC (premultiplied BGRA), придатна для `Canvas::image`.
+/// Icon from an HICON → WIC (premultiplied BGRA), usable with `Canvas::image`.
 pub fn wic_from_hicon(g: &Gfx, icon: HICON) -> Option<IWICBitmapSource> {
     unsafe {
         let bmp = g.wic.CreateBitmapFromHICON(icon).ok()?;
@@ -544,7 +544,7 @@ pub fn wic_from_hicon(g: &Gfx, icon: HICON) -> Option<IWICBitmapSource> {
     }
 }
 
-/// HBITMAP з альфою (від IShellItemImageFactory) → WIC.
+/// HBITMAP with alpha (from IShellItemImageFactory) → WIC.
 pub fn wic_from_hbitmap(g: &Gfx, hbmp: HBITMAP) -> Option<IWICBitmapSource> {
     unsafe {
         let bmp = g.wic.CreateBitmapFromHBITMAP(hbmp, HPALETTE::default(), WICBitmapUsePremultipliedAlpha).ok()?;
@@ -557,13 +557,13 @@ fn convert(g: &Gfx, src: &IWICBitmapSource) -> Option<IWICBitmapSource> {
         let conv = g.wic.CreateFormatConverter().ok()?;
         conv.Initialize(src, &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom)
             .ok()?;
-        // зберегти в пам'яті, щоб не тримати HICON/HBITMAP
+        // keep it in memory so we don't hold on to the HICON/HBITMAP
         let mem = g.wic.CreateBitmapFromSource(&conv, WICBitmapCacheOnLoad).ok()?;
         mem.cast().ok()
     }
 }
 
-/// Створити вікно оболонки: прозоре (layered), без фокусу, без кнопки в Alt+Tab.
+/// Create a shell window: transparent (layered), no focus, no Alt+Tab button.
 pub fn create_layered(class: PCWSTR, title: &str, wndproc: WNDPROC, topmost: bool, no_activate: bool) -> Option<HWND> {
     unsafe {
         let hinst = windows::Win32::System::LibraryLoader::GetModuleHandleW(PCWSTR::null()).ok()?;
@@ -626,6 +626,6 @@ mod tests {
         });
         let p = pixel(&s, 50, 50);
         println!("pixel BGRA = {p:?}");
-        assert!(p[3] >= 240, "альфа {p:?}");
+        assert!(p[3] >= 240, "alpha {p:?}");
     }
 }

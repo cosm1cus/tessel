@@ -1,6 +1,6 @@
-//! Оболонка Tessel: бар, док, лаунчер, трей. Окремий процес без прав адміністратора.
-//! Один потік інтерфейсу з чергою повідомлень; потік IPC лише складає події в скриньку
-//! і будить інтерфейс через PostMessage.
+//! The Tessel shell: bar, dock, launcher, tray. A separate process without admin rights.
+//! A single UI thread with a message queue; the IPC thread only drops events into an inbox
+//! and wakes the UI via PostMessage.
 
 pub mod apps;
 pub mod bar;
@@ -41,17 +41,17 @@ use sysinfo::SysInfo;
 
 const WM_IPC: u32 = WM_APP + 1;
 const WM_MOUSELEAVE: u32 = 0x02A3;
-const T_FAST: usize = 1; // 250 мс: мова, гучність, годинник
-const T_SLOW: usize = 2; // 2 с: процесор, пам'ять, мережа
-const T_DISPLAY: usize = 3; // затримка після зміни моніторів
-const T_ORPHAN: usize = 4; // ядро зникло — чекаємо і виходимо
+const T_FAST: usize = 1; // 250 ms: keyboard layout, volume, clock
+const T_SLOW: usize = 2; // 2 s: CPU, memory, network
+const T_DISPLAY: usize = 3; // delay after a monitor change
+const T_ORPHAN: usize = 4; // the core is gone: wait, then exit
 
 enum Inbox {
     Wake,
     Connected,
     Disconnected,
     Event(Event),
-    /// Модулі бару мають нові дані (скрипти, медіа…) — перемалювати лише бари.
+    /// Bar modules have new data (scripts, media, ...): redraw only the bars.
     Bar,
 }
 
@@ -59,15 +59,15 @@ static HIDDEN: AtomicIsize = AtomicIsize::new(0);
 static INBOX: Mutex<Vec<Inbox>> = Mutex::new(Vec::new());
 static CONN: Mutex<Option<Arc<Conn>>> = Mutex::new(None);
 
-/// Розбудити потік інтерфейсу (напр., каталог програм довантажився).
+/// Wake the UI thread (e.g. the app catalog finished loading).
 pub fn post_wake() {
     post(Inbox::Wake);
 }
 
-/// Уже чекає `Inbox::Bar` — нові оновлення модулів зливаються з ним.
+/// An `Inbox::Bar` is already pending: new module updates are merged into it.
 static BAR_PENDING: AtomicBool = AtomicBool::new(false);
 
-/// Перемалювати бари (фоновий потік модуля оновив дані).
+/// Redraw the bars (a module's background thread updated its data).
 pub fn post_bar() {
     if !BAR_PENDING.swap(true, Ordering::SeqCst) {
         post(Inbox::Bar);
@@ -84,7 +84,7 @@ fn post(i: Inbox) {
     }
 }
 
-/// Надіслати запит ядру (якщо під'єднані).
+/// Send a request to the core (if connected).
 pub fn send(r: &Request) {
     let c = CONN.lock().unwrap().clone();
     if let (Some(c), Ok(s)) = (c, serde_json::to_string(r)) {
@@ -109,7 +109,7 @@ fn ipc_thread() {
                 post(Inbox::Connected);
                 c.read_lines(|line| match serde_json::from_str::<Event>(line) {
                     Ok(e) => post(Inbox::Event(e)),
-                    Err(e) => log::warn(format!("IPC: незрозуміла подія: {e}")),
+                    Err(e) => log::warn(format!("IPC: unrecognized event: {e}")),
                 });
                 *CONN.lock().unwrap() = None;
                 post(Inbox::Disconnected);
@@ -131,7 +131,7 @@ pub struct App {
     dock_items: Vec<dock::Item>,
     dock_dirty: bool,
     ident: dock::Identity,
-    /// Вікна від останнього активного до найдавнішого (для кліку по доку).
+    /// Windows from the most recently active to the oldest (for dock clicks).
     mru: Vec<isize>,
     tray_cache: std::collections::HashMap<tray::Key, (u64, Option<windows::Win32::Graphics::Imaging::IWICBitmapSource>)>,
     launcher: Option<launcher::Launcher>,
@@ -139,8 +139,8 @@ pub struct App {
     quitting: bool,
 }
 
-/// Час зміни кожного файлу конфігу (config.toml, include) і файлів активної теми:
-/// змінився, з'явився чи зник будь-який — перечитуємо.
+/// Modification time of every config file (config.toml, includes) and of the active theme's files:
+/// if any of them changed, appeared or disappeared, we reload.
 fn config_stamp(cfg: &crate::config::Config) -> Vec<Option<std::time::SystemTime>> {
     let main = [crate::config::config_path()];
     let files = if cfg.files.is_empty() { &main[..] } else { &cfg.files[..] };
@@ -152,8 +152,8 @@ thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
 }
 
-/// Доступ до стану з обробника повідомлень. Якщо стан уже зайнятий (вкладений виклик
-/// з SetWindowPos тощо) — повертає None, і повідомлення йде в DefWindowProc.
+/// Access the state from a message handler. If the state is already borrowed (a nested call
+/// from SetWindowPos etc.), returns None and the message goes to DefWindowProc.
 fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
     APP.with(|a| a.try_borrow_mut().ok().and_then(|mut a| a.as_mut().map(f)))
 }
@@ -195,7 +195,7 @@ unsafe extern "system" fn hidden_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -
     }
 }
 
-/// Повідомлення вікон бару.
+/// Messages of the bar windows.
 pub(crate) fn bar_message(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
     let x = (lp.0 & 0xffff) as i16 as i32;
     let y = ((lp.0 >> 16) & 0xffff) as i16 as i32;
@@ -213,7 +213,7 @@ pub(crate) fn bar_message(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> Option<LRE
             Some(LRESULT(0))
         }
         WM_MOUSEWHEEL => {
-            // координати колеса — екранні
+            // wheel coordinates are in screen space
             let delta = ((wp.0 >> 16) & 0xffff) as i16 as i32;
             with_app(|a| a.bar_wheel(h, x, y, delta));
             Some(LRESULT(0))
@@ -227,7 +227,7 @@ pub(crate) fn bar_message(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> Option<LRE
     }
 }
 
-/// Повідомлення вікон доку.
+/// Messages of the dock windows.
 pub(crate) fn dock_message(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
     let x = (lp.0 & 0xffff) as i16 as i32;
     let y = ((lp.0 >> 16) & 0xffff) as i16 as i32;
@@ -262,7 +262,7 @@ pub(crate) fn dock_message(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> Option<LR
     }
 }
 
-/// Повідомлення вікна лаунчера.
+/// Messages of the launcher window.
 pub(crate) fn launcher_message(_h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
     with_app(|a| {
         let App { g, icons, state, launcher, .. } = a;
@@ -281,13 +281,13 @@ unsafe extern "system" fn win_event(_: HWINEVENTHOOK, ev: u32, h: HWND, obj: i32
 
 impl App {
     fn new() -> Option<App> {
-        let g = Gfx::new().map_err(|e| log::error(format!("графіка: {e}"))).ok()?;
+        let g = Gfx::new().map_err(|e| log::error(format!("graphics: {e}"))).ok()?;
         let (cfg, warnings) = crate::config::Config::load();
         for w in warnings {
             log::warn(w);
         }
         if let Err(e) = crate::theme::apply(&cfg) {
-            log::warn(format!("тема: {e}"));
+            log::warn(format!("theme: {e}"));
         }
         let cfg_stamp = config_stamp(&cfg);
         let mut a = App {
@@ -312,7 +312,7 @@ impl App {
         Some(a)
     }
 
-    /// (Пере)створити бари і доки на всіх моніторах.
+    /// (Re)create the bars and docks on all monitors.
     fn build_panels(&mut self) {
         for mut b in self.bars.drain(..) {
             b.destroy();
@@ -325,7 +325,7 @@ impl App {
             if self.cfg.bar.enabled
                 && let Some(layout) = self.cfg.bar.layout_for(&m)
             {
-                log::info(format!("бар на {} {:?} dpi {}", m.device, m.rect, m.dpi));
+                log::info(format!("bar on {} {:?} dpi {}", m.device, m.rect, m.dpi));
                 if let Some(b) = Bar::new(&self.g, m.clone(), &self.cfg.bar, layout) {
                     self.bars.push(b);
                 }
@@ -367,7 +367,7 @@ impl App {
         let tray = self.tray_views();
         let tray_max = self.cfg.bar.tray_max;
         for b in &mut self.bars {
-            // трей — лише на барі головного монітора
+            // the tray lives only on the primary monitor's bar
             let t: &[bar::TrayView] = if b.mon.primary { &tray } else { &[] };
             b.render(&self.g, &mut self.icons, &self.state, &self.sys.snap, t, tray_max, force);
         }
@@ -389,7 +389,7 @@ impl App {
         self.bars[i].render(&self.g, &mut self.icons, &self.state, &self.sys.snap, &tray, tray_max, false);
     }
 
-    /// Чи на цьому моніторі вікно на весь екран через Alt+F (тоді бар не має його перекривати).
+    /// Whether this monitor has a window made fullscreen with Alt+F (then the bar must not cover it).
     fn tessel_fullscreen(&self, mon: &crate::monitors::MonitorInfo) -> bool {
         self.state
             .monitors
@@ -418,16 +418,16 @@ impl App {
     fn on_inbox(&mut self, i: Inbox) {
         match i {
             Inbox::Connected => {
-                log::info("під'єднався до ядра");
+                log::info("connected to the core");
                 self.connected = true;
                 unsafe {
                     let _ = KillTimer(Some(hidden()), T_ORPHAN);
                 }
             }
             Inbox::Disconnected => {
-                log::warn("ядро від'єдналось");
+                log::warn("the core disconnected");
                 self.connected = false;
-                // ядро могли перезапустити — чекаємо 15 с, потім виходимо
+                // the core may have been restarted: wait 15 s, then exit
                 unsafe { SetTimer(Some(hidden()), T_ORPHAN, 15_000, None) };
             }
             Inbox::Event(Event::State(s)) => {
@@ -460,7 +460,7 @@ impl App {
                 if let Some(l) = self.launcher.as_mut() {
                     l.catalog_ready(&self.g, &mut self.icons, &self.state);
                 }
-                // закріплені програми доку шукаються в каталозі
+                // the dock's pinned apps are looked up in the catalog
                 self.dock_dirty = true;
                 self.render(false);
             }
@@ -476,7 +476,7 @@ impl App {
                     l.folders_result(&self.g, &mut self.icons, &self.state, id, hits, status);
                 }
             }
-            // події хуків і відповіді tessel-msg оболонці не надсилаються (вона не підписується)
+            // hook events and tessel-msg replies are not sent to the shell (it does not subscribe)
             Inbox::Event(_) => {}
         }
     }
@@ -495,11 +495,11 @@ impl App {
                     for w in warnings {
                         log::warn(w);
                     }
-                    log::info("оболонка: конфіг змінився — перебудовую бар і док");
+                    log::info("shell: config changed, rebuilding the bar and dock");
                     if let Err(e) = crate::theme::apply(&cfg) {
-                        log::warn(format!("тема: {e}"));
+                        log::warn(format!("theme: {e}"));
                     }
-                    // новий список файлів (include і тема могли змінитись)
+                    // new file list (includes and the theme may have changed)
                     self.cfg_stamp = config_stamp(&cfg);
                     let tray_was = self.cfg.bar.tray && self.cfg.bar.enabled;
                     self.cfg = cfg;
@@ -538,7 +538,7 @@ impl App {
             }
             T_ORPHAN
                 if !self.connected => {
-                    log::warn("ядра немає 15 с — виходжу");
+                    log::warn("no core for 15 s, exiting");
                     self.quit();
                 }
             _ => {}
@@ -548,7 +548,7 @@ impl App {
     fn on_win_event(&mut self, ev: u32, h: isize) {
         match ev {
             EVENT_OBJECT_NAMECHANGE => {
-                // перемальовуємо лише якщо змінився заголовок вікна, яке показує бар
+                // redraw only if the title of a window shown on the bar changed
                 let shown = self.state.monitors.iter().any(|m| {
                     self.state.workspaces.get(m.ws.wrapping_sub(1)).and_then(|w| w.focus) == Some(h)
                 });
@@ -603,14 +603,14 @@ impl App {
     fn bar_wheel(&mut self, h: HWND, sx: i32, sy: i32, delta: i32) {
         let Some(i) = self.bar_index(h) else { return };
         let b = &self.bars[i];
-        // координати колеса — екранні; вікно бару стоїть у (rect.x, верх смуги)
+        // wheel coordinates are in screen space; the bar window sits at (rect.x, top of the strip)
         let mut wr = RECT::default();
         let top = unsafe { GetWindowRect(b.hwnd, &mut wr) }.map(|_| wr.top).unwrap_or(b.mon.rect.y);
         let act = b.wheel(sx - b.mon.rect.x, sy - top, delta > 0);
         self.bar_action(i, act);
     }
 
-    /// Виконати дію модуля бару.
+    /// Run a bar module's action.
     fn bar_action(&mut self, i: usize, act: modules::Action) {
         use modules::Action;
         let mon = self.bars[i].core_index(&self.state);
@@ -656,7 +656,7 @@ impl App {
         self.render(true);
     }
 
-    // ---------- док ----------
+    // ---------- dock ----------
 
     fn dock_index(&self, h: HWND) -> Option<usize> {
         self.docks.iter().position(|d| d.hwnd == h)
@@ -688,7 +688,7 @@ impl App {
         let new_instance = button == WM_MBUTTONUP || (button == WM_LBUTTONUP && shift);
         if new_instance || (button == WM_LBUTTONUP && it.windows.is_empty()) {
             if let Some(l) = &it.launch {
-                log::info(format!("док: запуск {}", it.name));
+                log::info(format!("dock: launching {}", it.name));
                 run_target(l, false);
             }
             return;
@@ -697,12 +697,12 @@ impl App {
             return;
         }
         let target = if button == WM_RBUTTONUP {
-            // права кнопка — по колу в зворотному напрямку
+            // right button: cycle in reverse
             let cur = self.state.focused.and_then(|f| it.windows.iter().position(|w| *w == f));
             let n = it.windows.len();
             it.windows[cur.map(|c| (c + n - 1) % n).unwrap_or(n - 1)]
         } else if it.focused {
-            // уже тут — наступне вікно цієї програми
+            // already here: the app's next window
             let cur = self.state.focused.and_then(|f| it.windows.iter().position(|w| *w == f)).unwrap_or(0);
             it.windows[(cur + 1) % it.windows.len()]
         } else {
@@ -729,7 +729,7 @@ impl App {
             return;
         }
         self.quitting = true;
-        log::info("оболонка: вихід");
+        log::info("shell: quitting");
         modules::shutdown();
         for b in &mut self.bars {
             b.destroy();
@@ -749,7 +749,7 @@ fn hidden() -> HWND {
     win::hwnd(HIDDEN.load(Ordering::SeqCst))
 }
 
-/// Натиснути й відпустити комбінацію (Win+A тощо).
+/// Press and release a key combination (Win+A etc.).
 pub fn tap_keys(keys: &[VIRTUAL_KEY]) {
     let mut v = vec![];
     for k in keys {
@@ -778,12 +778,12 @@ fn key(vk: VIRTUAL_KEY, up: bool) -> INPUT {
     }
 }
 
-/// Запустити програму (ми й так без прав адміністратора).
+/// Run a program (we have no admin rights anyway).
 pub fn run(cmd: &str) {
     run_target(cmd, false);
 }
 
-/// Запустити файл, ярлик, shell:AppsFolder\..., URL або команду; `admin` — через «runas».
+/// Run a file, shortcut, shell:AppsFolder\..., URL or command; `admin` runs it via "runas".
 pub fn run_target(cmd: &str, admin: bool) {
     let (file, args) = if cmd.starts_with("shell:") || cmd.contains("://") {
         (cmd.to_string(), String::new())
@@ -793,7 +793,7 @@ pub fn run_target(cmd: &str, admin: bool) {
     run_file(&file, &args, admin);
 }
 
-/// Запустити / відкрити файл, папку чи ярлик як є (шлях не ділиться на слова).
+/// Run / open a file, folder or shortcut as is (the path is not split into words).
 pub fn run_file(file: &str, args: &str, admin: bool) {
     let cmd = format!("{file} {args}");
     let verb = crate::win::wide("runas");
@@ -810,37 +810,37 @@ pub fn run_file(file: &str, args: &str, admin: bool) {
             ..Default::default()
         };
         if let Err(e) = ShellExecuteExW(&mut sei) {
-            log::warn(format!("не вдалося запустити «{cmd}»: {e}"));
+            log::warn(format!("failed to run \"{cmd}\": {e}"));
         }
     }
 }
 
-/// Точка входу процесу оболонки.
+/// Entry point of the shell process.
 pub fn main() {
-    // ядро передає шлях до свого конфігу (TESSEL_CONFIG у дочірній процес може не дійти)
+    // the core passes the path to its config (TESSEL_CONFIG may not reach the child process)
     let args: Vec<String> = std::env::args().collect();
     if let Some(i) = args.iter().position(|a| a == "--config")
         && let Some(p) = args.get(i + 1)
     {
-        // SAFETY: ще один потік, змінні середовища ніхто не читає паралельно
+        // SAFETY: still a single thread, nobody reads the environment concurrently
         unsafe { std::env::set_var("TESSEL_CONFIG", p) };
     }
     log::init("tessel-shell");
-    std::panic::set_hook(Box::new(|p| log::error(format!("ПАНІКА: {p}"))));
+    std::panic::set_hook(Box::new(|p| log::error(format!("PANIC: {p}"))));
     unsafe {
         use windows::Win32::System::Threading::{CreateMutexW, WaitForSingleObject};
         let Ok(m) = CreateMutexW(None, true, w!("Local\\tessel-shell")) else {
-            log::error("м'ютекс оболонки не створився");
+            log::error("failed to create the shell mutex");
             return;
         };
         if GetLastError() == ERROR_ALREADY_EXISTS {
-            // попередня оболонка може ще завершуватись (перезапуск ядра) — чекаємо, поки звільнить
+            // the previous shell may still be exiting (core restart): wait until it releases the mutex
             let r = WaitForSingleObject(m, 10_000);
             if r != WAIT_OBJECT_0 && r != WAIT_ABANDONED {
-                log::warn("оболонка вже запущена — виходжу");
+                log::warn("the shell is already running, exiting");
                 return;
             }
-            log::info("попередня оболонка завершилась — стартую");
+            log::info("the previous shell exited, starting");
         }
 
         let _ = windows::Win32::UI::HiDpi::SetProcessDpiAwarenessContext(
@@ -848,9 +848,9 @@ pub fn main() {
         );
         let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
     }
-    log::info(format!("===== старт оболонки tessel {} =====", env!("CARGO_PKG_VERSION")));
+    log::info(format!("===== tessel shell {} starting =====", env!("CARGO_PKG_VERSION")));
 
-    // приховане вікно: таймери, IPC, зміни моніторів
+    // hidden window: timers, IPC, monitor changes
     let hinst = unsafe { windows::Win32::System::LibraryLoader::GetModuleHandleW(PCWSTR::null()).unwrap() };
     unsafe {
         let wc = WNDCLASSEXW {
@@ -875,14 +875,14 @@ pub fn main() {
             Some(hinst.into()),
             None,
         )
-        .expect("приховане вікно");
+        .expect("hidden window");
         HIDDEN.store(win::val(h), Ordering::SeqCst);
-        // дозволити ядру (адмін) надіслати WM_CLOSE при завершенні
+        // let the (elevated) core send WM_CLOSE on shutdown
         let _ = ChangeWindowMessageFilterEx(h, WM_CLOSE, MSGFLT_ALLOW, None);
     }
 
     let Some(app) = App::new() else {
-        log::error("оболонка не змогла стартувати");
+        log::error("the shell failed to start");
         return;
     };
     let want_tray = app.cfg.bar.enabled && app.cfg.bar.tray;
@@ -890,12 +890,12 @@ pub fn main() {
     if want_tray {
         tray::start(hidden());
     }
-    std::thread::Builder::new().name("ipc".into()).spawn(ipc_thread).expect("потік IPC");
+    std::thread::Builder::new().name("ipc".into()).spawn(ipc_thread).expect("IPC thread");
 
     unsafe {
         SetTimer(Some(hidden()), T_FAST, 250, None);
         SetTimer(Some(hidden()), T_SLOW, 2000, None);
-        // якщо ядро так і не з'явиться — не висіти вічно
+        // if the core never shows up, do not hang forever
         SetTimer(Some(hidden()), T_ORPHAN, 20_000, None);
         let flags = WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS;
         SetWinEventHook(EVENT_OBJECT_NAMECHANGE, EVENT_OBJECT_NAMECHANGE, None, Some(win_event), 0, 0, flags);
@@ -908,5 +908,5 @@ pub fn main() {
         }
     }
     with_app(|a| a.quit());
-    log::info("оболонка: процес завершується");
+    log::info("shell: process exiting");
 }

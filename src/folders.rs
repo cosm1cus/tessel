@@ -1,9 +1,9 @@
-//! Індекс папок усіх NTFS-дисків (як Everything): MFT читається один раз через
-//! FSCTL_ENUM_USN_DATA, далі зміни приходять з журналу USN. Індекс зберігається на диск
-//! (`folders-X.bin`), тож наступний запуск лише дочитує журнал від збереженого місця.
-//! Потрібні права адміністратора — тому індекс живе в ядрі, а лаунчер питає його через IPC.
+//! Folder index of all NTFS drives (like Everything): the MFT is read once via
+//! FSCTL_ENUM_USN_DATA, then changes arrive from the USN journal. The index is saved to disk
+//! (`folders-X.bin`), so the next start only reads the journal from the saved position.
+//! Requires admin rights, which is why the index lives in the core and the launcher queries it over IPC.
 //!
-//! Пам'ять: на папку 24 байти запису + її ім'я в спільному буфері.
+//! Memory: a 24-byte entry per folder + its name in a shared buffer.
 
 use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -38,9 +38,9 @@ struct Vol {
     h: HANDLE,
     journal: Option<u64>,
     next_usn: i64,
-    /// Знімок MFT, відсортований за frn.
+    /// MFT snapshot, sorted by frn.
     ents: Vec<Ent>,
-    /// Створені / перейменовані після знімка.
+    /// Created / renamed after the snapshot.
     extra: HashMap<u64, Ent>,
     names: String,
 }
@@ -61,7 +61,7 @@ impl Vol {
         &self.names[e.off as usize..e.off as usize + e.len as usize]
     }
 
-    /// Повний шлях; None — ланцюжок обірвався не на корені тому (батька вже видалено).
+    /// Full path; None if the chain breaks before the volume root (the parent was already deleted).
     fn path(&self, e: &Ent) -> Option<String> {
         let mut parts = vec![self.name(e)];
         let mut p = e.parent;
@@ -71,7 +71,7 @@ impl Vol {
                     parts.push(self.name(pe));
                     p = pe.parent;
                 }
-                // корінь NTFS — запис MFT №5
+                // NTFS root: MFT entry #5
                 None if p & 0x0000_FFFF_FFFF_FFFF == 5 => break,
                 None => return None,
             }
@@ -104,7 +104,7 @@ impl Vol {
         self.extra.insert(frn, Ent { frn, parent, off, len, flags });
     }
 
-    /// Злити зміни з журналу в основний масив і викинути видалене та старі імена.
+    /// Merge journal changes into the main array and drop deleted entries and old names.
     fn compact(&mut self) {
         let live: Vec<Ent> = self
             .ents
@@ -126,7 +126,7 @@ impl Vol {
         self.extra.clear();
     }
 
-    /// Знімок для кешу (після compact). Формат: заголовок, записи по 24 байти, імена UTF-8.
+    /// Snapshot for the cache (after compact). Format: header, 24-byte entries, UTF-8 names.
     fn encode(&self, serial: u32) -> Vec<u8> {
         let mut b = Vec::with_capacity(48 + self.ents.len() * 24 + self.names.len());
         b.extend_from_slice(CACHE_MAGIC);
@@ -204,7 +204,7 @@ fn volume_serial(drive: char) -> u32 {
     serial
 }
 
-/// Записати кеш тому (тимчасовий файл + перейменування, щоб не лишити битий).
+/// Write the volume cache (temp file + rename, so a broken one is never left behind).
 fn save(v: &mut Vol) {
     if v.journal.is_none() {
         return;
@@ -214,41 +214,41 @@ fn save(v: &mut Vol) {
     let path = cache_path(v.drive);
     let tmp = path.with_extension("tmp");
     if std::fs::write(&tmp, &bytes).and_then(|_| std::fs::rename(&tmp, &path)).is_err() {
-        log::warn(format!("папки: {}: кеш не записався", v.drive));
+        log::warn(format!("folders: {}: failed to write the cache", v.drive));
     }
 }
 
 struct Index {
     vols: Vec<Vol>,
     status: String,
-    /// `[launcher.folders] exclude` у нижньому регістрі: такі теки не показуються.
+    /// `[launcher.folders] exclude`, lowercased: these folders are not shown.
     exclude: Vec<String>,
 }
 
 static INDEX: Mutex<Index> = Mutex::new(Index { vols: vec![], status: String::new(), exclude: vec![] });
 static QUERIES: OnceLock<Mutex<Sender<(u64, String)>>> = OnceLock::new();
 
-/// Запит від оболонки. Відповідь — Event::Folders через IPC.
+/// A request from the shell. The reply is Event::Folders over IPC.
 pub fn query(id: u64, q: String) {
     if let Some(tx) = QUERIES.get() {
         let _ = tx.lock().unwrap().send((id, q));
     }
 }
 
-/// Запустити індексацію (фон) і потік запитів.
+/// Start indexing (in the background) and the request thread.
 pub fn start() {
     let (tx, rx) = channel();
     if QUERIES.set(Mutex::new(tx)).is_err() {
         return;
     }
-    INDEX.lock().unwrap().status = "індексую диски…".into();
+    INDEX.lock().unwrap().status = "indexing drives…".into();
     std::thread::Builder::new().name("folders-query".into()).spawn(move || query_loop(rx)).ok();
     std::thread::Builder::new().name("folders-index".into()).spawn(index_loop).ok();
 }
 
 fn query_loop(rx: Receiver<(u64, String)>) {
     while let Ok(mut req) = rx.recv() {
-        // друк швидший за пошук — відповідаємо лише на останній запит
+        // typing is faster than searching: answer only the latest request
         while let Ok(r) = rx.try_recv() {
             req = r;
         }
@@ -259,57 +259,57 @@ fn query_loop(rx: Receiver<(u64, String)>) {
             (search(&idx, &q, 40), idx.status.clone())
         };
         if t.elapsed() > Duration::from_millis(80) {
-            log::info(format!("папки: «{q}» — {} за {} мс", hits.len(), t.elapsed().as_millis()));
+            log::info(format!("folders: \"{q}\": {} in {} ms", hits.len(), t.elapsed().as_millis()));
         }
         ipc::broadcast(&Event::Folders { id, hits, status });
     }
 }
 
-// ---------- індексація ----------
+// ---------- indexing ----------
 
 fn index_loop() {
-    // Нижчий пріоритет лише для процесора. THREAD_MODE_BACKGROUND тут не годиться:
-    // він ставить і дисковому вводу найнижчий пріоритет, і на старті системи MFT читається хвилину.
+    // Lower priority for the CPU only. THREAD_MODE_BACKGROUND does not fit here:
+    // it also drops disk I/O to the lowest priority, and at system startup reading the MFT takes a minute.
     unsafe {
         let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
     }
     let t = Instant::now();
     let mut total = 0;
-    // [launcher.folders]: диски — при старті, виключення — і далі, коли конфіг змінюється
+    // [launcher.folders]: drives are read at startup, exclusions also later when the config changes
     let (cfg, _) = crate::config::Config::load();
     let only = cfg.launcher.folders.drive_letters();
     INDEX.lock().unwrap().exclude = cfg.launcher.folders.exclude_lower();
     let mut cfg_stamp = config_stamp();
     for drive in ntfs_drives().into_iter().filter(|d| only.is_empty() || only.contains(d)) {
-        INDEX.lock().unwrap().status = format!("індексую {drive}:…");
+        INDEX.lock().unwrap().status = format!("indexing {drive}:…");
         let td = Instant::now();
         match open(drive) {
             Ok((mut v, how)) => {
                 total += v.ents.len();
                 log::info(format!(
-                    "папки: {drive}: {} шт. за {} мс ({}), імена {} КБ, журнал {}",
+                    "folders: {drive}: {} in {} ms ({}), names {} KB, journal {}",
                     v.ents.len(),
                     td.elapsed().as_millis(),
                     how,
                     v.names.len() / 1024,
-                    if v.journal.is_some() { "є" } else { "немає" }
+                    if v.journal.is_some() { "yes" } else { "no" }
                 ));
                 save(&mut v);
                 INDEX.lock().unwrap().vols.push(v);
             }
-            Err(e) => log::warn(format!("папки: {drive}: {e}")),
+            Err(e) => log::warn(format!("folders: {drive}: {e}")),
         }
     }
     {
         let mut idx = INDEX.lock().unwrap();
         idx.status = if idx.vols.is_empty() {
-            "пошук папок потребує запуску Tessel з правами адміністратора".into()
+            "Folder search needs admin rights to read NTFS drives: run Tessel as administrator (run-admin.cmd)".into()
         } else {
             String::new()
         };
     }
-    log::info(format!("папки: проіндексовано {total} за {:.1} с", t.elapsed().as_secs_f32()));
-    // далі — лише зміни з журналу; кеш переписуємо раз на 10 хв, якщо щось змінилось
+    log::info(format!("folders: indexed {total} in {:.1} s", t.elapsed().as_secs_f32()));
+    // from here on only journal changes; the cache is rewritten every 10 min if anything changed
     let mut last_save = Instant::now();
     loop {
         std::thread::sleep(Duration::from_secs(2));
@@ -332,7 +332,7 @@ fn index_loop() {
     }
 }
 
-/// Відкрити том: з кешу, якщо журнал USN ще пам'ятає збережене місце, інакше — повний скан MFT.
+/// Open a volume: from the cache if the USN journal still remembers the saved position, otherwise a full MFT scan.
 fn open(drive: char) -> Result<(Vol, &'static str), String> {
     let (h, journal) = open_volume(drive)?;
     if let (Some(j), Ok(bytes)) = (journal, std::fs::read(cache_path(drive)))
@@ -343,18 +343,18 @@ fn open(drive: char) -> Result<(Vol, &'static str), String> {
         && c.next_usn <= j.NextUsn
     {
         let mut v = Vol { drive, h, journal: Some(c.journal), next_usn: c.next_usn, ents: c.ents, extra: HashMap::new(), names: c.names };
-        // дочитати все, що змінилось, поки Tessel не працював
+        // catch up on everything that changed while Tessel was not running
         let mut prev = i64::MIN;
         while v.journal.is_some() && v.next_usn != prev {
             prev = v.next_usn;
             read_journal(&mut v);
         }
         if v.journal.is_some() {
-            return Ok((v, "з кешу"));
+            return Ok((v, "from cache"));
         }
-        log::warn(format!("папки: {drive}: кеш застарів — сканую MFT"));
+        log::warn(format!("folders: {drive}: cache is stale, scanning the MFT"));
     }
-    Ok((scan(drive, h, journal)?, "скан MFT"))
+    Ok((scan(drive, h, journal)?, "MFT scan"))
 }
 
 fn config_stamp() -> Option<std::time::SystemTime> {
@@ -403,8 +403,8 @@ fn ioctl<I, O>(h: HANDLE, code: u32, input: &I, out: &mut [O]) -> Option<usize> 
     Some(n as usize)
 }
 
-/// Розібрати записи USN_RECORD_V2 про папки в буфері після перших 8 байт
-/// (ім'я декодується лише для папок — файлів у MFT у десятки разів більше).
+/// Parse USN_RECORD_V2 folder records in the buffer after the first 8 bytes
+/// (names are decoded for folders only: the MFT holds dozens of times more files).
 fn records(buf: &[u8], n: usize, mut f: impl FnMut(&USN_RECORD_V2, String)) {
     let mut pos = 8;
     while pos + std::mem::size_of::<USN_RECORD_V2>() <= n {
@@ -438,7 +438,7 @@ fn open_volume(drive: char) -> Result<(HANDLE, Option<USN_JOURNAL_DATA_V0>), Str
             None,
         )
     }
-    .map_err(|e| format!("том не відкрився ({e})"))?;
+    .map_err(|e| format!("could not open the volume ({e})"))?;
     let mut jd = [USN_JOURNAL_DATA_V0::default()];
     let journal = ioctl(h, FSCTL_QUERY_USN_JOURNAL, &(), &mut jd).map(|_| jd[0]);
     Ok((h, journal))
@@ -491,8 +491,8 @@ fn read_journal(v: &mut Vol) {
             UsnJournalID: jid,
         };
         let Some(n) = ioctl(v.h, FSCTL_READ_USN_JOURNAL, &rd, &mut buf) else {
-            // журнал перестворили / переповнився — знімок застарів, але працюємо з ним далі
-            log::warn(format!("папки: {}: журнал USN недоступний, оновлення зупинено", v.drive));
+            // the journal was recreated / overflowed: the snapshot is stale, but we keep using it
+            log::warn(format!("folders: {}: USN journal unavailable, updates stopped", v.drive));
             v.journal = None;
             return;
         };
@@ -523,9 +523,9 @@ fn read_journal(v: &mut Vol) {
     }
 }
 
-// ---------- пошук ----------
+// ---------- search ----------
 
-/// Регістронезалежне «містить»; для ASCII — без виділення пам'яті.
+/// Case-insensitive "contains"; no allocations for ASCII.
 fn find_ci(hay: &str, needle_low: &str) -> Option<usize> {
     if hay.is_ascii() && needle_low.is_ascii() {
         let (h, n) = (hay.as_bytes(), needle_low.as_bytes());
@@ -574,7 +574,7 @@ const JUNK: &[(&str, i32)] = &[
 fn search(idx: &Index, q: &str, limit: usize) -> Vec<FolderHit> {
     let mut hits = search_one(idx, q, limit);
     if hits.len() < 5 {
-        // набрано не в тій розкладці або кирилицею
+        // typed in the wrong keyboard layout or in Cyrillic
         for alt in crate::shell::fuzzy::variants(q) {
             for h in search_one(idx, &alt, limit) {
                 if !hits.iter().any(|x| x.path == h.path) {
@@ -592,7 +592,7 @@ fn search_one(idx: &Index, q: &str, limit: usize) -> Vec<FolderHit> {
     let low = q.to_lowercase();
     let toks: Vec<&str> = low.split(|c: char| c.is_whitespace() || c == '\\' || c == '/').filter(|t| !t.is_empty()).collect();
     let Some(main) = toks.iter().copied().max_by_key(|t| t.len()) else { return vec![] };
-    // кандидати за назвою папки
+    // candidates by folder name
     let mut cand: Vec<(i32, usize, Ent)> = vec![];
     for (vi, v) in idx.vols.iter().enumerate() {
         let mut take = |e: &Ent| {
@@ -640,7 +640,7 @@ mod tests {
             extra: HashMap::new(),
             names: String::new(),
         };
-        // 5 = корінь тому; 10 04_Projects → 11 tessel → 12 src; 20 node_modules → 21 src
+        // 5 = volume root; 10 04_Projects → 11 tessel → 12 src; 20 node_modules → 21 src
         for (frn, parent, name) in [(10, 5, "04_Projects"), (11, 10, "tessel"), (12, 11, "src"), (20, 11, "node_modules"), (21, 20, "src")] {
             let (off, len) = v.add_name(name);
             v.ents.push(Ent { frn, parent, off, len, flags: 0 });
@@ -656,7 +656,7 @@ mod tests {
         assert_eq!(h.len(), 2);
         let h = search(&idx, "tessel src", 10);
         assert!(h.iter().all(|x| x.path.contains("tessel")));
-        let h = search(&idx, "ЕУЫЫУД", 10); // «tessel» у кириличній розкладці
+        let h = search(&idx, "ЕУЫЫУД", 10); // "tessel" typed in the Cyrillic keyboard layout
         assert_eq!(h[0].path, "D:\\04_Projects\\tessel");
     }
 
@@ -685,7 +685,7 @@ mod tests {
         let idx = Index { vols: vec![w], status: String::new(), exclude: vec![] };
         assert_eq!(search(&idx, "джерело", 10)[0].path, "D:\\04_Projects\\tessel\\джерело");
         assert!(search(&idx, "src", 10).is_empty());
-        // битий файл не приймається
+        // a corrupted file is rejected
         let mut b = v.encode(42);
         b.truncate(b.len() - 1);
         assert!(decode(&b).is_none());
@@ -694,11 +694,11 @@ mod tests {
     #[test]
     fn journal_updates() {
         let mut v = vol();
-        v.upsert(12, 11, "source", 0); // перейменування
+        v.upsert(12, 11, "source", 0); // rename
         v.remove(20);
         v.upsert(30, 11, "docs", 0);
         let idx = Index { vols: vec![v], status: String::new(), exclude: vec![] };
-        assert!(search(&idx, "src", 10).is_empty()); // node_modules видалено → його src осиротів і не показується
+        assert!(search(&idx, "src", 10).is_empty()); // node_modules deleted → its src is orphaned and not shown
         assert_eq!(search(&idx, "source", 10)[0].path, "D:\\04_Projects\\tessel\\source");
         assert_eq!(search(&idx, "docs", 10)[0].path, "D:\\04_Projects\\tessel\\docs");
     }

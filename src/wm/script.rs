@@ -1,5 +1,5 @@
-//! Команди для скриптів і підмап: submap, focus-window, move-to-monitor, exec-shell, notify,
-//! а також відповіді tessel-msg (Request::Call → Event::Reply після оновлення стану).
+//! Commands for scripts and submaps: submap, focus-window, move-to-monitor, exec-shell, notify,
+//! plus tessel-msg replies (Request::Call → Event::Reply after the state update).
 
 use std::cell::RefCell;
 
@@ -8,15 +8,15 @@ use crate::config::{Command, MonTarget, WinTarget, parse_command};
 use crate::hooks::{self, HookEvent};
 use crate::{hook, ipc, log, win};
 
-/// Відповідь tessel-msg: (клієнт, id, результат).
+/// tessel-msg reply: (client, id, result).
 type Reply = (u64, u64, Result<(), String>);
 
 thread_local! {
-    /// Відповіді шлються після розсилки стану, щоб наступний `tessel-msg state` уже бачив результат.
+    /// Replies are sent after the state broadcast, so the next `tessel-msg state` already sees the result.
     static REPLIES: RefCell<Vec<Reply>> = const { RefCell::new(Vec::new()) };
 }
 
-/// Команди, які обробляє цей модуль.
+/// Commands handled by this module.
 fn is_script(c: &Command) -> bool {
     matches!(
         c,
@@ -28,20 +28,20 @@ fn is_script(c: &Command) -> bool {
     )
 }
 
-/// Нормалізоване ім'я exe: нижній регістр, з «.exe».
+/// Normalized exe name: lowercase, with `.exe`.
 fn exe_key(s: &str) -> String {
     let s = s.trim().to_lowercase();
     if s.ends_with(".exe") { s } else { format!("{s}.exe") }
 }
 
-/// Наступне вікно після `cur` у списку (по колу); якщо `cur` немає — перше.
+/// The window after `cur` in the list (wrapping around); if `cur` is absent, the first one.
 fn next_after(list: &[isize], cur: isize) -> Option<isize> {
     let i = list.iter().position(|h| *h == cur).map(|i| (i + 1) % list.len()).unwrap_or(0);
     list.get(i).copied()
 }
 
 impl Wm {
-    /// Виконати команду зі скрипту. Помилка — текст для tessel-msg і логу.
+    /// Runs a script command. The error is the text for tessel-msg and the log.
     pub(super) fn script_command(&mut self, c: Command) -> Result<(), String> {
         match c {
             Command::Submap(name) => {
@@ -57,8 +57,8 @@ impl Wm {
                 Ok(())
             }
             Command::Notify(text) => {
-                let m = self.mons.get(self.focused_mon).ok_or("немає моніторів")?;
-                log::info(format!("повідомлення: {text}"));
+                let m = self.mons.get(self.focused_mon).ok_or("no monitors")?;
+                log::info(format!("notify: {text}"));
                 crate::notify::show(&text, m.info.rect, m.info.dpi);
                 Ok(())
             }
@@ -73,7 +73,7 @@ impl Wm {
         let h = match t {
             WinTarget::Hwnd(h) => {
                 if !win::exists(h) {
-                    return Err(format!("вікна {h} ({h:#x}) немає"));
+                    return Err(format!("no window {h} ({h:#x})"));
                 }
                 h
             }
@@ -85,7 +85,7 @@ impl Wm {
                     self.scratch.iter().copied().filter(|h| win::exe_of_pid(win::pid(*h)).to_lowercase() == want),
                 );
                 list.sort();
-                next_after(&list, win::foreground()).ok_or_else(|| format!("немає вікон {want}"))?
+                next_after(&list, win::foreground()).ok_or_else(|| format!("no windows of {want}"))?
             }
         };
         self.cmd_focus_hwnd(h);
@@ -93,28 +93,28 @@ impl Wm {
     }
 
     fn cmd_move_to_monitor(&mut self, t: MonTarget) -> Result<(), String> {
-        let c = self.focused_window().ok_or("немає керованого вікна у фокусі")?;
+        let c = self.focused_window().ok_or("no managed window is focused")?;
         let dest = match t {
             MonTarget::Index(n) if n >= 1 && n <= self.mons.len() => n - 1,
-            MonTarget::Index(n) => return Err(format!("монітора {n} немає (є {})", self.mons.len())),
+            MonTarget::Index(n) => return Err(format!("no monitor {n} (have {})", self.mons.len())),
             MonTarget::Dir(d) => {
-                self.monitor_in_dir(self.origin_rect(Some(c)), d).ok_or("у цьому напрямку немає монітора")?
+                self.monitor_in_dir(self.origin_rect(Some(c)), d).ok_or("no monitor in that direction")?
             }
         };
         let ws = self.mons[dest].ws;
         if self.wins[&c].ws != ws {
-            log::info(format!("вікно {c:#x} → монітор {} (воркспейс {})", dest + 1, ws + 1));
+            log::info(format!("window {c:#x} → monitor {} (workspace {})", dest + 1, ws + 1));
             self.move_to_ws(c, ws, None);
             self.focus_window(c, true);
         }
         Ok(())
     }
 
-    /// Request::Call від tessel-msg: виконати і запам'ятати відповідь.
+    /// Request::Call from tessel-msg: run it and store the reply.
     pub(super) fn on_call(&mut self, client: u64, id: u64, cmd: &str) {
         let r = match parse_command(cmd) {
             Ok(c) if is_script(&c) => {
-                log::info(format!("команда {c:?} (tessel-msg)"));
+                log::info(format!("command {c:?} (tessel-msg)"));
                 self.script_command(c)
             }
             Ok(c) => {
@@ -124,12 +124,12 @@ impl Wm {
             Err(e) => Err(e),
         };
         if let Err(e) = &r {
-            log::warn(format!("tessel-msg: «{cmd}»: {e}"));
+            log::warn(format!("tessel-msg: \"{cmd}\": {e}"));
         }
         REPLIES.with(|q| q.borrow_mut().push((client, id, r)));
     }
 
-    /// Надіслати відкладені відповіді (наприкінці пачки, після розсилки стану).
+    /// Sends the pending replies (at the end of a batch, after the state broadcast).
     pub(super) fn send_replies(&mut self) {
         let all = REPLIES.with(|q| std::mem::take(&mut *q.borrow_mut()));
         for (client, id, r) in all {

@@ -1,4 +1,4 @@
-//! Прямокутники у фізичних пікселях екрана.
+//! Rectangles in physical screen pixels.
 
 use serde::{Deserialize, Serialize};
 
@@ -35,7 +35,7 @@ impl Rect {
         x >= self.x && x < self.right() && y >= self.y && y < self.bottom()
     }
 
-    /// Зменшує прямокутник на відступи з кожного боку.
+    /// Shrinks the rectangle by the given insets on each side.
     pub fn shrink(&self, l: i32, t: i32, r: i32, b: i32) -> Rect {
         Rect { x: self.x + l, y: self.y + t, w: (self.w - l - r).max(1), h: (self.h - t - b).max(1) }
     }

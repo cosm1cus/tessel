@@ -1,6 +1,6 @@
-//! Закріплені в меню «Пуск» програми. Windows 11 зберігає їх у зашифрованому start2.bin,
-//! тож беремо документований шлях — `Export-StartLayout` (JSON), і повторюємо його,
-//! лише коли start2.bin змінився.
+//! Apps pinned to the Start menu. Windows 11 stores them in an encrypted start2.bin,
+//! so we use the documented route — `Export-StartLayout` (JSON) — and repeat it
+//! only when start2.bin has changed.
 
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
@@ -13,7 +13,7 @@ use crate::log;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pin {
     pub name: String,
-    /// Що запускати: shell:AppsFolder\… або шлях до .lnk.
+    /// What to launch: shell:AppsFolder\… or a path to a .lnk.
     pub target: String,
 }
 
@@ -65,7 +65,7 @@ fn parse(text: &str) -> Vec<Raw> {
         .collect()
 }
 
-/// Прочитати кеш і, якщо закріплені змінились, у фоні перевивантажити їх. `done` — коли оновлено.
+/// Read the cache and, if the pinned apps changed, re-export them in the background. `done` — when updated.
 pub fn refresh(done: impl FnOnce() + Send + 'static) {
     let json = json_path();
     if RAW.lock().unwrap().is_empty()
@@ -92,15 +92,15 @@ pub fn refresh(done: impl FnOnce() + Send + 'static) {
         if ok && let Ok(t) = std::fs::read_to_string(&json) {
             *RAW.lock().unwrap() = parse(&t);
         } else {
-            log::warn("Start: Export-StartLayout не спрацював");
+            log::warn("Start: Export-StartLayout failed");
         }
-        log::info(format!("Start: {} закріплених за {} мс", RAW.lock().unwrap().len(), t.elapsed().as_millis()));
+        log::info(format!("Start: {} pinned in {} ms", RAW.lock().unwrap().len(), t.elapsed().as_millis()));
         BUSY.store(false, Ordering::SeqCst);
         done();
     });
 }
 
-/// Закріплені, з назвами з каталогу програм.
+/// Pinned apps, with names from the app catalog.
 pub fn pins() -> Vec<Pin> {
     let catalog = apps::list();
     RAW.lock()

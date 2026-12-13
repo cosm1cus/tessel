@@ -1,45 +1,45 @@
-# Tessel — конфіг за замовчуванням.
-# Файл живе в %APPDATA%\tessel\config.toml. Перечитати: Alt+Shift+R.
-# Перевірити конфіг і тему без запуску: tessel.exe --check
-# Довідники з усіма ключами: docs\customization\*.md (theme, bar, launcher, windows, scripting).
+# Tessel: default config.
+# The file lives in %APPDATA%\tessel\config.toml. Reload: Alt+Shift+R.
+# Validate the config and theme without starting: tessel.exe --check
+# Full key references: docs\customization\*.md (theme, bar, launcher, windows, scripting).
 
-# Тема оформлення: "neon" (типова), "nord" (спокійна синьо-сіра), "paper" (світла),
-# "nocturne" (готика + PSP: вино, кров, золото, римські цифри)
-# або власний файл %APPDATA%\tessel\themes\<назва>.toml (теми копіюються туди при першому старті).
-# УВАГА: theme і include — ключі верхнього рівня, вони мають стояти ДО першої [секції].
+# Theme: "neon" (default), "nord" (calm blue-grey), "paper" (light),
+# "nocturne" (gothic + PSP: wine, blood, gold, Roman numerals)
+# or your own file %APPDATA%\tessel\themes\<name>.toml (themes are copied there on first start).
+# NOTE: theme and include are top-level keys; they must come BEFORE the first [section].
 theme = "neon"
 
-# Підключити інші файли конфігу (шляхи — відносно цього файлу). Таблиці зливаються:
-# спершу файли по черзі, наприкінці — цей файл (він виграє).
+# Include other config files (paths are relative to this file). Tables are merged:
+# the included files first, in order, then this file last (it wins).
 # include = ["keys.toml", "rules.toml"]
 
 [general]
-# Ховати таскбар Windows (автоприховування + сторож). Пуск, Win+A, Win+N працюють.
+# Hide the Windows taskbar (auto-hide + watchdog). Start, Win+A and Win+N keep working.
 hide_taskbar = true
-# Воркспейси як в i3/Hyprland: кожен живе на своєму моніторі, вікна самі не переїжджають.
-# Alt+N, коли N на іншому моніторі, — фокус і курсор ідуть туди.
-# Порожній воркспейс відкривається на моніторі, де ти зараз.
-# true — натомість тягнути N на поточний монітор (монітори міняються воркспейсами).
+# Workspaces like in i3/Hyprland: each one lives on its own monitor, windows never move by themselves.
+# Alt+N when N is on another monitor: focus and cursor go there.
+# An empty workspace opens on the monitor you are on.
+# true: pull N to the current monitor instead (the monitors swap workspaces).
 workspace_on_current_monitor = false
-# Повторне Alt+N на поточному воркспейсі повертає на попередній (як <C-^> у vim).
+# Pressing Alt+N again on the current workspace goes back to the previous one (like <C-^> in vim).
 workspace_back_and_forth = false
-# Пропускати всі клавіші, коли на передньому плані повноекранна гра.
+# Pass all keys through while a fullscreen game is in the foreground.
 game_mode = true
-# Детальний лог (для пошуку багів).
+# Verbose log (for hunting bugs).
 verbose_log = false
-# Переносити курсор у центр вікна, коли фокус перейшов клавішами на інший монітор.
+# Move the cursor to the centre of the window when keyboard focus moves to another monitor.
 mouse_follows_focus = true
-# Запускати оболонку tessel-shell.exe (бар, док, лаунчер) разом із ядром.
+# Start the tessel-shell.exe shell (bar, dock, launcher) together with the core.
 shell = true
 
 [gaps]
-# У пікселях при масштабі 100% (множаться на масштаб монітора).
+# In pixels at 100% scale (multiplied by the monitor scale).
 inner = 8
 outer = 8
-# Одне тайлове вікно на воркспейсі — без відступів.
+# A single tiled window on a workspace gets no gaps.
 smart_gaps = false
 
-# Відступи окремих воркспейсів і моніторів (воркспейс важливіший за монітор):
+# Gaps for individual workspaces and monitors (a workspace overrides a monitor):
 # [gaps.workspace.3]
 # inner = 0
 # outer = 0
@@ -47,42 +47,42 @@ smart_gaps = false
 # outer = 16
 
 [reserve]
-# Додаткове місце зверху і знизу, px при 100% (бар і док резервують своє самі).
+# Extra space at the top and bottom, px at 100% (the bar and the dock reserve their own space).
 top = 0
 bottom = 0
 
 [border]
-# Кольорова рамка навколо вікна у фокусі (Windows 11).
+# Colored border around the focused window (Windows 11).
 enabled = true
 color = "#7fe9ff"
 
 [effects]
-# Анімація переміщення тайлових вікон, мс (0 — вимкнено).
+# Animation of tiled windows moving, ms (0 disables it).
 animation_ms = 180
-# Непрозорість вікон без фокусу: 1.0 — вимкнено, 0.9 — трохи прозорі.
+# Opacity of unfocused windows: 1.0 disables it, 0.9 makes them slightly transparent.
 inactive_opacity = 0.9
-# Ці програми завжди непрозорі (наприклад, відеоплеєри).
+# These apps are always opaque (video players, for example).
 opacity_ignore = ["mpv.exe", "vlc.exe", "PotPlayerMini64.exe", "obs64.exe"]
 
 [bar]
 enabled = true
-# Іконки трею в барі; понад tray_max — сховані під «⌃».
+# Tray icons in the bar; icons beyond tray_max are hidden under "⌃".
 tray = true
 tray_max = 8
-# На яких моніторах бар: "all", "primary", номер (1…) або ім'я ("DISPLAY2"); можна списком.
+# Which monitors get a bar: "all", "primary", a number (1…) or a name ("DISPLAY2"); a list works too.
 # monitors = "all"
-# Модулі зліва, по центру і справа (справа — у порядку зліва направо).
+# Modules on the left, centre and right (the right ones are listed left to right as well).
 # left = ["logo", "workspaces", "scratchpad"]
 # center = ["title"]
 # right = ["tray", "cpu", "mem", "battery", "net", "volume", "kbd", "clock", "barcode"]
 
-# Інший набір модулів на окремому моніторі (номер, "primary", "secondary" або ім'я):
+# A different module set on a specific monitor (number, "primary", "secondary" or name):
 # [bar.monitor."2"]
 # right = ["cpu", "mem", "clock"]
 # [bar.monitor.DISPLAY3]
 # enabled = false
 
-# Налаштування модуля: формат, дії, пороги станів, вигляд.
+# Module settings: format, actions, state thresholds, look.
 # [bar.module.cpu]
 # format = "{usage}%"
 # states = { warning = 70, critical = 90 }
@@ -90,6 +90,7 @@ tray_max = 8
 # [bar.module.cpu.state.critical]
 # color = "crit"
 
+# Day and month names are in English by default; lang = "uk" switches them to Ukrainian.
 # [bar.module.clock]
 # format = "%H:%M"
 # format_date = "%a, %-d %b"
@@ -102,19 +103,19 @@ tray_max = 8
 # names = { "1" = "web", "2" = "code" }
 # icons = { "3" = "music" }
 
-# Ще модулі: disk, gpu (NVIDIA), media (що грає), text, spacer, separator.
+# More modules: disk, gpu (NVIDIA), media (now playing), text, spacer, separator.
 # [bar.module.disk]
 # path = "D:\\"
 # format = "{free}"
 
-# Власний модуль зі скрипта (PowerShell, що друкує JSON) — додати в left/center/right як "custom/miner".
+# A custom module from a script (PowerShell that prints JSON); add it to left/center/right as "custom/miner".
 # [bar.module."custom/miner"]
 # exec = "powershell -NoProfile -ExecutionPolicy Bypass -File scripts\\miner.ps1"
 # return = "json"
 # interval = 10
 # on_click = "exec notepad.exe scripts\\miner.ps1"
 
-# Вигляд самої панелі (типові значення — поточний бар):
+# The look of the panel itself (the defaults are the current bar):
 # [style.bar]
 # position = "top"
 # height = 30
@@ -127,49 +128,49 @@ tray_max = 8
 # accent_edge = "bottom"
 
 [dock]
-# Док вимкнено: увімкнути — enabled = true.
+# The dock is off; to turn it on, set enabled = true.
 enabled = false
-# Закріплені програми: назва з меню «Пуск», exe або AUMID.
+# Pinned apps: a Start menu name, an exe or an AUMID.
 pinned = ["File Explorer", "Terminal", "Firefox", "Google Chrome", "Visual Studio Code", "Telegram Desktop"]
-# true — ховати, поки миша не підійде до нижнього краю; false — резервувати місце.
+# true: hide until the mouse reaches the bottom edge; false: reserve the space.
 autohide = false
 icon_size = 40
-# "all" — на кожному моніторі, "primary" — лише на головному.
+# "all": on every monitor, "primary": primary monitor only.
 monitors = "all"
-# Збільшення іконок під мишею (1.0 — вимкнено).
+# Magnify icons under the mouse (1.0 disables it).
 magnify = 1.35
 
 [layout]
 split_ratio = 0.5
 resize_step = 0.05
-# Розкладка воркспейсів: "dwindle" (дерево, як у Hyprland) | "master" (головне вікно + стос).
-# Перемкнути на ходу: Alt+M.
+# Workspace layout: "dwindle" (a tree, like in Hyprland) | "master" (master window + stack).
+# Toggle on the fly: Alt+M.
 default = "dwindle"
 master_ratio = 0.55
 master_count = 1
 master_side = "left"
-# Розкладка окремих воркспейсів:
+# Layout of individual workspaces:
 # [layout.workspace]
 # "2" = "master"
 
 [decor]
-# Усе в [decor] необов'язкове: не задане — не чіпаємо (вікно як у застосунку).
-# Кути: "default" | "round" | "round_small" | "square".
+# Everything in [decor] is optional: whatever is not set is left alone (the window looks as the app made it).
+# Corners: "default" | "round" | "round_small" | "square".
 # corners = "round"
-# Темний заголовок.
+# Dark title bar.
 # dark_title = true
-# Кольори заголовка: токен теми ("bg2", "accent@0.5"), "#rrggbb" або "default".
+# Title bar colors: a theme token ("bg2", "accent@0.5"), "#rrggbb" or "default".
 # caption_color = "bg2"
 # text_color = "ink"
-# Рамка DWM: вікно у фокусі (замість [border] color) і без фокусу ("none" — без рамки).
+# DWM border: focused window (replaces [border] color) and unfocused ("none" means no border).
 # active_border = "accent"
 # inactive_border = "line2"
-# Фон вікна (Windows 11 22H2+): "auto" | "none" | "mica" | "acrylic" | "tabbed".
+# Window backdrop (Windows 11 22H2+): "auto" | "none" | "mica" | "acrylic" | "tabbed".
 # backdrop = "mica"
 
 [decor.border]
-# "dwm" — колір системної рамки; "overlay" — власна рамка з градієнтом.
-# Не задано — як у темі (секція [border] теми), а там теж ні — "dwm".
+# "dwm": color the DWM border; "overlay": Tessel's own overlay border with a gradient.
+# Not set: taken from the theme (its [border] section), and if the theme has none either, "dwm".
 # mode = "overlay"
 # width = 2
 # radius = 8
@@ -180,78 +181,78 @@ master_side = "left"
 # rotate_period = 6
 
 [decor.animations]
-# Криві cubic-bezier: назва = [x1, y1, x2, y2]. Вбудовані: default, linear, ease, ease-in, ease-out, ease-in-out.
+# cubic-bezier curves: name = [x1, y1, x2, y2]. Built-in: default, linear, ease, ease-in, ease-out, ease-in-out.
 curves = { smooth = [0.05, 0.9, 0.1, 1.05] }
-# Переміщення тайлів; ms не задано — [effects] animation_ms.
+# Tile movement; without ms, [effects] animation_ms is used.
 move = { curve = "default" }
-# Поява вікна: "none" | "fade" | "pop".
+# Window appearance: "none" | "fade" | "pop".
 open = { style = "none", ms = 160 }
-# Перемикання воркспейсу: "none" | "fade" | "slide" | "slidevert".
+# Workspace switch: "none" | "fade" | "slide" | "slidevert".
 workspace = { style = "none", ms = 220, distance = 0.2 }
 
 [launcher]
-# Вкладка, з якої відкривається лаунчер: "apps", "folders", "start" або name власної вкладки.
+# The tab the launcher opens on: "apps", "folders", "start" or the name of a custom tab.
 default_tab = "apps"
-# Порядок і набір вкладок (Ctrl+Tab / Ctrl+1…9). Порожньо — apps, folders, start і всі власні.
+# Tab order and set (Ctrl+Tab / Ctrl+1…9). Empty: apps, folders, start and all custom tabs.
 tabs = []
-# Скільки результатів показувати щонайбільше.
+# Maximum number of results to show.
 max_results = 60
-# Пошук в інтернеті: {q} — запит; web_name — підпис під рядком.
+# Web search: {q} is the query; web_name is the label under the entry.
 web_search = "https://www.google.com/search?q={q}"
 web_name = "Google"
 
 [launcher.sources]
-# Що шукати у вкладці «Програми».
-apps = true      # програми з меню «Пуск»
-windows = true   # відкриті вікна
-calc = true      # калькулятор без «=» (з «=» працює завжди)
-web = true       # останній рядок «Шукати в інтернеті: …»
-entries = true   # власні записи [[launcher.entry]]
+# What to search in the "Apps" tab.
+apps = true      # apps from the Start menu
+windows = true   # open windows
+calc = true      # calculator without "=" (with "=" it always works)
+web = true       # the last "Search the web: …" entry
+entries = true   # custom entries [[launcher.entry]]
 
 [launcher.builtin_prefixes]
-# Вбудовані префікси; порожній рядок — вимкнути.
-run = ">"       # > команда
-web = "?"       # ? пошук в інтернеті
-folders = "/"   # / одразу до пошуку папок
-calc = "="      # = вираз
+# Built-in prefixes; an empty string disables one.
+run = ">"       # > command
+web = "?"       # ? web search
+folders = "/"   # / jump straight to folder search
+calc = "="      # = expression
 
-# Дії на Enter / Ctrl+Enter / Shift+Enter / Ctrl+Shift+Enter за видом елемента:
+# Actions for Enter / Ctrl+Enter / Shift+Enter / Ctrl+Shift+Enter by item kind:
 # app, window, calc, run, web, folder, file, entry, script.
-# Дії: "open", "admin", "copy", "terminal", "reveal", "none", "exec:команда {path}".
+# Actions: "open", "admin", "copy", "terminal", "reveal", "none", "exec:command {path}".
 # [launcher.actions.folder]
 # ctrl_enter = "exec:code \"{path}\""
 
 [launcher.folders]
-# Не показувати в пошуку папок: імена ("node_modules", "*.tmp") або шляхи ("D:\\Games").
+# Hide from folder search: names ("node_modules", "*.tmp") or paths ("D:\\Games").
 exclude = []
-# Індексувати лише ці диски (["C", "D"]); порожньо — усі NTFS. Зміна — після перезапуску Tessel.
+# Index only these drives (["C", "D"]); empty means all NTFS drives. Takes effect after restarting Tessel.
 drives = []
 
-# Власний запис: name, exec (команда / шлях / URL), args, icon (шлях або гліф), keywords,
-# admin, tab (вкладка; порожньо — «Програми»), sub (підпис).
+# Custom entry: name, exec (command / path / URL), args, icon (path or glyph), keywords,
+# admin, tab (the tab; empty means "Apps"), sub (subtitle).
 # [[launcher.entry]]
-# name = "Конфіг Tessel"
+# name = "Tessel config"
 # exec = "%APPDATA%\\tessel\\config.toml"
-# keywords = ["settings", "налаштування"]
+# keywords = ["settings", "config"]
 
-# Власний префікс: key і рівно одне з url / exec / tab.
+# Custom prefix: key and exactly one of url / exec / tab.
 # [[launcher.prefix]]
 # key = "yt"
 # title = "YouTube"
 # url = "https://www.youtube.com/results?search_query={q}"
 
-# Власна вкладка: теки (dirs), записи (entries) або скрипт (script).
+# Custom tab: folders (dirs), entries or a script.
 # [[launcher.tab]]
-# name = "Проєкти"
+# name = "Projects"
 # icon = "\uE8B7"
 # dirs = ["D:\\Projects"]
 # depth = 1
 
-# Хуки: команди на події ядра (рядок або список). Виконуються через cmd /c без вікна консолі,
-# від імені звичайного користувача, у теці конфігу. Змінні: TESSEL_EVENT, TESSEL_WS, TESSEL_MONITOR,
-# TESSEL_HWND, TESSEL_EXE, TESSEL_TITLE, TESSEL_STATE (on/off). Довідка: docs/customization/scripting.md.
+# Hooks: commands run on core events (a string or a list). They run via cmd /c without a console window,
+# as the regular user, in the config folder. Variables: TESSEL_EVENT, TESSEL_WS, TESSEL_MONITOR,
+# TESSEL_HWND, TESSEL_EXE, TESSEL_TITLE, TESSEL_STATE (on/off). Reference: docs/customization/scripting.md.
 [hooks]
-# Один раз при старті ядра.
+# Once, when the core starts.
 exec_once = []
 # on_workspace = "powershell -NoProfile -ExecutionPolicy Bypass -File hooks\\workspace.ps1"
 # on_focus = []
@@ -261,37 +262,37 @@ exec_once = []
 # on_game = []
 # on_pause = []
 # on_submap = []
-# Фокус має «заспокоїтись» стільки мс, перш ніж запуститься on_focus.
+# Focus must "settle" for this many ms before on_focus runs.
 focus_debounce_ms = 150
-# Хук, що працює довше (с), завершується; 0 — без обмеження.
+# A hook running longer than this (s) is terminated; 0 means no limit.
 timeout_s = 60
 
-# Точкові зміни вигляду поверх теми: [style.<секція>] — ті самі ключі, що й у секціях теми
-# (bar, launcher, osd, dock, border, decor). Довідник: docs\customization\theme.md
+# Targeted style overrides on top of the theme: [style.<section>] takes the same keys as the theme sections
+# (bar, launcher, osd, dock, border, decor). Reference: docs\customization\theme.md
 # [style.osd]
 # position = "top"
 # [style.launcher]
 # width = 760
 # rows = 10
 
-# Закріпити воркспейс за монітором (як `workspace 6 output HDMI-1` в i3).
-# Монітор: "primary" (головний), номер "1", "2"… (головний = 1, інші зліва направо)
-# або частина імені пристрою, наприклад "DISPLAY2" (див. list.cmd).
+# Pin a workspace to a monitor (like `workspace 6 output HDMI-1` in i3).
+# Monitor: "primary", a number "1", "2"… (primary = 1, the rest left to right)
+# or part of the device name, e.g. "DISPLAY2" (see list.cmd).
 [workspaces]
 # "6" = "2"
 # "7" = "2"
 
-# Правила: match_exe / match_class / match_title — підрядок без урахування регістру
-# або регулярний вираз із префіксом "re:" (наприклад match_title = "re:^Picture-in-Picture$").
-# action: "tile" | "float" | "ignore"; workspace, monitor — куди відправити.
-# Ще: size = "800x600", position = "center" | "x,y" (для плаваючих), opacity_active, opacity_inactive,
+# Rules: match_exe / match_class / match_title is a case-insensitive substring
+# or a regular expression with the "re:" prefix (e.g. match_title = "re:^Picture-in-Picture$").
+# action: "tile" | "float" | "ignore"; workspace, monitor: where to send the window.
+# Also: size = "800x600", position = "center" | "x,y" (for floating windows), opacity_active, opacity_inactive,
 # no_anim, no_border, no_opacity, fullscreen, decor = { corners = "square", backdrop = "mica" }.
 [[rules]]
 match_exe = "Taskmgr.exe"
 action = "float"
 
 [[rules]]
-match_class = "#32770"        # стандартні діалоги Windows
+match_class = "#32770"        # standard Windows dialogs
 action = "float"
 
 [[rules]]
@@ -306,8 +307,8 @@ action = "ignore"
 match_title = "Picture-in-Picture"
 action = "float"
 
-# Клавіші: модифікатор — лише ЛІВИЙ Alt. Працюють у будь-якій розкладці (скан-коди).
-# Alt+стрілки не чіпаємо: у браузерах це «назад/вперед».
+# Keys: the modifier is the LEFT Alt only. They work in any keyboard layout (scan codes).
+# Alt+arrows are left alone: in browsers they mean back/forward.
 [keys]
 "alt+h" = "focus left"
 "alt+j" = "focus down"
@@ -356,9 +357,9 @@ action = "float"
 "alt+shift+space" = "toggle-float"
 "alt+q" = "close"
 "alt+shift+q" = "close"
-# Alt+Enter не чіпаємо: у Excel це новий рядок у клітинці.
+# Alt+Enter is left alone: in Excel it inserts a new line inside a cell.
 "alt+space" = "launcher"
-# Scratchpad (special workspace у Hyprland): сховане «відро» вікон поверх усього.
+# Scratchpad (the special workspace in Hyprland): a hidden "bucket" of windows on top of everything.
 "alt+s" = "scratchpad"
 "alt+shift+s" = "move-to-scratchpad"
 "alt+shift+enter" = "exec wt.exe"
@@ -366,7 +367,7 @@ action = "float"
 "alt+m" = "layout toggle"
 "alt+ctrl+m" = "master-count +1"
 "alt+ctrl+shift+m" = "master-count -1"
-# Режим зміни розміру (submap, як у Hyprland): Alt+R, далі h/j/k/l без Alt, Esc або Enter — вийти.
+# Resize mode (a submap, like in Hyprland): Alt+R, then h/j/k/l without Alt; Esc or Enter exits.
 "alt+r" = "submap resize"
 
 "alt+shift+r" = "reload"

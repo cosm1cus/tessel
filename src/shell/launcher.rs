@@ -1,13 +1,13 @@
-//! Лаунчер (Alt+Space), як rofi/wofi. Вкладки (Ctrl+Tab, Ctrl+1…9 або клік):
-//! - «Програми»: програми, відкриті вікна, власні записи, калькулятор, «> команда»,
-//!   «? пошук в інтернеті», власні префікси («yt котики»);
-//! - «Папки»: папки всіх NTFS-дисків (індекс у ядрі, src/folders.rs); «/» на початку — сюди;
-//! - «Start»: закріплені в меню «Пуск» сіткою і всі програми за абеткою;
-//! - власні вкладки з `[[launcher.tab]]`: вміст тек, записи або скрипт (script mode з rofi).
+//! The launcher (Alt+Space), like rofi/wofi. Tabs (Ctrl+Tab, Ctrl+1…9 or a click):
+//! - "Apps": apps, open windows, custom entries, calculator, "> command",
+//!   "? web search", custom prefixes ("yt cats");
+//! - "Folders": folders on all NTFS drives (indexed in the core, src/folders.rs); a leading "/" jumps here;
+//! - "Start": the Start menu's pinned apps as a grid, then all apps alphabetically;
+//! - custom tabs from `[[launcher.tab]]`: folder contents, entries or a script (rofi's script mode).
 //!
-//! Поведінка — `[launcher]` у config.toml (src/shell/launcher_cfg.rs), вигляд — стиль теми
-//! `[style.launcher]` (launcher/style.rs). Клавіші: ↑↓ / Ctrl+J/K / Tab — вибір,
-//! Enter (з Ctrl / Shift) — дія, Esc — закрити.
+//! Behaviour: `[launcher]` in config.toml (src/shell/launcher_cfg.rs); look: the theme style
+//! `[style.launcher]` (launcher/style.rs). Keys: ↑↓ / Ctrl+J/K / Tab select,
+//! Enter (with Ctrl / Shift) runs an action, Esc closes.
 
 mod sources;
 pub mod style;
@@ -36,18 +36,18 @@ use crate::monitors::{self, MonitorInfo};
 use crate::win;
 use style::{Chrome, LauncherStyle, Look, RowView};
 
-/// Декодування виводу (UTF-8 або кодова сторінка) — і для tessel-dmenu.
+/// Output decoding (UTF-8 or a code page), also used by tessel-dmenu.
 pub(crate) use sources::decode_cp;
 
 const T_CARET: usize = 7;
 const T_FADE: usize = 8;
-// вкладка Start: заголовки розділів і літер
+// Start tab: section and letter headers
 const SHEAD: f32 = 30.0;
 const LETTER: f32 = 26.0;
-/// Вміст тек перечитується, якщо старший за це (с).
+/// Folder contents are re-read if older than this (s).
 const DIRS_TTL: u64 = 30;
 
-/// Що показує вкладка.
+/// What a tab shows.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum TabKind {
     Apps,
@@ -67,14 +67,14 @@ struct Tab {
     footer: String,
 }
 
-/// Вкладки за конфігом: вбудовані (з можливими перевизначеннями) і власні.
+/// Tabs from the config: built-in ones (possibly overridden) and custom ones.
 fn build_tabs(cfg: &LauncherCfg) -> Vec<Tab> {
     let mut out = vec![];
     for id in cfg.tab_order() {
         let tc = cfg.tab_cfg(&id);
         let (title, glyph, kind) = match id.as_str() {
-            lcfg::APPS => ("Програми".to_string(), "\u{E71D}", TabKind::Apps),
-            lcfg::FOLDERS => ("Папки".to_string(), "\u{E8B7}", TabKind::Folders),
+            lcfg::APPS => ("Apps".to_string(), "\u{E71D}", TabKind::Apps),
+            lcfg::FOLDERS => ("Folders".to_string(), "\u{E8B7}", TabKind::Folders),
             lcfg::START => ("Start".to_string(), "\u{E80F}", TabKind::Start),
             _ => {
                 let Some(t) = tc else { continue };
@@ -107,13 +107,13 @@ enum Kind {
     Window(isize),
     Calc(String),
     Run(String),
-    /// Готовий URL.
+    /// A ready URL.
     Web(String),
     Folder(String),
     Pin(Pin),
     Entry(Box<EntryCfg>),
     File(String),
-    /// Рядок скрипту: дані для повторного запуску або власна команда.
+    /// A script row: data for the re-run or its own command.
     Script {
         data: String,
         exec: String,
@@ -121,7 +121,7 @@ enum Kind {
 }
 
 impl Kind {
-    /// Вид для `[launcher.actions.<вид>]`.
+    /// Kind for `[launcher.actions.<kind>]`.
     fn name(&self) -> &'static str {
         match self {
             Kind::App(_) | Kind::Pin(_) => "app",
@@ -136,7 +136,7 @@ impl Kind {
         }
     }
 
-    /// Ключ в історії запусків.
+    /// Key in the launch history.
     fn history_key(&self) -> Option<String> {
         match self {
             Kind::App(a) => Some(a.id.clone()),
@@ -154,7 +154,7 @@ struct Item {
     title: String,
     sub: String,
     kind: Kind,
-    /// Власна іконка: шлях або гліф.
+    /// Custom icon: a path or a glyph.
     icon: String,
 }
 
@@ -168,7 +168,7 @@ impl Item {
         Item { title: e.name.trim().to_string(), sub, icon: e.icon.trim().to_string(), kind: Kind::Entry(Box::new(e.clone())) }
     }
 
-    /// Оцінка збігу з запитом: назва, для записів — ще й ключові слова.
+    /// Match score against the query: the name, plus keywords for entries.
     fn score(&self, q: &str) -> Option<i32> {
         let mut best = fuzzy::score(q, &self.title);
         if let Kind::Entry(e) = &self.kind {
@@ -180,7 +180,7 @@ impl Item {
     }
 }
 
-/// Місце елемента у вкладці Start (логічні px, відносно верху прокручуваної області).
+/// Item position in the Start tab (logical px, relative to the top of the scrollable area).
 #[derive(Clone, Copy, Debug)]
 struct Slot {
     x: f32,
@@ -191,16 +191,16 @@ struct Slot {
 
 type Vis = (usize, Item, Option<IWICBitmapSource>, RectF);
 
-/// Кеш власної вкладки.
+/// Cache of a custom tab.
 #[derive(Default)]
 struct TabData {
     items: Vec<Item>,
     loaded: Option<Instant>,
-    /// Номер останнього фонового запиту (старі відповіді ігноруються).
+    /// Number of the latest background request (older replies are ignored).
     ticket: u64,
     pending: bool,
     error: String,
-    /// Скрипт: попередні рівні (Backspace у порожньому рядку — назад).
+    /// Script: previous levels (Backspace on an empty line goes back).
     stack: Vec<Vec<Item>>,
 }
 
@@ -212,9 +212,9 @@ pub struct Launcher {
     tabs: Vec<Tab>,
     tab: usize,
     query: String,
-    /// Курсор і виділення в рядку вводу.
+    /// Caret and selection in the input line.
     edit: Edit,
-    /// Текст, який бачив редактор: інша зміна запиту (очищення, префікс) — курсор у кінець.
+    /// Text the editor last saw: any other query change (clearing, a prefix) moves the caret to the end.
     edit_seen: String,
     pending_surrogate: Option<u16>,
     sel: usize,
@@ -228,22 +228,22 @@ pub struct Launcher {
     hits: Vec<(RectF, usize)>,
     tab_hits: Vec<(RectF, usize)>,
     prev_fg: isize,
-    /// Плавна поява: 0…255.
+    /// Fade-in: 0…255.
     alpha: u8,
-    /// Номер останнього запиту папок (відповіді на старі ігноруємо).
+    /// Number of the latest folder query (replies to older ones are ignored).
     folder_id: u64,
-    /// «індексую диски…» тощо від ядра.
+    /// "indexing drives…" and similar from the core.
     status: String,
-    /// Start: скільки перших елементів — закріплені, їхні місця, заголовки, прокрутка.
+    /// Start: how many leading items are pinned, their positions, headers, scrolling.
     npins: usize,
     slots: Vec<Slot>,
     headers: Vec<(f32, f32, String)>,
     scroll: f32,
     content_h: f32,
-    /// Власні вкладки за id.
+    /// Custom tabs by id.
     data: HashMap<String, TabData>,
     ticket: u64,
-    /// Картинки-іконки власних записів (png тощо).
+    /// Image icons of custom entries (png etc.).
     images: HashMap<(String, i32), Option<IWICBitmapSource>>,
 }
 
@@ -254,7 +254,7 @@ unsafe extern "system" fn launcher_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
     unsafe { DefWindowProcW(h, m, wp, lp) }
 }
 
-/// «D:\a\b» → («b», «D:\a»).
+/// `D:\a\b` → (`b`, `D:\a`).
 fn last_component(p: &str) -> (String, String) {
     let t = p.trim_end_matches('\\');
     match t.rfind('\\') {
@@ -270,7 +270,7 @@ fn letter_of(name: &str) -> String {
     }
 }
 
-/// Відсортувати за збігом з запитом і історією (без запиту — за історією або як є).
+/// Sort by query match and history (without a query: by history, or as is).
 fn rank(q: &str, items: Vec<Item>, hist: &History, keep_order: bool) -> Vec<Item> {
     let mut out: Vec<(i32, usize, Item)> = vec![];
     for (i, it) in items.into_iter().enumerate() {
@@ -283,7 +283,7 @@ fn rank(q: &str, items: Vec<Item>, hist: &History, keep_order: bool) -> Vec<Item
     out.into_iter().map(|(_, _, i)| i).collect()
 }
 
-/// Запустити власний запис.
+/// Run a custom entry.
 fn run_entry(e: &EntryCfg, admin: bool) {
     let exec = lcfg::expand(&e.exec);
     if !e.args.trim().is_empty() {
@@ -297,7 +297,7 @@ fn run_entry(e: &EntryCfg, admin: bool) {
 
 impl Launcher {
     pub fn new() -> Option<Launcher> {
-        let hwnd = gfx::create_layered(w!("TesselLauncher"), "Tessel — лаунчер", Some(launcher_proc), true, false)?;
+        let hwnd = gfx::create_layered(w!("TesselLauncher"), "Tessel — launcher", Some(launcher_proc), true, false)?;
         apps::refresh(|| {});
         startmenu::refresh(|| {});
         let cfg = lcfg::current();
@@ -373,7 +373,7 @@ impl Launcher {
         let Some(mon) = mon else { return };
         self.s = mon.dpi as f32 / 96.0;
         self.mon = Some(mon);
-        // конфіг перечитується лише якщо файл змінився
+        // the config is re-read only if the file changed
         let cfg = lcfg::current();
         if !Arc::ptr_eq(&cfg, &self.cfg) {
             self.cfg = cfg;
@@ -406,13 +406,13 @@ impl Launcher {
         win::focus(win::val(self.hwnd));
     }
 
-    /// `restore` — повернути фокус вікну, яке було активне до лаунчера.
+    /// `restore`: give focus back to the window that was active before the launcher.
     pub fn hide(&mut self, restore: bool) {
         if !self.visible {
             return;
         }
         self.visible = false;
-        // відповіді скриптів, що ще працюють, уже нікому не потрібні
+        // replies from scripts that are still running are no longer needed
         let g = self.next_ticket();
         for d in self.data.values_mut().filter(|d| d.pending) {
             d.ticket = g;
@@ -428,7 +428,7 @@ impl Launcher {
         }
     }
 
-    /// Каталог програм, закріплені Start або джерело власної вкладки довантажились — перерахувати.
+    /// The app catalog, Start's pinned apps or a custom tab's source finished loading: recompute.
     pub fn catalog_ready(&mut self, g: &Gfx, icons: &mut Icons, st: &State) {
         let (changed, close) = self.apply_done();
         if close {
@@ -459,7 +459,7 @@ impl Launcher {
         }
     }
 
-    /// Забрати результати фонових джерел. (змінилась поточна вкладка, треба закрити лаунчер)
+    /// Collect results of background sources. Returns (current tab changed, launcher must close).
     fn apply_done(&mut self) -> (bool, bool) {
         let cur = self.tab_id();
         let (mut changed, mut close) = (false, false);
@@ -471,7 +471,7 @@ impl Launcher {
             td.pending = false;
             match d.result {
                 Ok(items) if items.is_empty() && d.close_on_empty => {
-                    // скрипт після вибору нічого не вивів — роботу зроблено
+                    // the script printed nothing after a selection: the job is done
                     td.stack.clear();
                     close |= d.tab == cur && self.visible;
                 }
@@ -487,7 +487,7 @@ impl Launcher {
         (changed, close)
     }
 
-    /// Відповідь ядра на пошук папок.
+    /// The core's reply to a folder search.
     pub fn folders_result(&mut self, g: &Gfx, icons: &mut Icons, st: &State, id: u64, hits: Vec<FolderHit>, status: String) {
         if !self.visible || self.kind() != TabKind::Folders || id != self.folder_id {
             return;
@@ -527,7 +527,7 @@ impl Launcher {
         self.set_tab((self.tab as isize + d).rem_euclid(n) as usize, st);
     }
 
-    /// Вхід у власну вкладку: перечитати теки (якщо застаріли) або запустити скрипт заново.
+    /// Entering a custom tab: re-read folders (if stale) or run the script again.
     fn enter_tab(&mut self) {
         let TabKind::Custom(src) = self.kind() else { return };
         let id = self.tab_id();
@@ -555,7 +555,7 @@ impl Launcher {
         }
     }
 
-    /// Вибрано рядок скрипту (або введено свій текст) — запустити скрипт знову.
+    /// A script row was selected (or custom text entered): run the script again.
     fn script_select(&mut self, sel: sources::Selection) {
         let id = self.tab_id();
         let Some(cfg) = self.cfg.tab_cfg(&id).cloned() else { return };
@@ -570,7 +570,7 @@ impl Launcher {
         sources::spawn_script(cfg, id, g, Some(sel), query);
     }
 
-    /// Скрипт: Backspace у порожньому рядку — на рівень вище.
+    /// Script: Backspace on an empty line goes one level up.
     fn script_back(&mut self) -> bool {
         if self.kind() != TabKind::Custom(TabSource::Script) {
             return false;
@@ -585,7 +585,7 @@ impl Launcher {
         true
     }
 
-    /// Префікс вкладки на початку запиту у «Програмах» («/» — папки, «p » — проєкти…).
+    /// A tab prefix at the start of the query in "Apps" ("/" for folders, "p " for projects…).
     fn try_tab_prefix(&mut self, st: &State) -> bool {
         if self.kind() != TabKind::Apps {
             return false;
@@ -646,8 +646,8 @@ impl Launcher {
         if let Some((p, k, rest)) = custom {
             if !rest.is_empty() {
                 let (kind, sub) = match k {
-                    PrefixKind::Url(u) => (Kind::Web(lcfg::web_url(&u, &rest)), "пошук"),
-                    PrefixKind::Exec(c) => (Kind::Run(lcfg::fill_query(&c, &rest)), "команда"),
+                    PrefixKind::Url(u) => (Kind::Web(lcfg::web_url(&u, &rest)), "search"),
+                    PrefixKind::Exec(c) => (Kind::Run(lcfg::fill_query(&c, &rest)), "command"),
                     PrefixKind::Tab(_) => unreachable!(),
                 };
                 let mut it = Item::new(format!("{}: {rest}", p.title()), sub, kind);
@@ -656,24 +656,24 @@ impl Launcher {
             }
         } else if let Some(cmd) = lcfg::strip_key(&q, &bp.run) {
             if !cmd.is_empty() {
-                out.push((1000, Item::new(format!("Виконати: {cmd}"), "команда", Kind::Run(cmd.into()))));
+                out.push((1000, Item::new(format!("Run: {cmd}"), "command", Kind::Run(cmd.into()))));
             }
         } else if let Some(text) = lcfg::strip_key(&q, &bp.web) {
             if !text.is_empty() {
-                out.push((1000, Item::new(format!("Шукати: {text}"), cfg.web_name.clone(), Kind::Web(lcfg::web_url(&cfg.web_search, text)))));
+                out.push((1000, Item::new(format!("Search: {text}"), cfg.web_name.clone(), Kind::Web(lcfg::web_url(&cfg.web_search, text)))));
             }
         } else {
             let calc_q = lcfg::strip_key(&q, &bp.calc).or(src.calc.then_some(q.as_str()));
             if let Some(v) = calc_q.and_then(fuzzy::calc) {
                 let r = fuzzy::fmt_num(v);
-                out.push((2000, Item::new(format!("= {r}"), "Enter — копіювати результат", Kind::Calc(r))));
+                out.push((2000, Item::new(format!("= {r}"), "Enter copies the result", Kind::Calc(r))));
             }
             if src.apps {
                 for a in apps::list() {
                     if let Some(sc) = fuzzy::score(&q, &a.name) {
                         let b = hist.bonus(&a.id);
                         let sc = if q.is_empty() { b * 10 } else { sc + b };
-                        out.push((sc, Item::new(a.name.clone(), "програма", Kind::App(a))));
+                        out.push((sc, Item::new(a.name.clone(), "app", Kind::App(a))));
                     }
                 }
             }
@@ -696,7 +696,7 @@ impl Launcher {
                             }
                             let sc = fuzzy::score(&q, &title).max(fuzzy::score(&q, &w.exe));
                             if let Some(sc) = sc {
-                                let sub = format!("вікно · воркспейс {} · {}", ws.n, w.exe.trim_end_matches(".exe"));
+                                let sub = format!("window · workspace {} · {}", ws.n, w.exe.trim_end_matches(".exe"));
                                 out.push((sc + 5, Item::new(title, sub, Kind::Window(w.hwnd))));
                             }
                         }
@@ -704,11 +704,11 @@ impl Launcher {
                 }
                 if src.web {
                     let url = lcfg::web_url(&cfg.web_search, &q);
-                    out.push((-10_000, Item::new(format!("Шукати в інтернеті: {q}"), cfg.web_name.clone(), Kind::Web(url))));
+                    out.push((-10_000, Item::new(format!("Search the web: {q}"), cfg.web_name.clone(), Kind::Web(url))));
                 }
             }
         }
-        // стабільне сортування: за оцінкою, при рівності — за назвою
+        // stable sort: by score, ties by name
         out.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.title.to_lowercase().cmp(&b.1.title.to_lowercase())));
         out.truncate(cfg.max_results.max(1));
         out.into_iter().map(|(_, i)| i).collect()
@@ -717,12 +717,12 @@ impl Launcher {
     fn folder_items(&mut self) {
         let q = self.query.trim().to_string();
         if !q.is_empty() {
-            // результати прийдуть від ядра (folders_result); поки лишаються попередні
+            // results will come from the core (folders_result); keep the previous ones until then
             self.folder_id += 1;
             super::send(&Request::FindFolders { id: self.folder_id, query: q });
             return;
         }
-        // без запиту: нещодавно відкриті й основні папки
+        // no query: recently opened and the main folders
         let hist = self.history.lock().unwrap().clone();
         let mut recent: Vec<(i32, String)> = hist
             .runs
@@ -772,14 +772,14 @@ impl Launcher {
         all.sort_by_key(|a| a.name.to_lowercase());
         items.extend(all.into_iter().map(|a| Item::new(a.name.clone(), "", Kind::App(a))));
         self.items = items;
-        // розкладка: сітка закріплених, далі список за абеткою з літерами-заголовками
+        // layout: a grid of pinned apps, then an alphabetical list with letter headers
         let (width, cols, cell, srow) = (self.st.width, self.st.start_columns, self.st.start_cell_height, self.st.start_row_height);
         let cw = (width - 28.0) / cols as f32;
         let mut slots = vec![];
         let mut headers = vec![];
         let mut y = 0.0;
         if self.npins > 0 {
-            headers.push((y, SHEAD, "ЗАКРІПЛЕНІ".to_string()));
+            headers.push((y, SHEAD, "PINNED".to_string()));
             y += SHEAD;
             for i in 0..self.npins {
                 let (r, c) = (i / cols, i % cols);
@@ -787,7 +787,7 @@ impl Launcher {
             }
             y += self.npins.div_ceil(cols) as f32 * cell + 8.0;
         }
-        headers.push((y, SHEAD, "УСІ ПРОГРАМИ".to_string()));
+        headers.push((y, SHEAD, "ALL APPS".to_string()));
         y += SHEAD;
         let mut prev = String::new();
         for it in &self.items[self.npins..] {
@@ -805,7 +805,7 @@ impl Launcher {
         self.content_h = y + 8.0;
     }
 
-    /// Шлях / текст елемента для «copy», «exec:…» тощо.
+    /// The item's path / text for "copy", "exec:…" etc.
     fn path_of(it: &Item) -> String {
         match &it.kind {
             Kind::App(a) => a.target(),
@@ -817,7 +817,7 @@ impl Launcher {
         }
     }
 
-    /// Тека, у якій відкрити термінал / яку показати.
+    /// The folder to open a terminal in / to reveal.
     fn dir_of(it: &Item) -> Option<String> {
         let p = match &it.kind {
             Kind::Folder(p) => return Some(p.clone()),
@@ -835,7 +835,7 @@ impl Launcher {
         }
     }
 
-    /// Відкрити / запустити елемент (дія «open» і запасна для інших).
+    /// Open / run the item (the "open" action and the fallback for others).
     fn open(&mut self, it: &Item, admin: bool) {
         match &it.kind {
             Kind::App(a) => {
@@ -883,7 +883,7 @@ impl Launcher {
 
     fn activate(&mut self, idx: usize, ctrl: bool, shift: bool) {
         let Some(it) = self.items.get(idx).cloned() else {
-            // скрипт без збігів: Enter надсилає введений текст (як rofi)
+            // script with no matches: Enter sends the typed text (like rofi)
             if self.kind() == TabKind::Custom(TabSource::Script) && !self.query.trim().is_empty() {
                 let text = self.query.trim().to_string();
                 self.script_select(sources::Selection { text, data: String::new(), retv: 2 });
@@ -911,7 +911,7 @@ impl Launcher {
             Action::Terminal => match Self::dir_of(&it) {
                 Some(dir) => {
                     self.hide(false);
-                    // корінь «D:\» у лапках зіпсував би закривну лапку — «D:\.»
+                    // a quoted root `D:\` would escape the closing quote, so use `D:\.`
                     let dir = if dir.ends_with('\\') { format!("{dir}.") } else { dir };
                     super::run_file("wt.exe", &format!("-d \"{dir}\""), false);
                 }
@@ -952,7 +952,7 @@ impl Launcher {
         if self.kind() == TabKind::Start {
             let Some(sl) = self.slots.get(self.sel).copied() else { return };
             let body = self.st.start_height;
-            // заголовок над першим елементом розділу теж має бути видно
+            // the header above a section's first item must be visible too
             let top = if self.sel == 0 || self.sel == self.npins { sl.y - SHEAD - LETTER } else { sl.y - 4.0 };
             if top < self.scroll {
                 self.scroll = top.max(0.0);
@@ -974,7 +974,7 @@ impl Launcher {
         self.scroll = self.scroll.clamp(0.0, (self.content_h - self.st.start_height).max(0.0));
     }
 
-    /// Стрілки у вкладці Start: у сітці — по рядках і стовпцях, у списку — по одному.
+    /// Arrow keys in the Start tab: by rows and columns in the grid, one by one in the list.
     fn start_nav(&mut self, vk: VIRTUAL_KEY) {
         let (n, np, cols) = (self.items.len(), self.npins, self.st.start_columns);
         if n == 0 {
@@ -992,7 +992,7 @@ impl Launcher {
                 }
             }
             VK_UP if s < np => s.checked_sub(cols).unwrap_or(s),
-            // з першої програми списку — на початок останнього рядка сітки
+            // from the list's first app to the start of the grid's last row
             VK_UP if s == np && np > 0 => (np - 1) / cols * cols,
             VK_DOWN => (s + 1).min(n - 1),
             VK_UP => s.saturating_sub(1),
@@ -1001,7 +1001,7 @@ impl Launcher {
         self.follow_sel();
     }
 
-    /// Друк у вкладці Start — пошук програм (якщо вкладка «Програми» є).
+    /// Typing in the Start tab searches apps (if the "Apps" tab exists).
     fn leave_start(&mut self) -> bool {
         match self.tab_index(lcfg::APPS) {
             Some(i) => {
@@ -1012,7 +1012,7 @@ impl Launcher {
         }
     }
 
-    /// Запит змінили не з клавіатури (очищення, префікс, вкладка) — курсор у кінець.
+    /// The query changed not from the keyboard (clearing, a prefix, a tab switch): caret to the end.
     fn sync_edit(&mut self) {
         if self.query != self.edit_seen {
             self.edit.reset(&self.query);
@@ -1040,7 +1040,7 @@ impl Launcher {
                     }
                     VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN if start => self.start_nav(vk),
                     VK_V if ctrl && start => {
-                        // вставка у вкладці Start — це пошук програм
+                        // pasting in the Start tab searches apps
                         if let Some(t) = get_clipboard() {
                             if !self.leave_start() {
                                 return Some(LRESULT(0));
@@ -1087,7 +1087,7 @@ impl Launcher {
             }
             WM_CHAR => {
                 let c = wp.0 as u16;
-                // Tab, Enter і Ctrl+літери символами запиту не є
+                // Tab, Enter and Ctrl+letters are not query characters
                 if c < 0x20 && c != 0x08 {
                     return Some(LRESULT(0));
                 }
@@ -1095,7 +1095,7 @@ impl Launcher {
                     if c == 0x08 || c == 0x7f {
                         return Some(LRESULT(0));
                     }
-                    // друк у вкладці Start — це пошук програм
+                    // typing in the Start tab searches apps
                     if !self.leave_start() {
                         return Some(LRESULT(0));
                     }
@@ -1106,7 +1106,7 @@ impl Launcher {
                     0x08 => {
                         self.edit.backspace(&mut self.query, false);
                     }
-                    // Ctrl+Backspace — стерти слово
+                    // Ctrl+Backspace deletes a word
                     0x7f => {
                         self.edit.backspace(&mut self.query, true);
                     }
@@ -1126,7 +1126,7 @@ impl Launcher {
                     }
                 }
                 self.edit_seen = self.query.clone();
-                // «/» — одразу до пошуку папок, «p » — до вкладки з префіксом
+                // "/" jumps straight to folder search, "p " to the tab with that prefix
                 if !self.try_tab_prefix(st) {
                     self.update_items(st);
                 }
@@ -1186,7 +1186,7 @@ impl Launcher {
         }
     }
 
-    /// Іконка з власного опису (шлях до exe / ico / png…), з кешем.
+    /// Icon from a custom spec (path to an exe / ico / png…), cached.
     fn custom_icon(&mut self, g: &Gfx, icons: &mut Icons, spec: &str, size: i32) -> Option<IWICBitmapSource> {
         let path = lcfg::expand(spec);
         if style::is_image(&path) {
@@ -1201,7 +1201,7 @@ impl Launcher {
         icons.for_path(g, &path, size)
     }
 
-    /// Іконка елемента списку.
+    /// Icon of a list item.
     fn icon_for(&mut self, g: &Gfx, icons: &mut Icons, it: &Item, size: i32) -> Option<IWICBitmapSource> {
         if !it.icon.is_empty() {
             return if lcfg::path_like(&it.icon) { self.custom_icon(g, icons, &it.icon, size) } else { None };
@@ -1223,7 +1223,7 @@ impl Launcher {
         }
     }
 
-    /// Гліф, якщо іконки немає: (гліф, вид для кольору).
+    /// Glyph used when there is no icon: (glyph, kind for the color).
     fn glyph_for(it: &Item) -> (&str, &'static str) {
         let kind = it.kind.name();
         if !it.icon.is_empty() && !lcfg::path_like(&it.icon) {
@@ -1243,7 +1243,7 @@ impl Launcher {
         (g, kind)
     }
 
-    /// Видимі елементи з прямокутниками (фізичні px) та іконками.
+    /// Visible items with their rectangles (physical px) and icons.
     fn visible_items(&mut self, g: &Gfx, icons: &mut Icons, lk: &Look) -> Vec<Vis> {
         let s = self.s;
         let px = |v: f32| v * s;
@@ -1274,7 +1274,7 @@ impl Launcher {
         out
     }
 
-    /// Повідомлення про стан поточної вкладки (індексація, завантаження, помилка скрипту).
+    /// Status message of the current tab (indexing, loading, script error).
     fn status_text(&self) -> String {
         if let TabKind::Custom(_) = self.kind()
             && let Some(td) = self.data.get(&self.tab_id())
@@ -1283,7 +1283,7 @@ impl Launcher {
                 return td.error.clone();
             }
             if td.pending {
-                return "завантаження…".into();
+                return "loading…".into();
             }
             return String::new();
         }
@@ -1296,11 +1296,11 @@ impl Launcher {
             return t.placeholder.clone();
         }
         match t.kind {
-            TabKind::Apps => "програма, вікно, = вираз, > команда, ? пошук, / папки",
-            TabKind::Folders => "назва папки (можна кілька слів: tessel src)",
-            TabKind::Start => "почни друкувати — шукатиму програми",
-            TabKind::Custom(TabSource::Script) => "фільтр; Enter без збігів — надіслати свій текст",
-            TabKind::Custom(_) => "пошук",
+            TabKind::Apps => "app, window, = expression, > command, ? search, / folders",
+            TabKind::Folders => "folder name (several words work: tessel src)",
+            TabKind::Start => "start typing to search apps",
+            TabKind::Custom(TabSource::Script) => "filter; Enter with no matches sends your text",
+            TabKind::Custom(_) => "search",
         }
         .to_string()
     }
@@ -1311,12 +1311,12 @@ impl Launcher {
             return t.footer.clone();
         }
         match t.kind {
-            TabKind::Apps => "↑↓  вибір     ↵  запустити     Ctrl+Shift+↵  від адміністратора     Ctrl+Tab  вкладка     Esc",
-            TabKind::Folders => "↵  відкрити     Ctrl+↵  термінал тут     Shift+↵  копіювати шлях     Ctrl+Tab  вкладка     Esc",
-            TabKind::Start => "←→↑↓  вибір     ↵  запустити     друк — пошук     Ctrl+Tab  вкладка     Esc",
-            TabKind::Custom(TabSource::Dirs) => "↵  відкрити     Ctrl+↵  термінал / у Провіднику     Shift+↵  копіювати шлях     Ctrl+Tab  вкладка     Esc",
-            TabKind::Custom(TabSource::Script) => "↑↓  вибір     ↵  вибрати     Backspace  назад     Ctrl+Tab  вкладка     Esc",
-            TabKind::Custom(TabSource::Entries) => "↑↓  вибір     ↵  запустити     Ctrl+Tab  вкладка     Esc",
+            TabKind::Apps => "↑↓  select     ↵  run     Ctrl+Shift+↵  as admin     Ctrl+Tab  tab     Esc",
+            TabKind::Folders => "↵  open     Ctrl+↵  terminal here     Shift+↵  copy path     Ctrl+Tab  tab     Esc",
+            TabKind::Start => "←→↑↓  select     ↵  run     type to search     Ctrl+Tab  tab     Esc",
+            TabKind::Custom(TabSource::Dirs) => "↵  open     Ctrl+↵  terminal / in Explorer     Shift+↵  copy path     Ctrl+Tab  tab     Esc",
+            TabKind::Custom(TabSource::Script) => "↑↓  select     ↵  choose     Backspace  back     Ctrl+Tab  tab     Esc",
+            TabKind::Custom(TabSource::Entries) => "↑↓  select     ↵  run     Ctrl+Tab  tab     Esc",
         }
         .to_string()
     }
@@ -1337,7 +1337,7 @@ impl Launcher {
         if self.tabs.is_empty() {
             return;
         }
-        // стиль читається з теми щоразу — тоді зміна теми видна одразу
+        // the style is read from the theme every time, so a theme change shows up immediately
         let (st, th) = LauncherStyle::current();
         self.st = st;
         let lk = Look::new(&self.st, &th, self.s);
@@ -1398,9 +1398,9 @@ impl Launcher {
                 let msg = if !status.is_empty() {
                     status.as_str()
                 } else if start {
-                    "закріплені ще завантажуються…"
+                    "pinned apps are still loading…"
                 } else {
-                    "нічого не знайдено"
+                    "nothing found"
                 };
                 style::draw_empty(c, &lk, wf, msg);
             }
@@ -1444,7 +1444,7 @@ impl Launcher {
                     }
                     hits.push((*r, *i));
                 }
-                // смуга прокрутки
+                // scrollbar
                 if content_h > body {
                     let track = px(panel_h);
                     let thumb = (track * body / content_h).max(px(24.0));
@@ -1522,7 +1522,7 @@ mod tests {
         let t = build_tabs(&LauncherCfg::default());
         let ids: Vec<&str> = t.iter().map(|t| t.id.as_str()).collect();
         assert_eq!(ids, vec!["apps", "folders", "start"]);
-        assert_eq!((t[0].title.as_str(), t[0].glyph.as_str()), ("Програми", "\u{E71D}"));
+        assert_eq!((t[0].title.as_str(), t[0].glyph.as_str()), ("Apps", "\u{E71D}"));
         let cfg: LauncherCfg = toml::from_str(
             "tabs = [\"projects\", \"apps\"]\n[[tab]]\nname = \"Projects\"\ndirs = [\"C:\\\\\"]\n[[tab]]\nname = \"apps\"\ntitle = \"Apps\"\nicon = \"A\"",
         )

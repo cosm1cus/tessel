@@ -1,5 +1,5 @@
-//! Стан віконного менеджера. Живе в одному потоці; всі інші потоки лише шлють `Msg`.
-//! Обробник вичитує всю чергу, змінює модель, а розкладку робить один раз наприкінці.
+//! Window manager state. Lives on one thread; all other threads only send `Msg`.
+//! The handler drains the whole queue, updates the model, and lays out once at the end.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::Ordering;
@@ -16,7 +16,7 @@ use crate::msg::{self, Msg};
 use crate::hooks::{self, HookEvent};
 use crate::{anim, hook, ipc, launch, log, taskbar, win};
 
-/// Команди для скриптів (tessel-msg, підмапи): src/wm/script.rs.
+/// Commands for scripts (tessel-msg, submaps): src/wm/script.rs.
 mod script;
 
 pub const WORKSPACES: usize = 9;
@@ -27,7 +27,7 @@ pub struct Window {
     pub floating: bool,
     pub minimized: bool,
     pub exe: String,
-    /// Правило, що збіглося, коли вікно взяли під керування (оновлюється при перечитуванні конфігу).
+    /// The rule that matched when the window was taken under management (updated on config reload).
     pub rule: Option<Rule>,
 }
 
@@ -37,9 +37,9 @@ pub struct Workspace {
     pub floating: Vec<isize>,
     pub focus: Option<isize>,
     pub fullscreen: Option<isize>,
-    /// Розкладка, вибрана командою `layout` (інакше — з конфігу).
+    /// Layout chosen with the `layout` command (otherwise from the config).
     pub layout: Option<LayoutKind>,
-    /// Частка і кількість головних вікон, змінені командами (інакше — з конфігу).
+    /// Master fraction and count changed by commands (otherwise from the config).
     pub master_ratio: Option<f32>,
     pub master_count: Option<usize>,
 }
@@ -62,39 +62,39 @@ pub struct Wm {
     pub journal: Journal,
     our_pid: u32,
     elevated: bool,
-    /// Мінімальні розміри вікон, які не стискаються до своєї клітинки.
+    /// Minimum sizes of windows that do not shrink to their cell.
     mins: layout::Mins,
-    /// Куди ми поставили кожне тайлове вікно в останній розкладці.
+    /// Where we put each tiled window in the last layout.
     targets: HashMap<isize, Rect>,
     layout_gen: u64,
-    /// Скільки разів уже перевіряли «ще не готове» вікно.
+    /// How many times a "not ready yet" window has been checked.
     pending: HashMap<isize, u8>,
-    /// Монітор (ім'я пристрою) → воркспейс, щоб повернути той самий після перепідключення.
+    /// Monitor (device name) -> workspace, to bring the same one back after reconnecting.
     mon_memory: HashMap<String, usize>,
-    /// Воркспейс → монітор (ім'я пристрою), на якому він востаннє був показаний: там він і «живе».
+    /// Workspace -> monitor (device name) it was last shown on: that is where it "lives".
     home: Vec<Option<String>>,
-    /// Поки не минув цей час, не стрибаємо на воркспейс вікна, яке Windows сама активувала.
+    /// Until this time passes, do not jump to the workspace of a window Windows activated by itself.
     suppress_follow_until: Instant,
     last_rehook: Instant,
-    /// Справжнє вікно таскбару Провідника: TaskbarCreated розсилають і чужі (наш трей теж),
-    /// а перезапуск — лише коли це вікно змінилось.
+    /// The real Explorer taskbar window: TaskbarCreated is broadcast by others too (our tray as well),
+    /// so we restart only when this window has changed.
     explorer_tray: isize,
-    /// Процес оболонки (бар/док/лаунчер) — йому дозволяємо брати фокус.
+    /// Shell process (bar/dock/launcher): it is allowed to take focus.
     shell_pid: u32,
-    /// Останній розісланий оболонці стан.
+    /// Last state broadcast to the shell.
     last_state: Option<ipc::State>,
-    /// Вікна, яким ми пофарбували рамку DWM, і яким кольором.
+    /// Windows whose DWM border we colored, and with which color.
     borders: HashMap<isize, u32>,
-    /// Атрибути DWM (кути, заголовок, фон), які ми поставили вікнам.
+    /// DWM attributes (corners, title bar, backdrop) we set on windows.
     decor_on: HashMap<isize, dwm::Attrs>,
-    /// Scratchpad: вікна поза воркспейсами, сховані, поки не покличеш.
+    /// Scratchpad: windows outside workspaces, hidden until summoned.
     scratch: Vec<isize>,
     scratch_shown: bool,
-    /// Альфа, з якою зараз затемнене кожне вікно (оригінал — у журналі).
+    /// Alpha each window is currently dimmed to (the original is in the journal).
     alpha_now: HashMap<isize, u8>,
-    /// Вікна, чию прозорість зараз веде аніматор (поява, перемикання воркспейсу).
+    /// Windows whose transparency the animator is driving right now (appearing, workspace switch).
     ramping: BTreeSet<isize>,
-    /// Нові тайлові вікна, які ще треба показати анімацією появи.
+    /// New tiled windows that still need the appear animation.
     opening: HashSet<isize>,
     pub running: bool,
 }
@@ -145,7 +145,7 @@ impl Wm {
         }
         for m in &wm.mons {
             log::info(format!(
-                "монітор {} {:?} dpi {} → воркспейс {}",
+                "monitor {} {:?} dpi {} → workspace {}",
                 m.info.device,
                 m.info.rect,
                 m.info.dpi,
@@ -155,13 +155,13 @@ impl Wm {
         wm
     }
 
-    // ---------- запити ----------
+    // ---------- queries ----------
 
     fn ws_monitor(&self, ws: usize) -> Option<usize> {
         self.mons.iter().position(|m| m.ws == ws)
     }
 
-    /// Монітор `mon` показує воркспейс `ws`; відтепер `ws` «живе» на цьому моніторі.
+    /// Monitor `mon` shows workspace `ws`; from now on `ws` "lives" on this monitor.
     fn set_mon_ws(&mut self, mon: usize, ws: usize) {
         let changed = self.mons[mon].ws != ws;
         self.mons[mon].ws = ws;
@@ -171,13 +171,13 @@ impl Wm {
         self.home[ws] = Some(self.mons[mon].info.device.clone());
     }
 
-    /// Монітор, за яким воркспейс закріплений у конфігу (`[workspaces]`).
+    /// The monitor a workspace is pinned to in the config (`[workspaces]`).
     fn pinned_mon(&self, ws: usize) -> Option<usize> {
         self.cfg.pinned[ws].as_deref().and_then(|spec| resolve_monitor(&self.mons, spec))
     }
 
-    /// Де має з'явитися схований воркспейс: закріплений монітор, інакше — його монітор,
-    /// якщо в ньому є вікна. Порожній воркспейс ніде не живе (як в i3) — `None`.
+    /// Where a hidden workspace should appear: the pinned monitor, otherwise its own monitor
+    /// if it has windows. An empty workspace lives nowhere (as in i3): `None`.
     fn home_mon(&self, ws: usize) -> Option<usize> {
         self.pinned_mon(ws).or_else(|| {
             if self.ws_windows(ws).is_empty() {
@@ -207,8 +207,8 @@ impl Wm {
             .unwrap_or(0)
     }
 
-    /// Відступи (внутрішній, зовнішній) у фізичних px для воркспейсу `ws` на моніторі `mon`:
-    /// перевизначення для воркспейсу / монітора і smart_gaps (одне тайлове вікно — без відступів).
+    /// Gaps (inner, outer) in physical px for workspace `ws` on monitor `mon`:
+    /// per-workspace / per-monitor overrides and smart_gaps (a single tiled window gets no gaps).
     fn gaps(&self, mon: usize, ws: usize) -> (i32, i32) {
         let g = &self.cfg.gaps;
         if g.smart_gaps && self.ws[ws].tree.len() <= 1 {
@@ -223,12 +223,12 @@ impl Wm {
         (m.scale(inner), m.scale(outer))
     }
 
-    /// Розкладка воркспейсу: вибрана командою або з конфігу.
+    /// Workspace layout: chosen by command or from the config.
     fn ws_layout(&self, ws: usize) -> LayoutKind {
         self.ws[ws].layout.unwrap_or_else(|| self.cfg.layout.kind_for(ws))
     }
 
-    /// (частка, кількість) головних вікон розкладки master.
+    /// (fraction, count) of master windows in the master layout.
     fn master_params(&self, ws: usize) -> (f32, usize) {
         let s = &self.ws[ws];
         (
@@ -237,17 +237,17 @@ impl Wm {
         )
     }
 
-    /// Правило вікна (якщо є).
+    /// Window rule (if any).
     fn rule_of(&self, h: isize) -> Option<&Rule> {
         self.wins.get(&h).and_then(|w| w.rule.as_ref())
     }
 
-    /// Робоча область монітора для тайлів (з відступами і резервом під бар/док).
+    /// Monitor work area for tiles (with gaps and space reserved for the bar/dock).
     fn tile_area(&self, mon: usize) -> Rect {
         self.tile_area_ws(mon, self.mons[mon].ws)
     }
 
-    /// Те саме для воркспейсу `ws` на моніторі `mon` (його власні відступи, навіть якщо він схований).
+    /// Same for workspace `ws` on monitor `mon` (its own gaps, even if it is hidden).
     fn tile_area_ws(&self, mon: usize, ws: usize) -> Rect {
         let m = &self.mons[mon].info;
         let (_, o) = self.gaps(mon, ws);
@@ -260,14 +260,14 @@ impl Wm {
         let w = &self.ws[ws];
         let mut v = w.tree.leaves();
         v.extend(w.floating.iter().copied());
-        // мінімізовані тайлові вікна не в дереві, але теж належать воркспейсу
+        // minimized tiled windows are not in the tree, but still belong to the workspace
         let extra: Vec<isize> =
             self.wins.iter().filter(|(h, x)| x.ws == ws && x.minimized && !v.contains(h)).map(|(h, _)| *h).collect();
         v.extend(extra);
         v
     }
 
-    /// Активне кероване вікно: передній план, якщо він наш і видимий, інакше фокус воркспейсу.
+    /// Active managed window: the foreground one if it is ours and visible, otherwise the workspace focus.
     fn focused_window(&self) -> Option<isize> {
         let fg = win::foreground();
         if let Some(w) = self.wins.get(&fg)
@@ -278,7 +278,7 @@ impl Wm {
         self.ws[self.current_ws()].focus.filter(|h| self.wins.contains_key(h))
     }
 
-    // ---------- приховування ----------
+    // ---------- hiding ----------
 
     fn cloak(&mut self, hs: &[isize]) {
         if hs.is_empty() {
@@ -288,7 +288,7 @@ impl Wm {
         let mut failed = vec![];
         for &h in hs {
             if let Err(e) = self.cloaker.set(h, true) {
-                log::warn(format!("не вдалося сховати {h:#x}: {e}"));
+                log::warn(format!("failed to hide {h:#x}: {e}"));
                 failed.push(h);
             }
         }
@@ -303,18 +303,18 @@ impl Wm {
             if let Err(e) = self.cloaker.set(h, false)
                 && win::exists(h)
             {
-                log::warn(format!("не вдалося показати {h:#x}: {e}"));
+                log::warn(format!("failed to show {h:#x}: {e}"));
             }
         }
         self.journal.remove_cloaked(hs);
     }
 
-    // ---------- керування вікнами ----------
+    // ---------- window management ----------
 
-    /// Початкове сканування: беремо вже відкриті вікна на воркспейси їхніх моніторів.
+    /// Initial scan: put already open windows on the workspaces of their monitors.
     pub fn scan(&mut self) {
         let mut list = win::top_level_windows();
-        list.reverse(); // знизу вгору: найвище вікно додається останнім і стає фокусом
+        list.reverse(); // bottom to top: the topmost window is added last and gets focus
         for h in list {
             if self.wins.contains_key(&h) {
                 continue;
@@ -328,10 +328,10 @@ impl Wm {
         {
             self.focused_mon = m;
         }
-        log::info(format!("під керуванням {} вікон", self.wins.len()));
+        log::info(format!("managing {} windows", self.wins.len()));
     }
 
-    /// Спроба взяти вікно під керування. `ws_hint` — куди покласти (за замовчуванням поточний).
+    /// Try to take a window under management. `ws_hint` says where to put it (the current one by default).
     fn manage(&mut self, h: isize, ws_hint: Option<usize>, retry: bool) {
         if self.wins.contains_key(&h) || self.scratch.contains(&h) {
             return;
@@ -346,7 +346,7 @@ impl Wm {
                     let n = self.pending.entry(h).or_insert(0);
                     if *n < 4 {
                         *n += 1;
-                        let delay = 150u64 << *n; // 300, 600, 1200, 2400 мс
+                        let delay = 150u64 << *n; // 300, 600, 1200, 2400 ms
                         msg::send_later(Duration::from_millis(delay), Msg::Shown(h));
                     } else {
                         self.pending.remove(&h);
@@ -375,16 +375,16 @@ impl Wm {
             }
         }
         let minimized = win::minimized(h);
-        // `retry` — вікно щойно з'явилось (а не початкове сканування / повернення зі scratchpad):
-        // лише таким застосовуємо геометрію з правила, повний екран і анімацію появи
+        // `retry`: the window has just appeared (not the initial scan / return from the scratchpad):
+        // only such windows get the rule geometry, fullscreen and the appear animation
         let new = retry;
         log::debug(format!(
-            "керую {h:#x} [{}] «{}» {} → ws {}{}",
+            "managing {h:#x} [{}] \"{}\" {} → ws {}{}",
             info.exe,
             info.title,
             info.class,
             ws + 1,
-            if floating { " (плаваюче)" } else { "" }
+            if floating { " (floating)" } else { "" }
         ));
         hooks::emit(&self.cfg.hooks, HookEvent::Open { hwnd: h, exe: info.exe.clone(), title: info.title.clone() });
         self.wins.insert(h, Window { ws, floating, minimized, exe: info.exe, rule: rule.clone() });
@@ -404,7 +404,7 @@ impl Wm {
         let no_anim = rule.as_ref().is_some_and(|r| r.no_anim);
         if visible && !no_anim && self.cfg.decor.animations.open.style != OpenStyle::None {
             if !floating {
-                // тайлове — анімація стартує, коли розкладка дасть йому місце
+                // tiled: the animation starts when the layout gives it a place
                 self.opening.insert(h);
             } else if let Some(to) = geom.or_else(|| win::frame_rect(h))
                 && self.open_anim(h, to)
@@ -417,8 +417,8 @@ impl Wm {
         }
     }
 
-    /// Розмір і позиція плаваючого вікна з правила (`size`, `position`) на моніторі воркспейсу.
-    /// Розмір без позиції — по центру; позиція без розміру — розмір як є.
+    /// Size and position of a floating window from the rule (`size`, `position`) on the workspace's monitor.
+    /// Size without position: centered; position without size: size as is.
     fn rule_rect(&self, h: isize, ws: usize, r: &Rule) -> Option<Rect> {
         if r.size.is_none() && r.position.is_none() {
             return None;
@@ -445,16 +445,16 @@ impl Wm {
         Some(Rect::new(x, y, w, hh))
     }
 
-    // ---------- анімації появи, прозорість ----------
+    // ---------- appear animations, transparency ----------
 
-    /// Налаштувати аніматор переміщення з конфігу.
+    /// Configure the move animator from the config.
     fn apply_anim_cfg(&self) {
         let s = self.cfg.decor.animations.move_spec(self.cfg.effects.animation_ms);
         anim::set_curve(s.curve);
         anim::set_duration(s.ms);
     }
 
-    /// Прозорість, яку має мати кероване вікно (255 — непрозоре): `[effects]` і правило вікна.
+    /// Transparency a managed window should have (255 = opaque): `[effects]` and the window rule.
     fn alpha_for(&self, h: isize, w: &Window, active: bool) -> u8 {
         if hook::GAME.load(Ordering::Relaxed) || hook::PAUSED.load(Ordering::Relaxed) {
             return 255;
@@ -474,8 +474,8 @@ impl Wm {
         (v.clamp(0.3, 1.0) * 255.0).round() as u8
     }
 
-    /// Підготувати проявлення вікна: воно одразу стає прозорим (у журнал — як було),
-    /// далі альфу до `end` веде аніматор. None — вікно не можна зробити прозорим.
+    /// Prepare a window fade-in: it becomes transparent right away (the original goes to the journal),
+    /// then the animator drives alpha to `end`. None means the window cannot be made transparent.
     fn fade_in(&mut self, h: isize, spec: anim::Spec, end: u8) -> Option<anim::Fade> {
         if spec.ms == 0 {
             return None;
@@ -493,13 +493,13 @@ impl Wm {
         };
         self.ramping.insert(h);
         self.alpha_now.insert(h, end);
-        // коли проявлення скінчиться — пачка, щоб update_opacity підхопив вікно
+        // when the fade-in ends, a batch, so that update_opacity picks the window up
         msg::send_later(Duration::from_millis(spec.ms as u64 + 50), Msg::GameCheck);
         Some(anim::Fade { orig, from: 0, to: end, spec })
     }
 
-    /// Анімація з проявленням; якщо аніматор не взяв вікно — альфа одразу кінцева.
-    /// true — до `to` вікно доведе аніматор.
+    /// Animation with fade-in; if the animator did not take the window, alpha goes straight to the end value.
+    /// true: the animator will bring the window to `to`.
     fn animate_in(
         &mut self,
         h: isize,
@@ -519,7 +519,7 @@ impl Wm {
         moving
     }
 
-    /// Анімація появи вікна, яке має стати в `to`. true — до `to` його доведе аніматор.
+    /// Appear animation for a window that should end up at `to`. true: the animator will bring it to `to`.
     fn open_anim(&mut self, h: isize, to: Rect) -> bool {
         let a = &self.cfg.decor.animations;
         let (spec, style, k) = (a.open_spec(), a.open.style, a.open.scale.clamp(0.1, 1.0));
@@ -536,9 +536,9 @@ impl Wm {
         }
     }
 
-    /// Анімація перемикання воркспейсу `old` → `new` на моніторі `mon`: вікна `show`
-    /// (уже на своїх місцях і ще сховані) проявляються і, для "slide", заїжджають збоку.
-    /// Закінчується рівно там, де вікна стали б без анімації.
+    /// Workspace switch animation `old` -> `new` on monitor `mon`: the `show` windows
+    /// (already in place and still hidden) fade in and, for "slide", slide in from the side.
+    /// Ends exactly where the windows would be without animation.
     fn ws_anim(&mut self, mon: usize, old: usize, new: usize, show: &[isize]) {
         let a = &self.cfg.decor.animations;
         let (spec, style, dist) = (a.ws_spec(), a.workspace.style, a.workspace.distance.clamp(0.0, 1.0));
@@ -564,19 +564,19 @@ impl Wm {
             if (dx, dy) == (0, 0) {
                 self.animate_in(h, None, None, spec, spec, end);
             } else if self.journal.data.faded.contains_key(&h) || win::layered_alpha(h).is_none() {
-                // заїзд лише разом із проявленням (інакше видно стрибок на старт): вікна, що вже
-                // шаруваті самі по собі (можуть малювати себе через UpdateLayeredWindow), — без анімації
+                // slide only together with fade-in (otherwise the jump to the start is visible): windows that
+                // are already layered on their own (may paint themselves via UpdateLayeredWindow) get no animation
                 self.animate_in(h, Some(Rect::new(to.x + dx, to.y + dy, to.w, to.h)), Some(to), spec, spec, end);
             }
         }
         if spec.ms > 300 {
-            // перевірка розкладки пропускає вікна, що ще летять — перевіримо ще раз після анімації
+            // layout verification skips windows still in flight; check again after the animation
             msg::send_later(Duration::from_millis(spec.ms as u64 + 60), Msg::VerifyLayout(self.layout_gen));
         }
     }
 
-    /// Атрибути DWM вікна (кути, заголовок, фон) за `[decor]` і правилом. Ставить лише те,
-    /// що змінилось; що більше не потрібно — повертає як було. Оригінали — у журнал до зміни.
+    /// Window DWM attributes (corners, title bar, backdrop) from `[decor]` and the rule. Sets only what
+    /// changed; restores whatever is no longer needed. Originals go to the journal before the change.
     fn apply_decor(&mut self, h: isize) {
         let t = crate::theme::current();
         let rule = self.rule_of(h).and_then(|r| r.decor.as_ref());
@@ -600,7 +600,7 @@ impl Wm {
         }
     }
 
-    /// Вікно більше не кероване: повернути йому оформлення DWM.
+    /// The window is no longer managed: restore its DWM decoration.
     fn forget_decor(&mut self, h: isize) {
         self.decor_on.remove(&h);
         self.borders.remove(&h);
@@ -613,9 +613,9 @@ impl Wm {
         }
     }
 
-    /// Додає вікно до структур воркспейсу (дерево або плаваючі).
+    /// Adds a window to the workspace structures (tree or floating).
     fn attach(&mut self, h: isize, ws: usize, target: Option<isize>) {
-        // перше вікно на схованому порожньому воркспейсі — він народжується на моніторі, де ти зараз
+        // first window on a hidden empty workspace: it is born on the monitor you are on now
         let empty = !self.wins.iter().any(|(k, w)| *k != h && w.ws == ws);
         if empty && !self.is_visible_ws(ws) && self.pinned_mon(ws).is_none() {
             self.home[ws] = self.mons.get(self.focused_mon).map(|m| m.info.device.clone());
@@ -638,7 +638,7 @@ impl Wm {
         self.dirty.insert(ws);
     }
 
-    /// Прибирає вікно зі структур воркспейсу (саме вікно лишається в `wins`).
+    /// Removes a window from the workspace structures (the window itself stays in `wins`).
     fn detach(&mut self, h: isize) {
         let Some(w) = self.wins.get(&h) else { return };
         let ws = w.ws;
@@ -669,8 +669,8 @@ impl Wm {
         if self.journal.data.cloaked.contains(&h) {
             self.journal.remove_cloaked(&[h]);
         }
-        log::debug(format!("більше не керую {h:#x}"));
-        // Windows активує «наступне» вікно сама — часто зі схованого воркспейсу. Передаємо фокус самі.
+        log::debug(format!("no longer managing {h:#x}"));
+        // Windows activates the "next" window by itself, often from a hidden workspace. Pass focus ourselves.
         if was_foreground && self.ws_monitor(ws) == Some(self.focused_mon) {
             self.suppress_follow();
             self.focus_ws(ws, false);
@@ -681,7 +681,7 @@ impl Wm {
         self.suppress_follow_until = Instant::now() + Duration::from_millis(500);
     }
 
-    // ---------- фокус ----------
+    // ---------- focus ----------
 
     fn focus_window(&mut self, h: isize, warp: bool) {
         let Some(w) = self.wins.get(&h) else { return };
@@ -691,7 +691,7 @@ impl Wm {
         self.focused_mon = new_mon;
         self.ws[ws].focus = Some(h);
         if !win::focus(h) {
-            log::debug(format!("SetForegroundWindow({h:#x}) відмовив"));
+            log::debug(format!("SetForegroundWindow({h:#x}) refused"));
         }
         if warp && mon_changed && self.cfg.general.mouse_follows_focus {
             let r = self.targets.get(&h).copied().or_else(|| win::frame_rect(h));
@@ -702,7 +702,7 @@ impl Wm {
         }
     }
 
-    /// Фокусує «головне» вікно воркспейсу або робочий стіл, якщо він порожній.
+    /// Focuses the "main" window of the workspace, or the desktop if the workspace is empty.
     fn focus_ws(&mut self, ws: usize, warp: bool) {
         let s = &self.ws[ws];
         let pick = s
@@ -727,7 +727,7 @@ impl Wm {
         }
     }
 
-    // ---------- розкладка ----------
+    // ---------- layout ----------
 
     fn apply_layout(&mut self, ws: usize, verify: bool) {
         let Some(mon) = self.ws_monitor(ws) else { return };
@@ -756,7 +756,7 @@ impl Wm {
         if let Some(h) = fs {
             if verify && let Some(fr) = win::frame_rect(h) && !fr.near(&mrect, 2) {
                 log::info(format!(
-                    "вікно {h:#x} [{}] не стало на весь екран ({}x{} @ {},{}) — ставлю в два кроки",
+                    "window {h:#x} [{}] did not go fullscreen ({}x{} @ {},{}), placing it in two steps",
                     self.wins.get(&h).map(|w| w.exe.as_str()).unwrap_or("?"),
                     fr.w,
                     fr.h,
@@ -768,7 +768,7 @@ impl Wm {
             win::raise(h);
             self.targets.insert(h, mrect);
         }
-        // Плаваючі вікна, що лишились на іншому моніторі після переносу, — у центр цього.
+        // Floating windows left on another monitor after a move go to the center of this one.
         for h in self.ws[ws].floating.clone() {
             if self.wins.get(&h).map(|w| w.minimized).unwrap_or(true) {
                 continue;
@@ -789,11 +789,11 @@ impl Wm {
         }
     }
 
-    /// Поставити тайлове вікно в `r`: з анімацією (переміщення або появи), якщо можна.
+    /// Place a tiled window at `r`: with animation (move or appear) if possible.
     fn place_tile(&mut self, h: isize, r: Rect, verify: bool) {
-        // при перевірці вікно, що не стало на місце, ставимо в два кроки (див. win::place_split)
+        // during verification a window that did not land in place is placed in two steps (see win::place_split)
         if verify {
-            // анімація вже мала закінчитись; якщо ні — перевірка її не перебиває
+            // the animation should have finished by now; if not, verification does not interrupt it
             if !anim::active(h) {
                 win::place_split(h, r);
             }
@@ -807,8 +807,8 @@ impl Wm {
         }
     }
 
-    /// Вікна з мінімальним розміром (Claude, Telegram…) не стискаються до своєї клітинки
-    /// і налазять на сусідів. Розсуваємо межу дерева так, щоб їм вистачило місця.
+    /// Windows with a minimum size (Claude, Telegram…) do not shrink to their cell
+    /// and overlap their neighbours. We move the tree border so they get enough room.
     fn learn_min_sizes(&mut self, ws: usize) -> bool {
         let mut changed = false;
         if self.ws[ws].fullscreen.is_some() {
@@ -824,7 +824,7 @@ impl Wm {
             if actual.w > target.w + 4 {
                 new.0 = new.0.max(actual.w);
             } else if actual.w + 4 >= target.w && target.w < old.0 {
-                new.0 = target.w; // стиснулось менше, ніж думали
+                new.0 = target.w; // shrank less than we thought
             }
             if actual.h > target.h + 4 {
                 new.1 = new.1.max(actual.h);
@@ -833,7 +833,7 @@ impl Wm {
             }
             if new != old {
                 log::info(format!(
-                    "вікно {h:#x} [{}] має мінімальний розмір {}x{} — враховую в розкладці",
+                    "window {h:#x} [{}] has a minimum size of {}x{}, accounting for it in the layout",
                     self.wins.get(&h).map(|w| w.exe.as_str()).unwrap_or("?"),
                     new.0,
                     new.1
@@ -854,14 +854,14 @@ impl Wm {
         }
     }
 
-    // ---------- воркспейси ----------
+    // ---------- workspaces ----------
 
-    /// Alt+N як в i3/Hyprland: воркспейс живе на своєму моніторі.
-    /// - уже видно на іншому моніторі → фокус і курсор ідуть туди;
-    /// - схований → з'являється на своєму моніторі (закріпленому або де був), фокус туди;
-    /// - порожній → відкривається на моніторі, де ти зараз.
+    /// Alt+N as in i3/Hyprland: a workspace lives on its own monitor.
+    /// - already visible on another monitor -> focus and cursor go there;
+    /// - hidden -> appears on its own monitor (pinned or where it was), focus goes there;
+    /// - empty -> opens on the monitor you are on now.
     ///
-    /// З `workspace_on_current_monitor = true` — тягнемо N на поточний монітор (обмін).
+    /// With `workspace_on_current_monitor = true`, N is pulled to the current monitor (swap).
     fn switch_ws(&mut self, mut target: usize) {
         let mon = self.focused_mon;
         let cur = self.current_ws();
@@ -878,7 +878,7 @@ impl Wm {
         let pull = self.cfg.general.workspace_on_current_monitor;
         if let Some(other) = self.ws_monitor(target) {
             if pull {
-                log::info(format!("воркспейс {}: міняю місцями монітори {} і {}", target + 1, mon + 1, other + 1));
+                log::info(format!("workspace {}: swapping monitors {} and {}", target + 1, mon + 1, other + 1));
                 self.set_mon_ws(other, cur);
                 self.set_mon_ws(mon, target);
                 self.suppress_follow();
@@ -887,7 +887,7 @@ impl Wm {
                 self.focus_ws(target, false);
                 self.osd(mon);
             } else {
-                log::info(format!("воркспейс {} на моніторі {} — фокус туди", target + 1, other + 1));
+                log::info(format!("workspace {} is on monitor {}, focusing it", target + 1, other + 1));
                 self.focus_ws(target, true);
                 self.osd(other);
             }
@@ -895,11 +895,11 @@ impl Wm {
         }
         let dest = if pull { mon } else { self.home_mon(target).unwrap_or(mon) };
         let old = self.mons[dest].ws;
-        log::info(format!("воркспейс {} → {} на моніторі {}", old + 1, target + 1, dest + 1));
+        log::info(format!("workspace {} → {} on monitor {}", old + 1, target + 1, dest + 1));
         self.set_mon_ws(dest, target);
         self.suppress_follow();
         self.osd(dest);
-        // спершу ставимо нові вікна на місця (вони ще сховані), показуємо, потім ховаємо старі
+        // first put the new windows in place (they are still hidden), show them, then hide the old ones
         self.apply_layout(target, false);
         let show = self.ws_windows(target);
         let hide = self.ws_windows(old);
@@ -909,13 +909,13 @@ impl Wm {
         self.focus_ws(target, true);
     }
 
-    /// Перенести поточний воркспейс на сусідній монітор; той віддає свій сюди.
+    /// Move the current workspace to the neighbouring monitor; that monitor gives its workspace here.
     fn cmd_move_ws_to_monitor(&mut self, dir: Dir) {
         let mon = self.focused_mon;
         let Some(m) = self.mons.get(mon) else { return };
         let Some(dest) = self.monitor_in_dir(m.info.rect, dir) else { return };
         let (a, b) = (self.mons[mon].ws, self.mons[dest].ws);
-        log::info(format!("воркспейс {} → монітор {} (а {} → монітор {})", a + 1, dest + 1, b + 1, mon + 1));
+        log::info(format!("workspace {} → monitor {} ({} → monitor {})", a + 1, dest + 1, b + 1, mon + 1));
         self.set_mon_ws(dest, a);
         self.set_mon_ws(mon, b);
         self.suppress_follow();
@@ -925,7 +925,7 @@ impl Wm {
         self.osd(dest);
     }
 
-    /// Коротка підказка з номером воркспейсу по центру монітора (поки немає бару).
+    /// A short hint with the workspace number in the center of the monitor (while there is no bar).
     fn osd(&self, mon: usize) {
         if let Some(m) = self.mons.get(mon) {
             let busy: Vec<bool> = (0..WORKSPACES).map(|w| !self.ws_windows(w).is_empty()).collect();
@@ -942,7 +942,7 @@ impl Wm {
         let was_visible = self.is_visible_ws(from);
         self.detach(h);
         self.attach(h, target, insert_next_to);
-        // фокус на воркспейсі-джерелі не переносимо на нове вікно
+        // focus on the source workspace is not moved to the new window
         if self.is_visible_ws(target) {
             self.uncloak(&[h]);
         } else {
@@ -955,9 +955,9 @@ impl Wm {
         }
     }
 
-    // ---------- команди ----------
+    // ---------- commands ----------
 
-    /// Прямокутники всіх видимих вікон (для пошуку сусіда в напрямку).
+    /// Rectangles of all visible windows (for finding a neighbour in a direction).
     fn visible_rects(&self, tiled_only: bool) -> Vec<(isize, Rect)> {
         let mut v = vec![];
         for m in &self.mons {
@@ -1056,7 +1056,7 @@ impl Wm {
             return;
         }
         if self.ws_layout(ws) == LayoutKind::Master {
-            // master: Right / Down — вікно у фокусі ширшає (вища), як у dwindle
+            // master: Right / Down makes the focused window wider (taller), as in dwindle
             let horizontal = matches!(self.cfg.layout.master_side, layout::Side::Left | layout::Side::Right);
             if horizontal != matches!(dir, Dir::Left | Dir::Right) {
                 return;
@@ -1074,7 +1074,7 @@ impl Wm {
         }
     }
 
-    /// Воркспейс, до якого стосуються команди розкладки: вікна у фокусі або поточний.
+    /// The workspace layout commands apply to: the focused window's, or the current one.
     fn cmd_ws(&self) -> usize {
         self.focused_window().and_then(|h| self.wins.get(&h)).map(|w| w.ws).unwrap_or_else(|| self.current_ws())
     }
@@ -1085,7 +1085,7 @@ impl Wm {
             LayoutKind::Dwindle => LayoutKind::Master,
             LayoutKind::Master => LayoutKind::Dwindle,
         });
-        log::info(format!("воркспейс {}: розкладка {}", ws + 1, next.name()));
+        log::info(format!("workspace {}: layout {}", ws + 1, next.name()));
         self.ws[ws].layout = Some(next);
         self.dirty.insert(ws);
     }
@@ -1140,8 +1140,8 @@ impl Wm {
         }
     }
 
-    /// Alt+[ / ]: попередній / наступний непорожній воркспейс цього монітора
-    /// (як `workspace next_on_output` в i3).
+    /// Alt+[ / ]: previous / next non-empty workspace on this monitor
+    /// (like `workspace next_on_output` in i3).
     fn cmd_ws_relative(&mut self, step: isize) {
         let mon = self.focused_mon;
         let cur = self.current_ws() as isize;
@@ -1158,17 +1158,17 @@ impl Wm {
     pub fn reload(&mut self) {
         let (cfg, warnings) = Config::load();
         for w in &warnings {
-            log::warn(format!("конфіг: {w}"));
+            log::warn(format!("config: {w}"));
         }
         hook::set_bindings(cfg.bindings.clone());
         hook::set_submaps(cfg.submaps.clone());
         let hide_before = self.cfg.general.hide_taskbar;
         self.cfg = cfg;
         if let Err(e) = crate::theme::apply(&self.cfg) {
-            log::warn(format!("тема: {e}"));
+            log::warn(format!("theme: {e}"));
         }
         self.apply_anim_cfg();
-        // правила й оформлення могли змінитись: оновити їх для вже керованих вікон
+        // rules and decoration may have changed: update them for already managed windows
         let hs: Vec<isize> = self.wins.keys().copied().collect();
         for h in hs {
             let exe = self.wins[&h].exe.clone();
@@ -1187,11 +1187,11 @@ impl Wm {
             let ws = self.mons[m].ws;
             self.dirty.insert(ws);
         }
-        log::info(format!("конфіг перечитано ({} клавіш)", self.cfg.bindings.len()));
+        log::info(format!("config reloaded ({} keys)", self.cfg.bindings.len()));
     }
 
     fn command(&mut self, c: Command) {
-        log::info(format!("команда {c:?} (монітор {}, воркспейс {})", self.focused_mon + 1, self.current_ws() + 1));
+        log::info(format!("command {c:?} (monitor {}, workspace {})", self.focused_mon + 1, self.current_ws() + 1));
         match c {
             Command::Focus(d) => self.cmd_focus(d),
             Command::Move(d) => self.cmd_move(d),
@@ -1211,7 +1211,7 @@ impl Wm {
             Command::MoveToScratchpad => {
                 let fg = win::foreground();
                 if self.scratch.contains(&fg) {
-                    // уже там — повернути на поточний воркспейс
+                    // already there: bring it back to the current workspace
                     let cur = self.current_ws();
                     self.unscratch(fg, cur);
                 } else {
@@ -1232,7 +1232,7 @@ impl Wm {
             Command::Exec(cmd) => launch::spawn(cmd, self.elevated),
             Command::Launcher => {
                 if ipc::clients() == 0 {
-                    log::warn("лаунчер: оболонка не запущена");
+                    log::warn("launcher: the shell is not running");
                 }
                 self.allow_shell_foreground();
                 ipc::broadcast(&ipc::Event::Launcher);
@@ -1242,7 +1242,7 @@ impl Wm {
                 let p = !hook::PAUSED.load(Ordering::SeqCst);
                 hook::PAUSED.store(p, Ordering::SeqCst);
                 hooks::emit(&self.cfg.hooks, HookEvent::Pause(p));
-                log::info(if p { "пауза" } else { "продовжую" });
+                log::info(if p { "paused" } else { "resumed" });
                 if !p {
                     self.scan();
                     self.dirty.extend(self.mons.iter().map(|m| m.ws));
@@ -1264,7 +1264,7 @@ impl Wm {
         }
     }
 
-    // ---------- події ----------
+    // ---------- events ----------
 
     fn on_foreground(&mut self, h: isize) {
         self.update_game_mode();
@@ -1273,7 +1273,7 @@ impl Wm {
         }
         msg::send_later(Duration::from_millis(1500), Msg::GameCheck);
         if self.scratch.contains(&h) && !self.scratch_shown {
-            // Alt+Tab на сховане вікно scratchpad — показуємо scratchpad
+            // Alt+Tab onto a hidden scratchpad window: show the scratchpad
             self.cmd_scratchpad();
             return;
         }
@@ -1289,11 +1289,11 @@ impl Wm {
                 }
                 None => {
                     if Instant::now() < self.suppress_follow_until {
-                        // Windows активувала сховане вікно сама (після закриття/перемикання) — повертаємо фокус.
+                        // Windows activated a hidden window by itself (after a close/switch): take focus back.
                         let cur = self.current_ws();
                         self.focus_ws(cur, false);
                     } else {
-                        // Користувач свідомо активував вікно (Alt+Tab, сповіщення) — йдемо за ним.
+                        // The user deliberately activated the window (Alt+Tab, notification): follow it.
                         self.ws[ws].focus = Some(h);
                         self.switch_ws(ws);
                     }
@@ -1305,7 +1305,7 @@ impl Wm {
             && r.w > 1
             && r.h > 1
         {
-            // робочий стіл охоплює всі монітори — за ним монітор не визначаємо
+            // the desktop spans all monitors, so it cannot tell us the monitor
             self.focused_mon = self.monitor_of_rect(&r);
         }
     }
@@ -1330,11 +1330,11 @@ impl Wm {
             if game {
                 let i = win::info(fg);
                 log::info(format!(
-                    "ігровий режим: клавіші пропускаються ([{}] {} «{}», стан {state})",
+                    "game mode: hotkeys passed through ([{}] {} \"{}\", state {state})",
                     i.exe, i.class, i.title
                 ));
             } else {
-                log::info("ігровий режим вимкнено");
+                log::info("game mode off");
             }
         }
     }
@@ -1402,7 +1402,7 @@ impl Wm {
                 .or_else(|| (0..WORKSPACES).find(|w| !used.contains(w)))
                 .unwrap_or(0);
             used.insert(ws);
-            log::info(format!("монітор {} {:?} dpi {} → воркспейс {}", info.device, info.rect, info.dpi, ws + 1));
+            log::info(format!("monitor {} {:?} dpi {} → workspace {}", info.device, info.rect, info.dpi, ws + 1));
             mons.push(Monitor { info, ws });
         }
         self.mons = mons;
@@ -1413,7 +1413,7 @@ impl Wm {
         if self.focused_mon >= self.mons.len() {
             self.focused_mon = 0;
         }
-        // що перестало бути видимим — сховати, що стало — показати
+        // hide what is no longer visible, show what became visible
         for m in &old {
             if !self.is_visible_ws(m.ws) {
                 let hs = self.ws_windows(m.ws);
@@ -1433,16 +1433,16 @@ impl Wm {
     fn on_taskbar_created(&mut self) {
         let now = taskbar::explorer_tray().map(win::val).unwrap_or(0);
         if now == self.explorer_tray {
-            // TaskbarCreated розіслав не Провідник (наприклад, трей оболонки) — нічого не сталося
+            // TaskbarCreated was not broadcast by Explorer (e.g. by the shell tray): nothing happened
             return;
         }
         self.explorer_tray = now;
-        log::warn("Провідник перезапустився");
+        log::warn("Explorer restarted");
         self.cloaker.reset();
         if self.cfg.general.hide_taskbar {
             taskbar::hide();
         }
-        // тест 3: cloak переживає перезапуск, але перестрахуємось
+        // test 3: cloak survives the restart, but better safe than sorry
         let hidden: Vec<isize> =
             (0..WORKSPACES).filter(|w| !self.is_visible_ws(*w)).flat_map(|w| self.ws_windows(w)).collect();
         self.cloak(&hidden);
@@ -1450,7 +1450,7 @@ impl Wm {
     }
 
     fn on_tick(&mut self) {
-        // вікна, що зникли без події
+        // windows that disappeared without an event
         let dead: Vec<isize> = self.wins.keys().copied().filter(|h| !win::exists(*h)).collect();
         for h in dead {
             self.unmanage(h);
@@ -1459,7 +1459,7 @@ impl Wm {
             taskbar::hide_windows();
         }
         self.update_game_mode();
-        // Windows тихо знімає LL-хук, якщо колбек хоч раз «завис». Перевстановлення без проміжку.
+        // Windows silently removes an LL hook if its callback ever "hangs". Reinstall it with no gap.
         let idle = last_input_age_ms();
         if hook::since_last_call_ms() > 60_000 && idle < 5_000 && self.last_rehook.elapsed() > Duration::from_secs(60) {
             self.last_rehook = Instant::now();
@@ -1497,7 +1497,7 @@ impl Wm {
                 if let Some(w) = self.wins.get(&h)
                     && !w.minimized
                 {
-                    // Windows зараз активує «наступне» вікно, можливо схованого воркспейсу
+                    // Windows is about to activate the "next" window, possibly from a hidden workspace
                     self.suppress_follow();
                     self.detach(h);
                     let w = self.wins.get_mut(&h).unwrap();
@@ -1525,7 +1525,7 @@ impl Wm {
                 if g == self.layout_gen {
                     for i in 0..self.mons.len() {
                         let ws = self.mons[i].ws;
-                        // вікна, що не стиснулись до своєї клітинки, мають мінімальний розмір
+                        // windows that did not shrink to their cell have a minimum size
                         let learned = self.learn_min_sizes(ws);
                         self.apply_layout(ws, true);
                         if learned {
@@ -1542,7 +1542,7 @@ impl Wm {
         }
     }
 
-    /// Обробити пачку повідомлень і один раз перерахувати розкладку.
+    /// Process a batch of messages and recompute the layout once.
     pub fn handle_batch(&mut self, batch: Vec<Msg>) {
         for m in batch {
             self.handle(m);
@@ -1558,11 +1558,11 @@ impl Wm {
         self.update_opacity();
     }
 
-    /// Прозорість вікон без фокусу (`[effects] inactive_opacity`, правила `opacity_*`).
-    /// Непрозорі лишаються: вікно у фокусі, повноекранні, програми з `opacity_ignore` і
-    /// правилом `no_opacity`; у режимі гри — усі. Вікна, яких зараз проявляє аніматор, не чіпаємо.
+    /// Transparency of unfocused windows (`[effects] inactive_opacity`, `opacity_*` rules).
+    /// These stay opaque: the focused window, fullscreen windows, apps in `opacity_ignore` and
+    /// windows with the `no_opacity` rule; in game mode, all of them. Windows the animator is fading in are left alone.
     fn update_opacity(&mut self) {
-        // проявлення скінчилось: вікно лишається з кінцевою альфою (alpha_now), далі — як усі
+        // fade-in finished: the window keeps its final alpha (alpha_now), then is treated like the rest
         self.ramping.retain(|h| anim::fading(*h));
         let mut want: BTreeMap<isize, u8> = BTreeMap::new();
         let fg = win::foreground();
@@ -1579,7 +1579,7 @@ impl Wm {
             }
         }
         let had: Vec<isize> = self.journal.data.faded.keys().copied().filter(|h| !self.ramping.contains(h)).collect();
-        // повернути тим, кому прозорість більше не потрібна
+        // restore windows that no longer need transparency
         let back: Vec<isize> = had.iter().copied().filter(|h| !want.contains_key(h)).collect();
         for &h in &back {
             if let Some(orig) = self.journal.data.faded.get(&h).copied()
@@ -1597,18 +1597,18 @@ impl Wm {
                 }
                 continue;
             }
-            // одразу в журнал: після аварії охоронець поверне вікну його прозорість
+            // journal it right away: after a crash the guard restores the window's transparency
             if let Some(orig) = win::fade(h, alpha) {
                 self.journal.add_faded(h, orig);
                 self.alpha_now.insert(h, alpha);
             } else {
-                log::debug(format!("вікно {h:#x}: малює себе саме (UpdateLayeredWindow) — без прозорості"));
+                log::debug(format!("window {h:#x}: paints itself (UpdateLayeredWindow), no transparency"));
             }
         }
     }
 
-    /// Рамка: колір DWM навколо вікна у фокусі (`[border]`, `[decor] active_border`), колір
-    /// вікон без фокусу (`[decor] inactive_border`) або власна рамка-оверлей (`[decor.border]`).
+    /// Border: DWM color around the focused window (`[border]`, `[decor] active_border`), the color
+    /// of unfocused windows (`[decor] inactive_border`) or the overlay border (`[decor.border]`).
     fn update_border(&mut self) {
         let t = crate::theme::current();
         let d = &self.cfg.decor;
@@ -1655,7 +1655,7 @@ impl Wm {
                 want.insert(h, c);
             }
         }
-        // рамка-оверлей: лише навколо видимого вікна у фокусі, не в грі і не на весь екран
+        // overlay border: only around the visible focused window, not in game mode and not fullscreen
         let ov = active.filter(|&h| {
             overlay_mode
                 && !no_border(h)
@@ -1677,7 +1677,7 @@ impl Wm {
         }
         for (h, c) in want {
             if self.borders.get(&h) != Some(&c) {
-                // у журнал: після аварії охоронець поверне системний колір
+                // into the journal: after a crash the guard restores the system color
                 self.journal.add_decor(h, dwm::Attrs { border: Some(dwm::COLOR_DEFAULT), ..Default::default() });
                 win::set_border(h, Some(c));
                 self.borders.insert(h, c);
@@ -1688,7 +1688,7 @@ impl Wm {
 
     // ---------- scratchpad ----------
 
-    /// Сховати вікно у фокусі в scratchpad.
+    /// Move the focused window to the scratchpad.
     fn cmd_move_to_scratchpad(&mut self) {
         let fg = win::foreground();
         let Some(c) = self.focused_window().filter(|h| *h == fg).or_else(|| self.focused_window()) else { return };
@@ -1721,12 +1721,12 @@ impl Wm {
         win::raise(h);
     }
 
-    /// Показати / сховати scratchpad на моніторі у фокусі.
+    /// Show / hide the scratchpad on the focused monitor.
     fn cmd_scratchpad(&mut self) {
         self.scratch.retain(|h| win::exists(*h));
         if self.scratch.is_empty() {
             self.scratch_shown = false;
-            log::info("scratchpad порожній (Alt+Shift+S — покласти туди вікно)");
+            log::info("scratchpad is empty (Alt+Shift+S puts a window there)");
             return;
         }
         if self.scratch_shown {
@@ -1749,7 +1749,7 @@ impl Wm {
         }
     }
 
-    /// Повернути вікно зі scratchpad на воркспейс.
+    /// Return a window from the scratchpad to a workspace.
     fn unscratch(&mut self, h: isize, ws: usize) {
         self.scratch.retain(|x| *x != h);
         if self.journal.data.cloaked.contains(&h) {
@@ -1769,7 +1769,7 @@ impl Wm {
         }
     }
 
-    /// Стан для бару і доку. Розсилається лише коли змінився.
+    /// State for the bar and dock. Broadcast only when it has changed.
     fn ipc_state(&self) -> ipc::State {
         let fg = self.focused_window().filter(|h| self.wins.get(h).map(|w| self.is_visible_ws(w.ws)).unwrap_or(false));
         ipc::State {
@@ -1826,9 +1826,9 @@ impl Wm {
     fn on_ipc(&mut self, r: ipc::Request) {
         match r {
             ipc::Request::Hello { pid } => {
-                log::info(format!("оболонка під'єдналась, pid {pid}"));
+                log::info(format!("shell connected, pid {pid}"));
                 self.shell_pid = pid;
-                self.last_state = None; // нехай отримає свіжий стан
+                self.last_state = None; // let it receive a fresh state
             }
             ipc::Request::Command { cmd, monitor } => match crate::config::parse_command(&cmd) {
                 Ok(c) => {
@@ -1840,15 +1840,15 @@ impl Wm {
                 Err(e) => log::warn(format!("IPC: {e}")),
             },
             ipc::Request::Focus { hwnd } => self.cmd_focus_hwnd(hwnd),
-            // обробляється в потоці IPC (src/folders.rs), сюди не доходить
+            // handled on the IPC thread (src/folders.rs), never gets here
             ipc::Request::FindFolders { .. } => {}
             ipc::Request::Call { id, cmd, client } => self.on_call(client, id, &cmd),
-            // обробляється в потоці IPC
+            // handled on the IPC thread
             ipc::Request::Subscribe { .. } => {}
         }
     }
 
-    /// Показати конкретне вікно (клік у доці / барі).
+    /// Show a specific window (click in the dock / bar).
     fn cmd_focus_hwnd(&mut self, h: isize) {
         if !win::exists(h) {
             return;
@@ -1868,7 +1868,7 @@ impl Wm {
         }
     }
 
-    /// Дозволити оболонці взяти фокус (лаунчер) — у нас він є, бо ми щойно отримали клавішу.
+    /// Allow the shell to take focus (launcher): we have the right to, since we just received a key.
     fn allow_shell_foreground(&self) {
         if self.shell_pid != 0 {
             unsafe {
@@ -1877,7 +1877,7 @@ impl Wm {
         }
     }
 
-    /// Для автотестів: TESSEL_STATE_DUMP=шлях — після кожної пачки пишемо туди стан.
+    /// For automated tests: TESSEL_STATE_DUMP=path; after every batch the state is written there.
     fn dump_state(&self) {
         let Some(path) = std::env::var_os("TESSEL_STATE_DUMP") else { return };
         let mons: Vec<serde_json::Value> = self
@@ -1914,7 +1914,7 @@ impl Wm {
         }
     }
 
-    // ---------- таскбар і завершення ----------
+    // ---------- taskbar and shutdown ----------
 
     pub fn hide_taskbar(&mut self) {
         let orig = taskbar::autohide_state();
@@ -1928,9 +1928,9 @@ impl Wm {
         self.journal.set_taskbar(false, None);
     }
 
-    /// Повертає все як було: показує всі вікна, таскбар, позначає журнал чистим.
+    /// Restores everything: shows all windows and the taskbar, marks the journal clean.
     pub fn shutdown(&mut self) {
-        log::info("завершення: повертаю вікна і таскбар");
+        log::info("shutdown: restoring windows and taskbar");
         ipc::broadcast(&ipc::Event::Quit);
         overlay::set(None);
         anim::cancel_all();
@@ -1940,7 +1940,7 @@ impl Wm {
                 win::unfade(*h, orig);
             }
         }
-        // оформлення DWM і кольори рамок — як було до нас
+        // DWM decoration and border colors: back to how they were before us
         let decor: Vec<(isize, dwm::Attrs)> = self.journal.data.decor.iter().map(|(h, a)| (*h, *a)).collect();
         for (h, orig) in &decor {
             if win::exists(*h) {
@@ -1978,8 +1978,8 @@ fn last_input_age_ms() -> u64 {
     }
 }
 
-/// Монітор за описом з конфігу: "primary", номер ("1" — головний, далі зліва направо)
-/// або частина імені пристрою ("DISPLAY2").
+/// Monitor from a config description: "primary", a number ("1" is the primary, then left to right)
+/// or part of the device name ("DISPLAY2").
 fn resolve_monitor(mons: &[Monitor], spec: &str) -> Option<usize> {
     let spec = spec.trim();
     if spec.eq_ignore_ascii_case("primary") {
@@ -1992,7 +1992,7 @@ fn resolve_monitor(mons: &[Monitor], spec: &str) -> Option<usize> {
     mons.iter().position(|m| m.info.device.to_lowercase().contains(&spec))
 }
 
-/// Стартові воркспейси моніторів: спершу закріплені за монітором, потім вільні по порядку.
+/// Initial monitor workspaces: first the ones pinned to the monitor, then free ones in order.
 fn initial_workspaces(mons: &[Monitor], pinned: &[Option<String>; 9]) -> Vec<usize> {
     let pin = |w: usize| pinned[w].as_deref().map(|spec| resolve_monitor(mons, spec));
     let mut used = [false; WORKSPACES];
@@ -2041,7 +2041,7 @@ mod tests {
         let ms = [mon("A", 0, true), mon("B", 1920, false)];
         let none: [Option<String>; 9] = Default::default();
         assert_eq!(initial_workspaces(&ms, &none), vec![0, 1]);
-        // 1 і 2 закріплені за другим монітором — перший бере перший вільний незакріплений
+        // 1 and 2 are pinned to the second monitor; the first one takes the first free unpinned
         let mut p = none.clone();
         p[0] = Some("2".into());
         p[1] = Some("2".into());

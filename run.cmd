@@ -1,3 +1,3 @@
 @echo off
-rem Запуск Tessel без прав адміністратора (гарячі клавіші не працюватимуть над вікнами адміністратора).
+rem Start Tessel without admin rights (hotkeys will not work over elevated windows).
 start "" "%~dp0target\release\tessel.exe"

@@ -1,8 +1,8 @@
-# Хуки: команди на події ядра (рядок або список). Виконуються через cmd /c без вікна консолі,
-# від імені звичайного користувача, у теці конфігу. Змінні: TESSEL_EVENT, TESSEL_WS, TESSEL_MONITOR,
-# TESSEL_HWND, TESSEL_EXE, TESSEL_TITLE, TESSEL_STATE (on/off). Довідка: docs/customization/scripting.md.
+# Hooks: commands run on core events (a string or a list). They run via cmd /c without a console window,
+# as the regular user, in the config folder. Variables: TESSEL_EVENT, TESSEL_WS, TESSEL_MONITOR,
+# TESSEL_HWND, TESSEL_EXE, TESSEL_TITLE, TESSEL_STATE (on/off). Reference: docs/customization/scripting.md.
 [hooks]
-# Один раз при старті ядра.
+# Once, when the core starts.
 exec_once = []
 # on_workspace = "powershell -NoProfile -ExecutionPolicy Bypass -File hooks\\workspace.ps1"
 # on_focus = []
@@ -12,13 +12,13 @@ exec_once = []
 # on_game = []
 # on_pause = []
 # on_submap = []
-# Фокус має «заспокоїтись» стільки мс, перш ніж запуститься on_focus.
+# Focus must "settle" for this many ms before on_focus runs.
 focus_debounce_ms = 150
-# Хук, що працює довше (с), завершується; 0 — без обмеження.
+# A hook running longer than this (s) is terminated; 0 means no limit.
 timeout_s = 60
 
-# Підмапи клавіш (режими, як submap у Hyprland): клавіші без обов'язкового Alt,
-# Esc — вихід. Увімкнути режим зміни розміру — розкоментуй рядок у [keys] і секцію нижче.
+# Key submaps (modes, like submap in Hyprland): keys without the mandatory Alt,
+# Esc exits. To enable the resize mode, uncomment the line in [keys] and the section below.
 # [keys]
 # "alt+r" = "submap resize"
 #

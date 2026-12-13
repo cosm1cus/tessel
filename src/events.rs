@@ -1,6 +1,6 @@
-//! Потік подій: WinEvent-хуки (поза процесом) + приховане вікно для широкомовних
-//! повідомлень (WM_DISPLAYCHANGE, TaskbarCreated, пробудження). Колбеки лише фільтрують
-//! і пересилають у канал — уся логіка в потоці стану.
+//! Event thread: WinEvent hooks (out-of-context) + a hidden window for broadcast
+//! messages (WM_DISPLAYCHANGE, TaskbarCreated, wake-up). Callbacks only filter
+//! and forward to the channel — all the logic lives in the state thread.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
@@ -57,7 +57,7 @@ unsafe extern "system" fn on_event(_: HWINEVENTHOOK, ev: u32, h: HWND, id_obj: i
 unsafe extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let tc = TASKBAR_CREATED.load(Ordering::Relaxed);
     if tc != 0 && m == tc {
-        // Explorer щойно перезапустився: дати йому піднятись.
+        // Explorer has just restarted: give it time to come up.
         send_later(Duration::from_millis(1500), Msg::TaskbarCreated);
         return LRESULT(0);
     }
@@ -66,7 +66,7 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
         WM_SETTINGCHANGE if wp.0 == SPI_SETWORKAREA => send_later(Duration::from_millis(300), Msg::DisplayChanged),
         WM_POWERBROADCAST if wp.0 == PBT_APMRESUMEAUTOMATIC => send_later(Duration::from_secs(2), Msg::DisplayChanged),
         WM_ENDSESSION if wp.0 != 0 => send(Msg::Shutdown),
-        // `taskkill /im tessel.exe` (без /f) шле WM_CLOSE — завершуємось штатно
+        // `taskkill /im tessel.exe` (without /f) sends WM_CLOSE — exit cleanly
         WM_CLOSE => {
             send(Msg::Shutdown);
             return LRESULT(0);
@@ -76,7 +76,7 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
     unsafe { DefWindowProcW(h, m, wp, lp) }
 }
 
-/// Запускає потік подій. Повертається одразу.
+/// Starts the event thread. Returns immediately.
 pub fn start() {
     std::thread::Builder::new()
         .name("events".into())
@@ -95,8 +95,8 @@ pub fn start() {
                 ..Default::default()
             };
             RegisterClassExW(&wc);
-            // Звичайне верхньорівневе (не message-only) вікно: широкомовні повідомлення
-            // приходять лише таким. Ніколи не показується.
+            // A regular top-level (not message-only) window: only such windows receive
+            // broadcast messages. Never shown.
             let hwnd = CreateWindowExW(
                 WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
                 class,
@@ -112,13 +112,13 @@ pub fn start() {
                 None,
             );
             if hwnd.is_err() {
-                crate::log::error("не вдалося створити вікно подій");
+                crate::log::error("failed to create the event window");
             }
             crate::osd::init(hinst);
-            // Дозволити TaskbarCreated з Explorer, навіть якщо ядро з правами адміністратора (UIPI).
+            // Allow TaskbarCreated from Explorer even when the core runs as administrator (UIPI).
             if let Ok(h) = hwnd {
                 let _ = ChangeWindowMessageFilterEx(h, tc, MSGFLT_ALLOW, None);
-                // stop.cmd без прав адміністратора теж має могти штатно зупинити ядро
+                // a non-elevated stop.cmd must also be able to stop the core cleanly
                 let _ = ChangeWindowMessageFilterEx(h, WM_CLOSE, MSGFLT_ALLOW, None);
             }
 
@@ -137,11 +137,11 @@ pub fn start() {
                 let hk =
                     SetWinEventHook(e, e, None, Some(on_event), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
                 if hk.is_invalid() {
-                    crate::log::error(format!("SetWinEventHook({e:#x}) не вдався"));
+                    crate::log::error(format!("SetWinEventHook({e:#x}) failed"));
                 }
                 hooks.push(hk);
             }
-            crate::log::info("потік подій запущено");
+            crate::log::info("event thread started");
 
             let mut msg = MSG::default();
             while GetMessageW(&mut msg, None, 0, 0).as_bool() {
@@ -152,7 +152,7 @@ pub fn start() {
                 let _ = UnhookWinEvent(hk);
             }
         })
-        .expect("потік подій");
+        .expect("event thread");
 }
 
 pub fn stop() {
