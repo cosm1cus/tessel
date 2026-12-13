@@ -5,6 +5,7 @@
 //! any other app; it works without the Tessel core too. It reuses the shell's drawing (`gfx`),
 //! the theme, fuzzy layout-aware search and the input line.
 //!
+//! - `archive` — archives as folders (7-Zip or tar.exe);
 //! - `entry`  — folder entries, reading folders, sorting, sizes and dates;
 //! - `keys`   — key sequences ("gg", "<C-d>") and the keymap;
 //! - `model`  — all state and key handling without I/O (unit-tested);
@@ -14,6 +15,7 @@
 //! - `app`    — the window and drawing.
 
 pub mod app;
+pub mod archive;
 pub mod entry;
 pub mod keys;
 pub mod model;
@@ -45,6 +47,11 @@ pub struct FilesCfg {
     pub keys: HashMap<String, String>,
     /// Bookmarks: letter = folder ('<letter> goes there; m<letter> sets one at runtime).
     pub bookmarks: BTreeMap<String, String>,
+    /// "custom": the header is the title bar, with window buttons in the theme's colors;
+    /// "system": the standard Windows title bar above it.
+    pub titlebar: String,
+    /// Editor for bulk rename; {file} is the list of names.
+    pub editor: String,
 }
 
 impl Default for FilesCfg {
@@ -58,14 +65,23 @@ impl Default for FilesCfg {
             terminal: "wt.exe -d \"{dir}\"".into(),
             keys: HashMap::new(),
             bookmarks: BTreeMap::new(),
+            titlebar: "custom".into(),
+            editor: "notepad.exe \"{file}\"".into(),
         }
     }
 }
 
 impl FilesCfg {
+    pub fn custom_titlebar(&self) -> bool {
+        self.titlebar != "system"
+    }
+
     /// Problems for the log and `tessel --check`.
     pub fn validate(&self) -> Vec<String> {
         let (_, mut w) = keys::Keymap::build(&self.keys);
+        if !matches!(self.titlebar.as_str(), "custom" | "system") {
+            w.push(format!("[files] titlebar = \"{}\": use \"custom\" or \"system\"", self.titlebar));
+        }
         for k in self.bookmarks.keys() {
             if k.chars().count() != 1 {
                 w.push(format!("[files.bookmarks]: \"{k}\": a bookmark is a single character"));

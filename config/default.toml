@@ -316,6 +316,8 @@ sort = "name"                  # name / modified / size / ext
 sort_reverse = false
 preview = true                 # the third column
 terminal = 'wt.exe -d "{dir}"' # `!` and :term
+titlebar = "custom"            # "custom": the header is the title bar (theme-drawn buttons); "system": the standard one
+editor = 'notepad.exe "{file}"' # bulk rename (R): {file} is the list of names
 # Extra or changed keys: "sequence" = "action". "nothing" unbinds a key.
 # Actions: `?` shows the list; also "cd <path>", "exec <command>" ({path} {dir} {name} {paths}), "tab-3".
 [files.keys]

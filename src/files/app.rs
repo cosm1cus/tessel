@@ -25,9 +25,10 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{GUID, PCWSTR, w};
 
 use super::FilesCfg;
+use super::archive;
 use super::entry::{self, Entry, Sort};
 use super::keys::{Action, Key, Keymap, Press};
-use super::model::{Input, Mode, Model, Peek};
+use super::model::{Confirm, Input, Mode, Model, Peek};
 use super::ops::{self, Op, Undo};
 use super::style::{FilesStyle, Look};
 use super::worker::{Done, Job, Pool};
@@ -38,6 +39,7 @@ use crate::win::wide;
 
 const WM_DONE: u32 = WM_APP + 1;
 const WM_CLIPBOARDUPDATE: u32 = 0x031D;
+const WM_MOUSELEAVE: u32 = 0x02A3;
 const T_CARET: usize = 1;
 const T_POLL: usize = 2;
 const T_STATUS: usize = 3;
@@ -46,6 +48,8 @@ static INBOX: Mutex<Vec<Done>> = Mutex::new(Vec::new());
 static HWND_V: AtomicIsize = AtomicIsize::new(0);
 /// The input line is open: key presses get translated into characters.
 static INPUT: AtomicBool = AtomicBool::new(false);
+/// Own title bar: the header is the caption (see `nc_calc_size`).
+static CUSTOM: AtomicBool = AtomicBool::new(false);
 
 fn post(d: Done) {
     INBOX.lock().unwrap().push(d);
@@ -159,6 +163,8 @@ enum Hit {
     Parent(String, bool),
     Preview(String),
     Tab(usize),
+    /// A window button of the own title bar: 0 minimize, 1 maximize / restore, 2 close.
+    Caption(usize),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -188,6 +194,19 @@ struct App {
     surrogate: Option<u16>,
     shown_status: Option<super::model::Status>,
     title: String,
+    /// The own title bar is on.
+    custom: bool,
+    /// Window buttons under the mouse / pressed.
+    hover: Option<usize>,
+    pressed: Option<usize>,
+    active: bool,
+    head_h: f32,
+    /// Pictures shown in the preview column.
+    thumbs: HashMap<PathBuf, IWICBitmapSource>,
+    /// Entries copied inside an archive (y): they never go to the system clipboard; p extracts them.
+    inner_yank: Option<Vec<PathBuf>>,
+    /// The list of names being edited for a bulk rename.
+    bulk_file: Option<PathBuf>,
 }
 
 thread_local! {
@@ -199,11 +218,64 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
         unsafe { PostQuitMessage(0) };
         return LRESULT(0);
     }
+    // here, not in on_message: it also comes while the app is busy (SetWindowPos from inside a message)
+    if m == WM_NCCALCSIZE && wp.0 != 0 && CUSTOM.load(Ordering::SeqCst) {
+        return unsafe { nc_calc_size(h, wp, lp) };
+    }
     let r = APP.with(|a| a.try_borrow_mut().ok().and_then(|mut a| a.as_mut().and_then(|a| a.on_message(m, wp, lp))));
     match r {
         Some(r) => r,
         None => unsafe { DefWindowProcW(h, m, wp, lp) },
     }
+}
+
+/// Thickness of the sizing frame (the top one is inside our client area when the caption is ours).
+fn frame_y(h: HWND) -> i32 {
+    unsafe {
+        let dpi = GetDpiForWindow(h);
+        GetSystemMetricsForDpi(SM_CYFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi)
+    }
+}
+
+/// No caption: the client area starts at the top of the window. The side and bottom frames stay
+/// (resizing, the DWM shadow and rounded corners keep working). Maximized windows hang over the
+/// screen edge by the frame, so the top is pushed down by it.
+unsafe fn nc_calc_size(h: HWND, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    unsafe {
+        let p = &mut *(lp.0 as *mut NCCALCSIZE_PARAMS);
+        let top = p.rgrc[0].top;
+        DefWindowProcW(h, WM_NCCALCSIZE, wp, lp);
+        p.rgrc[0].top = top;
+        if IsZoomed(h).as_bool() {
+            p.rgrc[0].top += frame_y(h);
+        }
+    }
+    LRESULT(0)
+}
+
+fn caption_code(i: usize) -> u32 {
+    [HTMINBUTTON, HTMAXBUTTON, HTCLOSE][i.min(2)]
+}
+
+fn caption_index(code: usize) -> Option<usize> {
+    match code as u32 {
+        HTMINBUTTON => Some(0),
+        HTMAXBUTTON => Some(1),
+        HTCLOSE => Some(2),
+        _ => None,
+    }
+}
+
+/// A path to run things in: the folder of the archive for paths inside one.
+fn real_dir(p: &Path) -> PathBuf {
+    archive::split(p).and_then(|(a, _)| entry::parent(&a)).unwrap_or_else(|| p.to_path_buf())
+}
+
+/// Files that get a picture in the preview (when the shell has a thumbnail for them).
+fn thumbable(p: &Path) -> bool {
+    let ext = entry::ext_of(&entry::name_of(p));
+    (super::style::kind_of(&ext) == super::style::Kind::Media || matches!(ext.as_str(), "pdf" | "jxl" | "dds" | "tga" | "raw" | "cr2" | "nef" | "dng" | "arw"))
+        && !archive::is_virtual(p)
 }
 
 fn lparam_xy(lp: LPARAM) -> (f32, f32) {
@@ -321,6 +393,72 @@ impl App {
                 mmi.ptMinTrackSize = POINT { x: (360.0 * self.s) as i32, y: (220.0 * self.s) as i32 };
                 Some(LRESULT(0))
             }
+            WM_NCHITTEST if self.custom => {
+                let def = unsafe { DefWindowProcW(self.hwnd, m, wp, lp) };
+                if def.0 != HTCLIENT as isize {
+                    return Some(def);
+                }
+                let mut pt = POINT { x: (lp.0 & 0xffff) as i16 as i32, y: ((lp.0 >> 16) & 0xffff) as i16 as i32 };
+                unsafe {
+                    let _ = ScreenToClient(self.hwnd, &mut pt);
+                }
+                Some(LRESULT(self.nc_hit(pt.x as f32, pt.y as f32) as isize))
+            }
+            WM_NCMOUSEMOVE if self.custom => {
+                let hv = caption_index(wp.0);
+                if hv != self.hover {
+                    self.hover = hv;
+                    self.invalidate();
+                }
+                if hv.is_some() {
+                    let mut t = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE | TME_NONCLIENT, hwndTrack: self.hwnd, dwHoverTime: 0 };
+                    unsafe {
+                        let _ = TrackMouseEvent(&mut t);
+                    }
+                }
+                None
+            }
+            WM_NCMOUSELEAVE | WM_MOUSELEAVE => {
+                if self.hover.take().is_some() {
+                    self.invalidate();
+                }
+                None
+            }
+            WM_MOUSEMOVE => {
+                if self.hover.take().is_some() {
+                    self.invalidate();
+                }
+                None
+            }
+            // the window buttons are ours: the default handling would draw classic ones
+            WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK if self.custom && caption_index(wp.0).is_some() => {
+                self.pressed = caption_index(wp.0);
+                self.invalidate();
+                Some(LRESULT(0))
+            }
+            WM_NCLBUTTONUP if self.custom && caption_index(wp.0).is_some() => {
+                let b = caption_index(wp.0);
+                if b.is_some() && b == self.pressed.take() {
+                    let cmd = match b {
+                        Some(0) => SC_MINIMIZE,
+                        Some(1) if unsafe { IsZoomed(self.hwnd) }.as_bool() => SC_RESTORE,
+                        Some(1) => SC_MAXIMIZE,
+                        _ => SC_CLOSE,
+                    };
+                    self.hover = None;
+                    unsafe {
+                        let _ = PostMessageW(Some(self.hwnd), WM_SYSCOMMAND, WPARAM(cmd as usize), LPARAM(0));
+                    }
+                }
+                self.invalidate();
+                Some(LRESULT(0))
+            }
+            WM_LBUTTONUP => {
+                if self.pressed.take().is_some() {
+                    self.invalidate();
+                }
+                None
+            }
             WM_KEYDOWN | WM_SYSKEYDOWN => self.key(m, wp),
             WM_SYSKEYUP | WM_SYSCHAR => Some(LRESULT(0)),
             WM_CHAR => {
@@ -337,6 +475,7 @@ impl App {
                         Hit::Parent(n, d) => self.m.click_parent(&n, d),
                         Hit::Preview(n) => self.m.click_preview(&n),
                         Hit::Tab(i) => self.m.switch_tab(i),
+                        Hit::Caption(_) => {}
                     }
                 }
                 self.after();
@@ -394,6 +533,7 @@ impl App {
                 Some(LRESULT(0))
             }
             WM_ACTIVATE => {
+                self.active = (wp.0 & 0xffff) != 0;
                 self.invalidate();
                 None
             }
@@ -405,6 +545,43 @@ impl App {
         self.hits.iter().find(|(r, _)| r.contains(x, y)).map(|(_, h)| h.clone())
     }
 
+    /// The own title bar: what is under a client point (resize edge, window button, caption).
+    fn nc_hit(&self, x: f32, y: f32) -> u32 {
+        let (w, _) = self.client();
+        if !unsafe { IsZoomed(self.hwnd) }.as_bool() {
+            let b = frame_y(self.hwnd) as f32;
+            if y < b {
+                return if x < b * 2.0 {
+                    HTTOPLEFT
+                } else if x > w - b * 2.0 {
+                    HTTOPRIGHT
+                } else {
+                    HTTOP
+                };
+            }
+        }
+        match self.hit(x, y) {
+            Some(Hit::Caption(i)) => caption_code(i),
+            Some(_) => HTCLIENT,
+            None if y < self.head_h && !self.m.help => HTCAPTION,
+            None => HTCLIENT,
+        }
+    }
+
+    /// The title bar style changed: rebuild the frame.
+    fn set_custom(&mut self, on: bool) {
+        self.custom = on;
+        CUSTOM.store(on, Ordering::SeqCst);
+        unsafe {
+            let _ = SetWindowPos(self.hwnd, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+    }
+
+    fn thumb_px(&self) -> i32 {
+        let (w, h) = self.client();
+        (w * 0.45).min(h).clamp(128.0, 1024.0) as i32
+    }
+
     fn key(&mut self, msg: u32, wp: WPARAM) -> Option<LRESULT> {
         let vk = wp.0 as u16;
         let down = |k: VIRTUAL_KEY| unsafe { GetKeyState(k.0 as i32) } < 0;
@@ -412,6 +589,13 @@ impl App {
         let alt = msg == WM_SYSKEYDOWN || down(VK_MENU);
         if alt && vk == VK_F4.0 {
             return None;
+        }
+        if alt && !ctrl && vk == VK_SPACE.0 {
+            // the window menu (move, size, minimize…): keys are not translated, so ask for it directly
+            unsafe {
+                let _ = PostMessageW(Some(self.hwnd), WM_SYSCOMMAND, WPARAM(SC_KEYMENU as usize), LPARAM(' ' as isize));
+            }
+            return Some(LRESULT(0));
         }
         if self.m.in_input() {
             if alt {
@@ -485,7 +669,7 @@ impl App {
 
     fn exec(&self, cmd: String, dir: &Path) {
         if !dir.as_os_str().is_empty() {
-            let _ = std::env::set_current_dir(dir);
+            let _ = std::env::set_current_dir(real_dir(dir));
         }
         crate::launch::spawn(cmd, false);
     }
@@ -502,34 +686,58 @@ impl App {
         for e in self.m.take_effects() {
             match e {
                 Effect::List(p) => self.pool.push(Job::List(p)),
-                Effect::Peek(p) => self.pool.push(Job::Peek(p)),
+                Effect::Peek(p) => {
+                    if self.m.preview && thumbable(&p) {
+                        let px = self.thumb_px();
+                        self.pool.push(Job::Thumb(p, px));
+                    } else {
+                        self.pool.push(Job::Peek(p));
+                    }
+                }
                 Effect::Open(p) => ops::spawn_com(move || {
-                    if let Err(e) = ops::shell_open(&p) {
+                    let r = out_of_archive(p).and_then(|p| ops::shell_open(&p));
+                    if let Err(e) = r {
                         post(Done::Status(e, true));
                     }
                 }),
                 Effect::OpenWith(p) => {
                     let h = self.hwnd.0 as isize;
                     ops::spawn_com(move || {
-                        if let Err(e) = ops::open_with(h, &p) {
+                        let r = out_of_archive(p).and_then(|p| ops::open_with(h, &p));
+                        if let Err(e) = r {
                             post(Done::Status(e, true));
                         }
                     });
                 }
                 Effect::Terminal(dir) => {
+                    let dir = real_dir(&dir);
                     let d = dir.display().to_string();
                     // a quoted root `D:\` would escape the closing quote
                     let d = if d.ends_with('\\') { format!("{d}.") } else { d };
                     let cmd = self.cfg.terminal.replace("{dir}", &d);
                     self.exec(cmd, &dir);
                 }
+                Effect::Properties(p) if archive::is_virtual(&p) => self.m.set_status("no properties for files inside an archive", true),
                 Effect::Properties(p) => ops::properties(self.hwnd, &p),
+                Effect::Yank { paths, .. } if paths.iter().any(|p| archive::is_virtual(p)) => {
+                    let n = paths.len();
+                    self.inner_yank = Some(paths);
+                    self.m.set_status(format!("{} copied from the archive: p extracts {}", n, if n == 1 { "it" } else { "them" }), false);
+                }
                 Effect::Yank { paths, cut } => {
+                    self.inner_yank = None;
                     if !ops::set_clipboard_files(self.hwnd, &paths, cut) {
                         self.m.set_status("the clipboard is busy, try again", true);
                     }
                 }
-                Effect::Unyank => ops::clear_clipboard_files(),
+                Effect::Unyank => {
+                    self.inner_yank = None;
+                    ops::clear_clipboard_files();
+                }
+                Effect::Paste { dst, .. } if self.inner_yank.is_some() => {
+                    let paths = self.inner_yank.clone().unwrap_or_default();
+                    self.start_op(Op::Extract { paths, dst }, "extracting…");
+                }
                 Effect::Paste { dst, force } => match ops::clipboard_files() {
                     Some((srcs, cut)) => self.start_op(Op::Paste { srcs, dst, cut, force }, if cut { "moving…" } else { "copying…" }),
                     None => self.m.set_status("no files on the clipboard (y / x copies, Explorer's Ctrl+C works too)", true),
@@ -549,6 +757,10 @@ impl App {
                     self.exec(cmd, &d);
                 }
                 Effect::Refresh => self.reload_config(),
+                Effect::Extract { paths, dst } => self.start_op(Op::Extract { paths, dst }, "extracting…"),
+                Effect::Compress { paths, dst } => self.start_op(Op::Compress { paths, dst }, "packing…"),
+                Effect::BulkRename(paths) => self.bulk_start(&paths),
+                Effect::BulkApply(paths) => self.bulk_apply(paths),
             }
         }
     }
@@ -562,9 +774,21 @@ impl App {
                     self.m.listed(path, res);
                 }
                 Done::Peeked(p, pk) => self.m.peeked(p, pk),
+                Done::Thumb(p, pic) => match pic.and_then(|(w, h, px)| gfx::wic_from_pixels(&self.g, w, h, &px)) {
+                    Some(img) => {
+                        if self.thumbs.len() > 48 {
+                            self.thumbs.clear();
+                        }
+                        self.thumbs.insert(p.clone(), img);
+                        self.m.peeked(p, Peek::Image);
+                    }
+                    // no picture: show the beginning of the file instead
+                    None => self.pool.push(Job::Peek(p)),
+                },
                 Done::Changed(v) => {
                     for p in v {
                         self.m.peeks.retain(|k, _| k.parent() != Some(p.as_path()));
+                        self.thumbs.retain(|k, _| k.parent() != Some(p.as_path()));
                         self.m.reload(&p);
                     }
                 }
@@ -578,6 +802,7 @@ impl App {
                     }
                     for t in &r.touched {
                         self.m.peeks.retain(|k, _| k.parent() != Some(t.as_path()));
+                        self.thumbs.retain(|k, _| k.parent() != Some(t.as_path()));
                         self.m.reload(t);
                     }
                     if r.moved_cut {
@@ -594,7 +819,50 @@ impl App {
 
     /// The clipboard changed (here or in Explorer): mark the files that are on it.
     fn sync_yank(&mut self) {
+        self.inner_yank = None;
         self.m.yank = ops::clipboard_files().map(|(paths, cut)| super::model::Yank { paths, cut });
+    }
+
+    /// Bulk rename, step 1: the names go to a text file, one per line, and the editor opens it.
+    fn bulk_start(&mut self, paths: &[PathBuf]) {
+        let dir = std::env::temp_dir().join("tessel-files");
+        let file = dir.join(format!("rename-{}.txt", std::process::id()));
+        let text: String = paths.iter().map(|p| entry::name_of(p) + "\r\n").collect();
+        if let Err(e) = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&file, text)) {
+            self.m.mode = Mode::Normal;
+            self.m.set_status(format!("bulk rename: {}", entry::short_error(&e)), true);
+            return;
+        }
+        let f = file.display().to_string();
+        let cmd = if self.cfg.editor.contains("{file}") { self.cfg.editor.replace("{file}", &f) } else { format!("{} \"{f}\"", self.cfg.editor) };
+        let cwd = self.m.cwd().to_path_buf();
+        self.exec(cmd, &cwd);
+        self.bulk_file = Some(file);
+    }
+
+    /// Bulk rename, step 2 (Enter): read the names back and rename.
+    fn bulk_apply(&mut self, paths: Vec<PathBuf>) {
+        let Some(file) = self.bulk_file.clone() else { return };
+        let plan = std::fs::read(&file)
+            .map_err(|e| entry::short_error(&e))
+            .map(|b| String::from_utf8(b.clone()).unwrap_or_else(|_| crate::shell::launcher::decode_cp(&b, unsafe { windows::Win32::Globalization::GetACP() })))
+            .and_then(|t| ops::plan_bulk(&paths, &t));
+        match plan {
+            Ok(pairs) => {
+                let _ = std::fs::remove_file(&file);
+                self.bulk_file = None;
+                if pairs.is_empty() {
+                    self.m.set_status("no names changed", false);
+                } else {
+                    self.start_op(Op::BulkRename(pairs), "renaming…");
+                }
+            }
+            Err(e) => {
+                // stay in the mode: fix the file, Enter again
+                self.m.mode = Mode::Confirm(Confirm::BulkRename(paths));
+                self.m.set_status(e, true);
+            }
+        }
     }
 
     fn reload_config(&mut self) {
@@ -603,6 +871,9 @@ impl App {
             warns.push(e);
         }
         self.cfg = cfg.file_manager.clone();
+        if self.cfg.custom_titlebar() != self.custom {
+            self.set_custom(self.cfg.custom_titlebar());
+        }
         let (k, kw) = Keymap::build(&self.cfg.keys);
         warns.extend(kw);
         self.m.keymap = k;
@@ -657,12 +928,19 @@ impl App {
             rt.BeginDraw();
             rt.Clear(Some(&D2D1_COLOR_F { r: lk.base.0, g: lk.base.1, b: lk.base.2, a: 1.0 }));
         }
+        let cap = self.custom.then(|| Caption {
+            hover: self.hover,
+            pressed: self.pressed,
+            zoomed: unsafe { IsZoomed(self.hwnd) }.as_bool(),
+            active: self.active,
+        });
         {
-            let App { g, m, icons, busy, caret, .. } = self;
+            let App { g, m, icons, busy, caret, thumbs, .. } = self;
             let mut c = Canvas::new(g, &rt);
-            let ui = Ui { busy: *busy, caret: *caret, undo: 0 };
+            let ui = Ui { busy: *busy, caret: *caret, cap, thumbs };
             draw(&mut c, &lk, &lay, m, icons, &ui, &mut hits);
         }
+        self.head_h = lay.head.h;
         if let Err(e) = unsafe { rt.EndDraw(None, None) } {
             if e.code() == D2DERR_RECREATE_TARGET {
                 self.rt = None;
@@ -675,11 +953,24 @@ impl App {
     }
 }
 
-struct Ui {
+struct Caption {
+    hover: Option<usize>,
+    pressed: Option<usize>,
+    zoomed: bool,
+    active: bool,
+}
+
+struct Ui<'a> {
     busy: usize,
     caret: bool,
-    #[allow(dead_code)]
-    undo: usize,
+    /// The own title bar's buttons.
+    cap: Option<Caption>,
+    thumbs: &'a HashMap<PathBuf, IWICBitmapSource>,
+}
+
+/// A file inside an archive is opened through a temporary copy.
+fn out_of_archive(p: PathBuf) -> Result<PathBuf, String> {
+    if archive::is_virtual(&p) { archive::temp_copy(&p) } else { Ok(p) }
 }
 
 fn draw(c: &mut Canvas, lk: &Look, lay: &Layout, m: &Model, icons: &mut FileIcons, ui: &Ui, hits: &mut Vec<(RectF, Hit)>) {
@@ -690,7 +981,7 @@ fn draw(c: &mut Canvas, lk: &Look, lay: &Layout, m: &Model, icons: &mut FileIcon
     }
     c.fill(lay.head, paint(&lk.header, true));
     c.line(0.0, lay.head.bottom() - 0.5, lay.w, lay.head.bottom() - 0.5, 1.0, lk.sep);
-    draw_header(c, lk, lay, m, hits);
+    draw_header(c, lk, lay, m, ui.cap.as_ref(), hits);
 
     let cwd = m.cwd().to_path_buf();
     // separators between the columns
@@ -731,19 +1022,19 @@ fn draw(c: &mut Canvas, lk: &Look, lay: &Layout, m: &Model, icons: &mut FileIcon
         && let Some(e) = m.hovered()
     {
         let p = entry::child(&cwd, &e.name);
-        if e.dir {
+        if e.dir || m.is_archive_here(e) {
             match (m.listing(&p), m.visible(&p)) {
                 (Some(l), _) if l.error.is_some() => draw_note(c, lk, r, l.error.as_deref().unwrap_or(""), lk.error),
-                (_, Some(list)) if list.is_empty() => draw_note(c, lk, r, if e.note.is_empty() { "empty folder" } else { &e.note }, lk.faint),
+                (_, Some(list)) if list.is_empty() => draw_note(c, lk, r, if e.note.is_empty() { "empty" } else { &e.note }, lk.faint),
                 (_, Some(list)) => {
                     let cur = m.memo(&p).and_then(|n| list.iter().position(|x| x.name == n));
                     let top = side_top(cur, lay.rows, list.len());
                     draw_list(c, lk, r, &list, &p, cur, top, Col::Preview, m, icons, hits);
                 }
-                _ => {}
+                _ => draw_note(c, lk, r, "reading…", lk.faint),
             }
         } else {
-            draw_file(c, lk, r, &p, e, m.peeks.get(&p), icons);
+            draw_file(c, lk, r, &p, e, m.peeks.get(&p), ui.thumbs.get(&p), icons);
         }
     }
     draw_status(c, lk, lay, m, ui);
@@ -851,7 +1142,8 @@ fn draw_list(c: &mut Canvas, lk: &Look, r: RectF, list: &[&Entry], dir: &Path, c
     }
 }
 
-fn draw_file(c: &mut Canvas, lk: &Look, r: RectF, path: &Path, e: &Entry, peek: Option<&Peek>, icons: &mut FileIcons) {
+#[allow(clippy::too_many_arguments)]
+fn draw_file(c: &mut Canvas, lk: &Look, r: RectF, path: &Path, e: &Entry, peek: Option<&Peek>, thumb: Option<&IWICBitmapSource>, icons: &mut FileIcons) {
     let s = lk.s;
     let big = (32.0 * s).round();
     let ir = RectF::new(r.x + 8.0 * s, r.y + 6.0 * s, big, big);
@@ -884,6 +1176,21 @@ fn draw_file(c: &mut Canvas, lk: &Look, r: RectF, path: &Path, e: &Entry, peek: 
             c.pop_clip();
         }
         Some(Peek::Binary) => draw_note(c, lk, body, "binary file", lk.faint),
+        Some(Peek::Image) => {
+            if let Some(img) = thumb {
+                let (mut w, mut h) = (0u32, 0u32);
+                let _ = unsafe { img.GetSize(&mut w, &mut h) };
+                let area = body.inset(4.0 * s, 4.0 * s);
+                if w > 0 && h > 0 && area.w > 0.0 && area.h > 0.0 {
+                    // never upscale: small pictures stay sharp
+                    let k = (area.w / w as f32).min(area.h / h as f32).min(1.0);
+                    let (dw, dh) = ((w as f32 * k).round(), (h as f32 * k).round());
+                    let ir = RectF::new((area.x + (area.w - dw) / 2.0).round(), area.y, dw, dh);
+                    c.image(img, ir, 1.0);
+                    c.stroke_round(ir.inset(-0.5, -0.5), 0.0, 1.0, Paint::Solid(lk.sep));
+                }
+            }
+        }
         Some(Peek::Error(e)) => draw_note(c, lk, body, e, lk.error),
         None => {}
     }
@@ -914,10 +1221,55 @@ fn short(s: &str, n: usize) -> String {
     if s.chars().count() <= n { s.to_string() } else { format!("{}…", s.chars().take(n - 1).collect::<String>()) }
 }
 
-fn draw_header(c: &mut Canvas, lk: &Look, lay: &Layout, m: &Model, hits: &mut Vec<(RectF, Hit)>) {
+/// Minimize, maximize / restore and close, drawn with lines in the theme's colors.
+fn draw_caption(c: &mut Canvas, lk: &Look, r: RectF, cap: &Caption, hits: &mut Vec<(RectF, Hit)>) -> f32 {
+    let s = lk.s;
+    let bw = lk.cap_w.round();
+    let x0 = r.right() - bw * 3.0;
+    let white = Color(1.0, 1.0, 1.0, 1.0);
+    for i in 0..3 {
+        let br = RectF::new(x0 + bw * i as f32, r.y, bw, r.h);
+        let hot = cap.hover == Some(i);
+        let down = cap.pressed == Some(i) && hot;
+        if hot || down {
+            let fill = if i == 2 { lk.cap_close.alpha(if down { 0.75 } else { 1.0 }) } else { lk.cap_hover.alpha(if down { 1.6 } else { 1.0 }) };
+            c.fill(br, Paint::Solid(fill));
+        }
+        let mut col = if i == 2 && hot { white } else if hot { lk.text } else { lk.cap_glyph };
+        if !cap.active && !hot {
+            col = col.alpha(0.55);
+        }
+        let g = (10.0 * s).round();
+        let w = s.max(1.0);
+        let cx = (br.x + br.w / 2.0).round();
+        let cy = (br.y + br.h / 2.0).round();
+        let (l, t) = (cx - g / 2.0, cy - g / 2.0);
+        match i {
+            0 => c.line(l, cy + 0.5, l + g, cy + 0.5, w, col),
+            1 if cap.zoomed => {
+                let o = (2.0 * s).round();
+                c.stroke_round(RectF::new(l + 0.5, t + o + 0.5, g - o, g - o), s, w, Paint::Solid(col));
+                c.line(l + o + 0.5, t + 0.5, l + g + 0.5, t + 0.5, w, col);
+                c.line(l + g + 0.5, t + 0.5, l + g + 0.5, t + g - o + 0.5, w, col);
+            }
+            1 => c.stroke_round(RectF::new(l + 0.5, t + 0.5, g, g), s, w, Paint::Solid(col)),
+            _ => {
+                c.line(l, t, l + g, t + g, w, col);
+                c.line(l, t + g, l + g, t, w, col);
+            }
+        }
+        hits.push((br, Hit::Caption(i)));
+    }
+    x0
+}
+
+fn draw_header(c: &mut Canvas, lk: &Look, lay: &Layout, m: &Model, cap: Option<&Caption>, hits: &mut Vec<(RectF, Hit)>) {
     let s = lk.s;
     let r = lay.head;
     let mut right = r.right() - lk.pad;
+    if let Some(cap) = cap {
+        right = draw_caption(c, lk, r, cap, hits) - lk.pad;
+    }
     if m.tabs.len() > 1 {
         let labels: Vec<String> = m.tabs.iter().enumerate().map(|(i, t)| format!("{}  {}", i + 1, short(&entry::name_of(&t.cwd), 18))).collect();
         let widths: Vec<f32> = labels.iter().map(|l| c.g.measure(l, &lk.f_tab).0 + 22.0 * s).collect();
@@ -1271,6 +1623,7 @@ pub fn run() -> i32 {
         return 2;
     };
     HWND_V.store(hwnd.0 as isize, Ordering::SeqCst);
+    let custom = fcfg.custom_titlebar();
     let s = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
     {
         let (st, th) = FilesStyle::current();
@@ -1294,7 +1647,18 @@ pub fn run() -> i32 {
         surrogate: None,
         shown_status: None,
         title: String::new(),
+        custom,
+        hover: None,
+        pressed: None,
+        active: true,
+        head_h: 0.0,
+        thumbs: HashMap::new(),
+        inner_yank: None,
+        bulk_file: None,
     };
+    if custom {
+        app.set_custom(true);
+    }
     app.sync_yank();
     app.update_rows();
     app.after();

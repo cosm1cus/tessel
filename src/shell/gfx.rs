@@ -559,6 +559,17 @@ pub fn wic_from_hbitmap(g: &Gfx, hbmp: HBITMAP) -> Option<IWICBitmapSource> {
     }
 }
 
+/// Premultiplied BGRA pixels (top-down rows) → WIC.
+pub fn wic_from_pixels(g: &Gfx, w: u32, h: u32, pixels: &[u8]) -> Option<IWICBitmapSource> {
+    if w == 0 || h == 0 || pixels.len() < (w * h * 4) as usize {
+        return None;
+    }
+    unsafe {
+        let bmp = g.wic.CreateBitmapFromMemory(w, h, &GUID_WICPixelFormat32bppPBGRA, w * 4, pixels).ok()?;
+        bmp.cast().ok()
+    }
+}
+
 fn convert(g: &Gfx, src: &IWICBitmapSource) -> Option<IWICBitmapSource> {
     unsafe {
         let conv = g.wic.CreateFormatConverter().ok()?;

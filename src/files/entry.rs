@@ -173,7 +173,11 @@ pub fn stamp(p: &Path) -> u64 {
     if p.as_os_str().is_empty() {
         return unsafe { windows::Win32::Storage::FileSystem::GetLogicalDrives() } as u64;
     }
-    std::fs::metadata(p).map(|m| m.last_write_time()).unwrap_or(0)
+    match std::fs::metadata(p) {
+        Ok(m) => m.last_write_time(),
+        // a path inside an archive: the archive file's time
+        Err(_) => super::archive::stamp(p).unwrap_or(0),
+    }
 }
 
 /// Read a folder (unsorted). The empty path is "This PC": the list of drives.
@@ -181,6 +185,11 @@ pub fn read_dir(path: &Path) -> Result<Vec<Entry>, String> {
     use std::os::windows::fs::MetadataExt;
     if path.as_os_str().is_empty() {
         return Ok(drives());
+    }
+    if !path.is_dir()
+        && let Some((archive, inner)) = super::archive::split(path)
+    {
+        return super::archive::read_dir(&archive, &inner);
     }
     let rd = std::fs::read_dir(path).map_err(|e| short_error(&e))?;
     let mut out = Vec::new();

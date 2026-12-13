@@ -7,6 +7,7 @@ use std::path::{Component, Path, PathBuf};
 
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
+use super::archive;
 use super::entry::{self, Entry, Sort, SortBy};
 use super::keys::{Action, Key, Keymap, Lookup, Press, token};
 use crate::shell::textedit::{Edit, Outcome};
@@ -24,6 +25,8 @@ pub enum Peek {
     Text(Vec<String>),
     Binary,
     Error(String),
+    /// A picture (thumbnail) the window keeps.
+    Image,
 }
 
 /// Work for the window: I/O and the outside world.
@@ -50,6 +53,14 @@ pub enum Effect {
     Exec(String),
     /// Reload the config and the theme.
     Refresh,
+    /// Unpack archives / copy entries out of an archive into `dst`.
+    Extract { paths: Vec<PathBuf>, dst: PathBuf },
+    /// Pack `paths` into the new archive `dst`.
+    Compress { paths: Vec<PathBuf>, dst: PathBuf },
+    /// Write the names to a file and open it in the editor.
+    BulkRename(Vec<PathBuf>),
+    /// The names were edited: read them back and rename.
+    BulkApply(Vec<PathBuf>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -59,6 +70,8 @@ pub enum InputKind {
     Rename(PathBuf),
     Create,
     Command,
+    /// The name of a new archive for these entries.
+    Compress(Vec<PathBuf>),
 }
 
 #[derive(Clone, Debug)]
@@ -73,6 +86,8 @@ pub struct Input {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Confirm {
     Delete(Vec<PathBuf>),
+    /// Names are being edited in an editor: Enter applies, Esc cancels.
+    BulkRename(Vec<PathBuf>),
 }
 
 #[derive(Clone, Debug)]
@@ -250,6 +265,25 @@ impl Model {
         self.hovered().map(|e| entry::child(self.cwd(), &e.name))
     }
 
+    /// Whether `p` is inside an archive (or is an archive entered as a folder): every change there is refused.
+    pub fn in_archive(&self, p: &Path) -> bool {
+        archive::split(p).is_some()
+    }
+
+    /// An archive file that can be opened as a folder from here (archives inside archives cannot).
+    pub fn is_archive_here(&self, e: &Entry) -> bool {
+        !e.dir && archive::is_archive_name(&e.name) && !self.in_archive(self.cwd())
+    }
+
+    /// The folder that holds the archive `p` is in.
+    fn archive_home(&self, p: &Path) -> Option<PathBuf> {
+        archive::split(p).and_then(|(a, _)| entry::parent(&a))
+    }
+
+    fn read_only(&mut self) {
+        self.set_status("archives are read-only here: y copies out (then p), E extracts", true);
+    }
+
     /// Entries of the current folder as shown.
     pub fn shown(&self) -> Vec<&Entry> {
         let t = self.tab();
@@ -297,7 +331,7 @@ impl Model {
         let mut peek = None;
         if let Some(e) = self.hovered() {
             let p = entry::child(&cwd, &e.name);
-            if e.dir {
+            if e.dir || self.is_archive_here(e) {
                 need.push(p);
             } else if self.preview {
                 peek = Some(p);
@@ -369,7 +403,7 @@ impl Model {
         if let Some(p) = entry::parent(self.cwd()) {
             v.push(p);
         }
-        if let Some(e) = self.hovered().filter(|e| e.dir) {
+        if let Some(e) = self.hovered().filter(|e| e.dir || self.is_archive_here(e)) {
             v.push(entry::child(self.cwd(), &e.name));
         }
         v.sort();
@@ -460,11 +494,11 @@ impl Model {
         }
     }
 
-    /// Enter the hovered folder; open a file (`open_files`).
-    fn enter(&mut self, open_files: bool) {
+    /// Enter the hovered folder (and an archive, with `archives`); open a file (`open_files`).
+    fn enter(&mut self, open_files: bool, archives: bool) {
         let Some(e) = self.hovered().cloned() else { return };
         let p = entry::child(self.cwd(), &e.name);
-        if e.dir {
+        if e.dir || (archives && self.is_archive_here(&e)) {
             self.cd(p, None, true);
         } else if open_files {
             self.effects.push(Effect::Open(p));
@@ -576,6 +610,22 @@ impl Model {
         }
         match &self.mode {
             Mode::Input(_) => return,
+            Mode::Confirm(Confirm::BulkRename(paths)) => {
+                let paths = paths.clone();
+                match p.key {
+                    Key::Enter => {
+                        self.mode = Mode::Normal;
+                        self.effects.push(Effect::BulkApply(paths));
+                        self.clear_selection();
+                    }
+                    Key::Esc | Key::Char('q') | Key::Char('n') => {
+                        self.mode = Mode::Normal;
+                        self.set_status("bulk rename cancelled", false);
+                    }
+                    _ => {}
+                }
+                return;
+            }
             Mode::Confirm(c) => {
                 let c = c.clone();
                 self.mode = Mode::Normal;
@@ -585,6 +635,7 @@ impl Model {
                             self.effects.push(Effect::Delete(paths));
                             self.clear_selection();
                         }
+                        Confirm::BulkRename(_) => {}
                     }
                 } else {
                     self.set_status("cancelled", false);
@@ -641,6 +692,14 @@ impl Model {
     pub fn act(&mut self, a: Action) {
         let rows = self.rows as isize;
         let here = !self.cwd().as_os_str().is_empty();
+        if self.in_archive(self.cwd())
+            && matches!(
+                a,
+                Action::Cut | Action::Paste | Action::PasteForce | Action::Trash | Action::Delete | Action::Create | Action::Rename | Action::BulkRename | Action::Compress
+            )
+        {
+            return self.read_only();
+        }
         match a {
             Action::Down => self.move_cursor(1),
             Action::Up => self.move_cursor(-1),
@@ -651,8 +710,8 @@ impl Model {
             Action::Top => self.move_cursor(isize::MIN / 2),
             Action::Bottom => self.move_cursor(isize::MAX / 2),
             Action::Parent => self.go_parent(),
-            Action::Enter => self.enter(true),
-            Action::Open => self.enter(true),
+            Action::Enter => self.enter(true, true),
+            Action::Open => self.enter(true, false),
             Action::OpenWith => {
                 if let Some(p) = self.hovered().filter(|e| !e.dir).map(|e| entry::child(self.cwd(), &e.name)) {
                     self.effects.push(Effect::OpenWith(p));
@@ -746,6 +805,56 @@ impl Model {
                     return self.set_status("cannot create files in This PC", true);
                 }
                 self.start_input(InputKind::Create, String::new(), None);
+            }
+            Action::Rename if self.tab().selected.len() > 1 || self.tab().visual.is_some() => self.act(Action::BulkRename),
+            Action::BulkRename => {
+                if !here {
+                    return self.set_status("drives cannot be renamed here", true);
+                }
+                let paths = self.targets();
+                if paths.is_empty() {
+                    return;
+                }
+                self.mode = Mode::Confirm(Confirm::BulkRename(paths.clone()));
+                self.effects.push(Effect::BulkRename(paths));
+            }
+            Action::Extract => {
+                let paths = self.targets();
+                if paths.is_empty() {
+                    return;
+                }
+                let cwd = self.cwd().to_path_buf();
+                if self.in_archive(&cwd) {
+                    let Some(dst) = self.archive_home(&cwd) else { return };
+                    self.set_status(format!("extracting into {}…", dst.display()), false);
+                    self.effects.push(Effect::Extract { paths, dst });
+                } else {
+                    let archives: Vec<PathBuf> = paths.into_iter().filter(|p| archive::is_archive_name(&entry::name_of(p))).collect();
+                    if archives.is_empty() {
+                        return self.set_status("nothing to extract: select archives (zip, 7z, rar, tar…)", true);
+                    }
+                    self.clear_selection();
+                    self.effects.push(Effect::Extract { paths: archives, dst: cwd });
+                }
+            }
+            Action::Compress => {
+                if !here {
+                    return self.set_status("cannot create files in This PC", true);
+                }
+                let paths = self.targets();
+                if paths.is_empty() {
+                    return;
+                }
+                let base = if paths.len() == 1 {
+                    let n = entry::name_of(&paths[0]);
+                    let is_dir = self.hovered().is_some_and(|e| e.dir && e.name == n);
+                    n[..entry::stem_len(&n, is_dir)].to_string()
+                } else {
+                    entry::name_of(self.cwd())
+                };
+                let text = format!("{base}.zip");
+                let edit = Edit { cur: text.len(), anchor: Some(base.len() + 1) };
+                self.start_input(InputKind::Compress(paths), text, Some(edit));
             }
             Action::Rename => {
                 if !here {
@@ -955,6 +1064,7 @@ impl Model {
             InputKind::Rename(_) => "rename:",
             InputKind::Create => "create:",
             InputKind::Command => ":",
+            InputKind::Compress(_) => "pack into:",
         };
         Some((label, i))
     }
@@ -1063,6 +1173,7 @@ impl Model {
             }
             InputKind::Create => self.create(&text),
             InputKind::Command => self.command(&text),
+            InputKind::Compress(paths) => self.compress(paths, &text),
         }
         self.request();
     }
@@ -1081,6 +1192,21 @@ impl Model {
         let first = rel.split('\\').next().unwrap_or("").to_string();
         self.tabs[self.cur].want = Some(first);
         self.effects.push(Effect::Create { path: self.cwd().join(&rel), dir });
+    }
+
+    fn compress(&mut self, paths: Vec<PathBuf>, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        if let Err(e) = entry::valid_name(text) {
+            return self.set_status(e, true);
+        }
+        let lower = text.to_lowercase();
+        let name = if archive::CREATE_EXTS.iter().any(|e| lower.ends_with(&format!(".{e}"))) { text.to_string() } else { format!("{text}.zip") };
+        self.tabs[self.cur].want = Some(name.clone());
+        self.clear_selection();
+        self.set_status(format!("packing {}…", name), false);
+        self.effects.push(Effect::Compress { paths, dst: self.cwd().join(name) });
     }
 
     /// `:` commands.
@@ -1129,6 +1255,22 @@ impl Model {
             }
             "help" | "h" => self.help = true,
             "undo" | "u" => self.effects.push(Effect::Undo),
+            "extract" | "unpack" => self.act(Action::Extract),
+            "zip" | "pack" | "compress" | "7z" | "tar" if arg.is_empty() => self.act(Action::Compress),
+            "zip" | "pack" | "compress" | "7z" | "tar" => {
+                if self.in_archive(self.cwd()) {
+                    return self.read_only();
+                }
+                let paths = self.targets();
+                let name = match cmd {
+                    "7z" | "tar" if !arg.contains('.') => format!("{arg}.{}", if cmd == "7z" { "7z" } else { "tar.gz" }),
+                    _ => arg.to_string(),
+                };
+                if !paths.is_empty() {
+                    self.compress(paths, &name);
+                }
+            }
+            "rename" | "bulk-rename" | "br" => self.act(Action::BulkRename),
             _ if crate::shell::launcher_cfg::path_like(text) => {
                 let p = self.expand_path(text);
                 self.cd(p, None, true);
@@ -1150,7 +1292,7 @@ impl Model {
 
     pub fn open_row(&mut self, idx: usize) {
         self.click_row(idx);
-        self.act(Action::Open);
+        self.act(Action::Enter);
     }
 
     /// A click on an entry of the parent column.
@@ -1203,7 +1345,9 @@ impl Model {
                 InputKind::Rename(_) => "RENAME",
                 InputKind::Create => "CREATE",
                 InputKind::Command => "COMMAND",
+                InputKind::Compress(_) => "PACK",
             },
+            Mode::Confirm(Confirm::BulkRename(_)) => "RENAME",
             Mode::Confirm(_) => "CONFIRM",
         }
     }
@@ -1214,6 +1358,10 @@ impl Model {
             Mode::Confirm(Confirm::Delete(p)) => Some(match p.as_slice() {
                 [one] => format!("Delete \"{}\" permanently? y / n", entry::name_of(one)),
                 v => format!("Delete {} permanently? y / n", plural(v.len(), "item", "items")),
+            }),
+            Mode::Confirm(Confirm::BulkRename(p)) => Some(match &self.status {
+                Some(st) if st.error => format!("{} · fix the file and press Enter again, Esc cancels", st.text),
+                _ => format!("edit the {} in the editor and save it, then Enter here renames · Esc cancels", plural(p.len(), "name", "names")),
             }),
             _ => None,
         }
@@ -1269,6 +1417,64 @@ mod tests {
 
     fn hovered(m: &Model) -> String {
         m.hovered().map(|e| e.name.clone()).unwrap_or_default()
+    }
+
+    #[test]
+    fn archives_are_read_only_folders() {
+        let dir = std::env::temp_dir().join(format!("tessel-files-model-arch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("pack.zip"), b"PK").unwrap();
+        let (k, _) = Keymap::build(&HashMap::new());
+        let mut m = Model::new(dir.clone(), None, k);
+        m.listed(dir.clone(), Ok(vec![Entry::file("pack.zip", 2), Entry::file("zz.txt", 1)]));
+        let zip = dir.join("pack.zip");
+        assert!(m.take_effects().contains(&Effect::List(zip.clone())), "a hovered archive is listed for the preview");
+        keys(&mut m, "l");
+        assert_eq!(m.cwd(), zip.as_path());
+        m.listed(zip.clone(), Ok(vec![Entry::file("in.txt", 5), Entry::folder("sub")]));
+        m.take_effects();
+        for k in ["D", "d", "x", "r", "a", "Z", "p"] {
+            keys(&mut m, k);
+            assert!(m.status.as_ref().is_some_and(|s| s.error && s.text.contains("read-only")), "{k} is refused");
+            assert!(m.take_effects().iter().all(|e| matches!(e, Effect::List(_) | Effect::Peek(_))), "{k}: no changes");
+            m.mode = Mode::Normal;
+        }
+        keys(&mut m, "G");
+        m.take_effects();
+        keys(&mut m, "E");
+        assert_eq!(m.take_effects(), vec![Effect::Extract { paths: vec![zip.join("in.txt")], dst: dir.clone() }]);
+        keys(&mut m, "y");
+        assert!(matches!(m.take_effects().as_slice(), [Effect::Yank { cut: false, .. }]), "copying out is allowed");
+        keys(&mut m, "h");
+        assert_eq!(hovered(&m), "pack.zip");
+        m.take_effects();
+        keys(&mut m, "E");
+        assert_eq!(m.take_effects(), vec![Effect::Extract { paths: vec![zip.clone()], dst: dir.clone() }]);
+        keys(&mut m, "Z");
+        assert_eq!(m.input().map(|(_, i)| i.text.clone()).as_deref(), Some("pack.zip"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bulk_rename_mode() {
+        let mut m = model();
+        keys(&mut m, "jjvj");
+        m.take_effects();
+        keys(&mut m, "r");
+        let both = vec![p("C:\\w\\a.md"), p("C:\\w\\b.txt")];
+        assert_eq!(m.take_effects(), vec![Effect::BulkRename(both.clone())]);
+        assert_eq!(m.mode_label(), "RENAME");
+        keys(&mut m, "j");
+        assert_eq!(m.mode_label(), "RENAME", "other keys wait");
+        m.press(Press { key: Key::Enter, ctrl: false, shift: false, alt: false });
+        assert_eq!(m.take_effects(), vec![Effect::BulkApply(both)]);
+        assert_eq!(m.mode_label(), "NORMAL");
+        keys(&mut m, "jR");
+        assert!(matches!(m.take_effects().as_slice(), [Effect::BulkRename(v)] if v.len() == 1));
+        m.press(Press { key: Key::Esc, ctrl: false, shift: false, alt: false });
+        assert!(m.take_effects().is_empty());
+        assert_eq!(m.mode_label(), "NORMAL");
     }
 
     #[test]

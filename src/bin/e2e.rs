@@ -2602,7 +2602,19 @@ fn files_test(root: &Path, exe: &Path) {
         "fn main() {\n    let files = tessel::files::run();\n    std::process::exit(files);\n}\n",
     )
     .unwrap();
-    std::fs::write(tree.join("archive.zip"), [b'P', b'K', 3, 4, 0, 0]).unwrap();
+    // a real archive with a non-Latin name inside (tar.exe fails on those; 7-Zip does not)
+    let pack = out.join("pack-src");
+    std::fs::create_dir_all(pack.join("inside")).unwrap();
+    std::fs::write(pack.join("inside").join("guide.md"), "# Inside the archive\n").unwrap();
+    std::fs::write(pack.join("нотатки.txt"), "привіт з архіву\n").unwrap();
+    if let Err(e) = tessel::files::archive::create(&tree.join("archive.zip"), &pack, &["inside".into(), "нотатки.txt".into()]) {
+        println!("could not build the test archive: {e}");
+    }
+    let wallpaper = std::path::PathBuf::from(std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into())).join("Web\\Wallpaper\\Windows\\img0.jpg");
+    let _ = std::fs::copy(&wallpaper, tree.join("photos").join("wallpaper.jpg"));
+    // bulk rename: a hidden "editor" that prefixes every name with "new-"
+    let helper = out.join("rename.ps1");
+    std::fs::write(&helper, "$p = $args[0]\r\n$l = Get-Content -LiteralPath $p -Encoding utf8\r\n$l | ForEach-Object { 'new-' + $_ } | Set-Content -LiteralPath $p -Encoding utf8\r\n").unwrap();
     let readme: String = (1..=40).map(|i| format!("Line {i}: tessel-files shows the beginning of text files here.\n")).collect();
     std::fs::write(tree.join("readme.md"), format!("# tessel-files\n\nA keyboard-first file manager.\n\n{readme}")).unwrap();
     std::fs::write(tree.join("report.pdf"), b"%PDF-1.4\n").unwrap();
@@ -2614,7 +2626,8 @@ fn files_test(root: &Path, exe: &Path) {
     }
     let cfg = out.join("config.toml");
     let def = root.join("config").join("default.toml");
-    std::fs::write(&cfg, format!("include = [{}]\ntheme = {}\n", lit(&def.display().to_string()), lit(&theme))).unwrap();
+    let editor = format!("conhost.exe --headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"{}\" \"{{file}}\"", helper.display());
+    std::fs::write(&cfg, format!("include = [{}]\ntheme = {}\n\n[files]\neditor = {}\n", lit(&def.display().to_string()), lit(&theme), lit(&editor))).unwrap();
 
     println!("tessel-files e2e (theme `{theme}`): ~40 s. DO NOT touch the keyboard or mouse.");
     std::thread::sleep(Duration::from_secs(2));
@@ -2661,6 +2674,47 @@ fn files_test(root: &Path, exe: &Path) {
     t.check(win::title(h).starts_with("tree"), &format!("the title names the folder ({})", win::title(h)));
     shot(&mut t, "start.png", "Start: folders first, the preview shows the hovered folder");
 
+    t.section("Own title bar");
+    let hw = win::hwnd(h);
+    let (mut wr, mut cr) = (RECT::default(), RECT::default());
+    let mut org = POINT::default();
+    unsafe {
+        let _ = GetWindowRect(hw, &mut wr);
+        let _ = GetClientRect(hw, &mut cr);
+        let _ = windows::Win32::Graphics::Gdi::ClientToScreen(hw, &mut org);
+    }
+    t.check((org.y - wr.top).abs() <= 1, &format!("no system caption: the client area starts at the window top ({} vs {})", org.y, wr.top));
+    let nc = |x: i32, y: i32| unsafe { SendMessageW(hw, WM_NCHITTEST, Some(WPARAM(0)), Some(LPARAM(((y as isize & 0xffff) << 16) | (x as isize & 0xffff)))) }.0 as u32;
+    let (right, mid) = (org.x + cr.right, org.y + (18.0 * s) as i32);
+    let bw = (46.0 * s) as i32;
+    t.check(nc(right - bw / 2, mid) == HTCLOSE, "the close button answers HTCLOSE");
+    t.check(nc(right - bw - bw / 2, mid) == HTMAXBUTTON, "the maximize button answers HTMAXBUTTON (Windows 11 snap layouts)");
+    t.check(nc(right - 2 * bw - bw / 2, mid) == HTMINBUTTON, "the minimize button answers HTMINBUTTON");
+    t.check(nc(org.x + (400.0 * s) as i32, mid) == HTCAPTION, "empty header space drags the window (HTCAPTION)");
+    t.check(nc(org.x + (400.0 * s) as i32, org.y + 2) == HTTOP, "the top edge resizes");
+    t.check(nc(org.x + cr.right / 2, org.y + cr.bottom / 2) == HTCLIENT, "the columns are client area");
+    win::set_cursor(right - bw / 2, mid);
+    std::thread::sleep(Duration::from_millis(300));
+    win::set_cursor(right - bw / 2 + 2, mid);
+    shot(&mut t, "caption_close_hover.png", "The own title bar: path, tabs and window buttons in the theme; close hovered");
+    click(right - bw - bw / 2, mid);
+    t.check(poll(3000, || unsafe { IsZoomed(hw) }.as_bool()), "the maximize button maximizes");
+    std::thread::sleep(Duration::from_millis(500));
+    let mut cr2 = RECT::default();
+    let mut org2 = POINT::default();
+    unsafe {
+        let _ = GetClientRect(hw, &mut cr2);
+        let _ = windows::Win32::Graphics::Gdi::ClientToScreen(hw, &mut org2);
+    }
+    t.check(org2.y >= pm.rect.y, &format!("maximized, the header is not cut off ({} vs monitor top {})", org2.y, pm.rect.y));
+    click(org2.x + cr2.right - bw - bw / 2, org2.y + (18.0 * s) as i32);
+    t.check(poll(3000, || !unsafe { IsZoomed(hw) }.as_bool()), "the same button restores");
+    win::set_cursor(org.x + cr.right / 2, org.y + cr.bottom / 2);
+    std::thread::sleep(Duration::from_millis(600));
+    if win::foreground() != h {
+        click(org.x + cr.right / 2, org.y + cr.bottom - (12.0 * s) as i32);
+    }
+
     t.section("Moving and previews");
     vim("jjjj");
     shot(&mut t, "preview_text.png", "jjjj: readme.md with its text in the third column");
@@ -2689,6 +2743,74 @@ fn files_test(root: &Path, exe: &Path) {
     vim("cf");
     std::thread::sleep(Duration::from_millis(300));
     t.check(clipboard_text() == "report.pdf", "the search stops on report.pdf");
+
+    t.section("Archives");
+    files_go("archive");
+    vim("l");
+    std::thread::sleep(Duration::from_millis(800));
+    t.check(win::title(h).starts_with("archive.zip"), &format!("l opens the archive like a folder ({})", win::title(h)));
+    vim("gg");
+    vim("cf");
+    std::thread::sleep(Duration::from_millis(300));
+    t.check(clipboard_text() == "inside", &format!("its folders come first ({:?})", clipboard_text()));
+    vim("G");
+    std::thread::sleep(Duration::from_millis(600));
+    shot(&mut t, "archive.png", "Inside archive.zip: a Cyrillic file name, its text in the preview");
+    let size = std::fs::metadata(tree.join("archive.zip")).map(|m| m.len()).unwrap_or(0);
+    vim("d");
+    std::thread::sleep(Duration::from_millis(600));
+    t.check(std::fs::metadata(tree.join("archive.zip")).map(|m| m.len()).unwrap_or(0) == size, "d inside an archive changes nothing (read-only)");
+    vim("y");
+    vim("h");
+    std::thread::sleep(Duration::from_millis(400));
+    vim("p");
+    t.check(
+        poll(6000, || std::fs::read_to_string(tree.join("нотатки.txt")).is_ok_and(|t| t.contains("привіт"))),
+        "y inside, p outside: the file is extracted",
+    );
+    files_go("archive");
+    vim("E");
+    t.check(poll(6000, || tree.join("archive").join("inside").join("guide.md").is_file()), "E unpacks the archive into a folder named after it");
+    files_go("docs");
+    vim("Z");
+    std::thread::sleep(Duration::from_millis(300));
+    shot(&mut t, "compress.png", "Z: the name of the new archive (docs.zip)");
+    tap_vk(0x0D);
+    t.check(
+        poll(6000, || tessel::files::archive::read_dir(&tree.join("docs.zip"), "").is_ok_and(|v| v.iter().any(|e| e.name == "docs"))),
+        "Z + Enter packs the folder into docs.zip",
+    );
+
+    t.section("Picture previews");
+    files_go("photos");
+    vim("l");
+    files_go("wallpaper");
+    std::thread::sleep(Duration::from_millis(1200));
+    shot(&mut t, "thumbnail.png", "A picture in the preview column (the shell's thumbnail)");
+    vim("h");
+
+    t.section("Bulk rename");
+    vim(":");
+    type_text(&format!("cd {}", tree.join("docs").display()));
+    tap_vk(0x0D);
+    std::thread::sleep(Duration::from_millis(600));
+    t.check(win::title(h).starts_with("docs —"), &format!(":cd goes to a folder ({})", win::title(h)));
+    vim("ggvj");
+    vim("r");
+    let list = std::env::temp_dir().join("tessel-files").join(format!("rename-{}.txt", child.id()));
+    t.check(
+        poll(8000, || std::fs::read_to_string(&list).is_ok_and(|t| t.contains("new-guide.md"))),
+        "r with a selection writes the names to a file and opens the editor (here: a script)",
+    );
+    shot(&mut t, "bulk_rename.png", "Bulk rename: waiting for Enter after the names were edited");
+    tap_vk(0x0D);
+    t.check(
+        poll(5000, || tree.join("docs").join("new-guide.md").is_file() && tree.join("docs").join("new-notes.txt").is_file()),
+        "Enter renames both",
+    );
+    vim("u");
+    t.check(poll(5000, || tree.join("docs").join("guide.md").is_file() && tree.join("docs").join("notes.txt").is_file()), "u renames them back");
+    vim("h");
 
     t.section("Create, rename");
     vim("a");

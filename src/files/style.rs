@@ -75,6 +75,12 @@ pub struct FilesStyle {
     pub font_input: FontSpec,
     /// XMB wave behind the columns.
     pub wave: Option<ornament::Wave>,
+    /// The window buttons of the own title bar (`[files] titlebar = "custom"`): glyphs, hover fill,
+    /// the close button's hover fill, width of one button.
+    pub caption_glyph: ColorRef,
+    pub caption_hover: ColorRef,
+    pub caption_close: ColorRef,
+    pub caption_button_width: f32,
 }
 
 fn font(family: &str, size: f32, weight: u32) -> FontSpec {
@@ -141,6 +147,10 @@ impl Default for FilesStyle {
             font_preview: font("mono", 11.0, 400),
             font_input: font("sans", 13.0, 400),
             wave: None,
+            caption_glyph: "ink_dim".into(),
+            caption_hover: "white@0.07".into(),
+            caption_close: "crit".into(),
+            caption_button_width: 46.0,
         }
     }
 }
@@ -164,6 +174,7 @@ impl FilesStyle {
         fix(&mut self.radius, 0.0, 40.0, d.radius);
         fix(&mut self.cursor_bar_width, 0.0, 20.0, d.cursor_bar_width);
         fix(&mut self.hidden_alpha, 0.05, 1.0, d.hidden_alpha);
+        fix(&mut self.caption_button_width, 24.0, 120.0, d.caption_button_width);
         for c in &mut self.columns {
             fix(c, 0.0, 100.0, 1.0);
         }
@@ -186,7 +197,7 @@ pub fn kind_of(ext: &str) -> Kind {
     match ext {
         "exe" | "msi" | "bat" | "cmd" | "ps1" | "com" | "sh" | "appx" | "msix" | "vbs" | "reg" | "scr" => Kind::Exec,
         "zip" | "7z" | "rar" | "tar" | "gz" | "tgz" | "xz" | "zst" | "bz2" | "cab" | "iso" | "img" | "lz4" | "lzma" | "wim" => Kind::Archive,
-        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "svg" | "ico" | "heic" | "avif" | "tif" | "tiff" | "psd" | "mp4" | "mkv"
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "svg" | "ico" | "heic" | "avif" | "jxl" | "tif" | "tiff" | "psd" | "mp4" | "mkv"
         | "mov" | "avi" | "webm" | "wmv" | "mp3" | "flac" | "wav" | "ogg" | "m4a" | "opus" | "aac" => Kind::Media,
         _ => Kind::Text,
     }
@@ -259,6 +270,10 @@ pub struct Look {
     pub f_preview: Font,
     pub f_input: Font,
     pub wave: Option<ornament::WaveR>,
+    pub cap_glyph: Color,
+    pub cap_hover: Color,
+    pub cap_close: Color,
+    pub cap_w: f32,
 }
 
 impl Look {
@@ -321,6 +336,10 @@ impl Look {
             f_preview: gfont(th, &st.font_preview, "mono", s),
             f_input: gfont(th, &st.font_input, "sans", s),
             wave: st.wave.as_ref().map(|w| w.resolve(th)),
+            cap_glyph: col(&st.caption_glyph),
+            cap_hover: col(&st.caption_hover),
+            cap_close: col(&st.caption_close),
+            cap_w: st.caption_button_width * s,
         }
     }
 

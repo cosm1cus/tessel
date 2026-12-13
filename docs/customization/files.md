@@ -10,6 +10,12 @@ the Tessel core too.
 - **the clipboard is shared with Explorer**: `y` / `x` here and Ctrl+V in Explorer work, and the other way round;
 - copying and moving go through the Windows shell: the usual progress window, conflict questions, long paths;
 - deleting goes to the Recycle Bin; `u` / Ctrl+Z undoes the last operation (also restores from the Recycle Bin);
+- **archives are folders**: zip, 7z, rar, tar(.gz/.xz/.zst), iso, cab… open with `l`, previews work inside,
+  `y` + `p` copies out, `E` unpacks, `Z` packs;
+- picture previews (the shell's thumbnails: photos, videos, PDFs);
+- bulk rename in your text editor;
+- its own title bar: the path and tabs are the caption, the window buttons are drawn in the theme
+  (Windows 11 snap layouts, Win+arrows, Alt+Space, dragging and double-click still work);
 - bookmarks, a command line, a terminal in the current folder, "Open with" and Properties.
 
 Start it with **Alt+E** (the default config binds `"alt+e" = "exec tessel-files"`), from a terminal
@@ -24,7 +30,9 @@ Start it with **Alt+E** (the default config binds `"alt+e" = "exec tessel-files"
 5. [Your own keys](#your-own-keys)
 6. [Appearance: `[style.files]`](#appearance-stylefiles)
 7. [Opening folders from the launcher](#opening-folders-from-the-launcher)
-8. [How it works](#how-it-works)
+8. [Archives](#archives)
+9. [Bulk rename](#bulk-rename)
+10. [How it works](#how-it-works)
 
 ## Keys
 
@@ -38,10 +46,10 @@ so they work the same with the Ukrainian layout switched on.
 | `Ctrl+F` `Ctrl+B`, PageDown / PageUp | page down / up |
 | `gg` `G`, Home / End | first / last entry |
 | `h` / ← / Backspace | parent folder (the cursor lands on the folder you left) |
-| `l` / → | enter a folder / open a file |
-| Enter, `o` | open |
+| `l` / →, Enter | enter a folder or an archive / open a file |
+| `o` | open (an archive with its own program) |
 | `O` | Open with… |
-| `H` `L`, Alt+← Alt+→, mouse back / forward | back / forward in history |
+| `H` `L`, Ctrl+O Ctrl+I, Alt+← Alt+→, mouse back / forward | back / forward in history |
 | Space | select / unselect (and move down) |
 | `v` / `V` | visual selection / visual unselection (Esc keeps what it marked) |
 | `Ctrl+A`, `Ctrl+R` | select all, invert the selection |
@@ -54,7 +62,10 @@ so they work the same with the Ukrainian layout switched on.
 | `d` / Delete | move to the Recycle Bin |
 | `D` / Shift+Delete | delete permanently (asks `y / n`) |
 | `a` | create: `name.txt` is a file, `name\` a folder, `a\b\c.txt` creates the folders too |
-| `r` / F2 | rename (the name without the extension is selected) |
+| `r` / F2 | rename (the name without the extension is selected); with a selection: bulk rename |
+| `R` | bulk rename in the editor (the selection, or the hovered entry) |
+| `E` | unpack the hovered / selected archives into folders named after them; inside an archive: extract next to it |
+| `Z` | pack the selection (or the hovered entry) into a new archive: `.zip`, `.7z`, `.tar.gz`, `.tar.xz`… by the name |
 | `u` / Ctrl+Z | undo the last operation |
 | `/`, `n` `N` | find (jumps while you type), next / previous match |
 | `f` | filter: show only the matching entries (Esc clears it) |
@@ -84,6 +95,10 @@ Ctrl moves by words, Ctrl+A / C / X / V, Ctrl+Backspace. Enter applies, Esc canc
 Click selects the row, double click opens, the wheel scrolls, a click in the parent or preview column
 goes there, a click on a tab switches to it, the side mouse buttons go back / forward.
 
+With the own title bar (`titlebar = "custom"`, the default) the header works like a caption: drag it by
+the empty space, double-click to maximize, right-click for the window menu; hovering the maximize button
+shows the Windows 11 snap layouts.
+
 ## Command line
 
 | Command | Action |
@@ -97,6 +112,9 @@ goes there, a click on a tab switches to it, the side mouse buttons go back / fo
 | `term` | terminal here |
 | `open`, `props` | open, Properties |
 | `exec <command>` / `!<command>` | run a command in the current folder (placeholders below) |
+| `extract` | as `E` |
+| `zip [name]`, `7z [name]`, `tar [name]` | as `Z`; with a name, pack at once (`7z` / `tar` add `.7z` / `.tar.gz`) |
+| `rename` / `br` | bulk rename |
 | `undo`, `help`, `q` | |
 
 Placeholders in `exec`: `{path}` the hovered entry, `{dir}` the current folder, `{name}` its name,
@@ -112,6 +130,8 @@ sort = "name"                  # name / modified / size / ext
 sort_reverse = false
 preview = true                 # the third column
 terminal = 'wt.exe -d "{dir}"' # for `!` and :term
+titlebar = "custom"            # "custom": the header is the title bar; "system": the standard one above it
+editor = 'notepad.exe "{file}"' # bulk rename; {file} is the list of names (e.g. 'code.exe --wait "{file}"')
 
 [files.bookmarks]              # 'p jumps to the folder
 p = "D:\\04_Projects"
@@ -140,7 +160,7 @@ A sequence is a string of keys: `"gw"`, `"<C-e>"` (Ctrl+E), `"<A-x>"` (Alt+X), `
 Actions: `down`, `up`, `half-down`, `half-up`, `page-down`, `page-up`, `top`, `bottom`,
 `parent`, `enter`, `open`, `open-with`, `back`, `forward`, `toggle-select`, `visual`, `visual-unset`,
 `select-all`, `invert-select`, `escape`, `copy`, `cut`, `paste`, `paste-force`, `unyank`, `trash`, `delete`,
-`create`, `rename`, `undo`, `search`, `search-next`, `search-prev`, `filter`, `toggle-hidden`,
+`create`, `rename`, `bulk-rename`, `extract`, `compress`, `undo`, `search`, `search-next`, `search-prev`, `filter`, `toggle-hidden`,
 `sort-name`, `sort-modified`, `sort-size`, `sort-ext` (each also with `-rev`), `copy-path`, `copy-dir`,
 `copy-name`, `copy-stem`, `go-home`, `go-downloads`, `go-desktop`, `go-documents`, `go-pictures`,
 `go-config`, `go-temp`, `go-drives`, `new-tab`, `close-tab`, `quit`, `next-tab`, `prev-tab`, `tab-1` … `tab-9`,
@@ -177,6 +197,7 @@ built from its tokens.
 | `error`, `info` | `crit`, `ink_dim` | messages |
 | `font_list`, `font_path`, `font_tab`, `font_status`, `font_mode`, `font_info`, `font_preview`, `font_input` | | fonts (`{ family, size, weight }`; `family` can be a theme font: `sans`, `mono`, `display`) |
 | `wave` | none | the XMB wave behind the columns (as in `[bar]`) |
+| `caption_glyph`, `caption_hover`, `caption_close`, `caption_button_width` | `ink_dim`, `white@0.07`, `crit`, 46 | the window buttons of the own title bar: glyphs, hover fill, the close button's hover fill, width |
 
 ```toml
 [style.files]
@@ -200,6 +221,32 @@ ctrl_enter = "open"                  # Explorer stays one key away
 Tessel's own programs (`tessel-files`, `tessel-dmenu`, …) are found next to `tessel.exe`, so no PATH
 changes are needed.
 
+## Archives
+
+An archive opens like a folder (`l`, →, Enter or a double click; `o` opens it with its own program):
+`D:\Downloads\pack.zip\docs` is a path inside it. Everything works there that does not change it:
+moving, search, filter, sorting, previews of text files, copying names and paths.
+
+- `y` copies entries inside an archive (they stay inside tessel-files: Explorer cannot paste them), `p` in
+  a normal folder extracts them there, " - Copy" names on collisions. `u` removes the extracted files.
+- `E` on archives unpacks each into a new folder named after it; `E` inside an archive extracts the
+  selection next to the archive.
+- `Z` packs the selection into a new archive; the format follows the name you give it.
+- Opening a file inside an archive extracts it to `%TEMP%\tessel-files` first.
+- Changing an archive (deleting, renaming, pasting into it) is not supported: the status line says so.
+
+The work is done by **7-Zip** (`7z.exe` in Program Files) when it is installed: every format, any file
+names. Without it Windows' own `tar.exe` is used: the same formats, but names outside the system code
+page (Cyrillic on an English system, for example) fail. Encrypted archives are not supported yet.
+
+## Bulk rename
+
+`R` (or `r` with a selection) writes the names to a text file, one per line, and opens it in `editor`.
+Change the names, save, come back and press **Enter**: tessel-files renames everything at once (swaps such
+as `a → b, b → a` work), `u` undoes the whole batch. Esc cancels. Keep one line per entry, in the same
+order; if something is wrong (a duplicate, an invalid name, a missing line) nothing is renamed, the status
+line says why, fix the file and press Enter again.
+
 ## How it works
 
 - Folders are read on background threads, so a slow network share does not freeze the window; every
@@ -207,5 +254,10 @@ changes are needed.
 - Copy / move / delete use `IFileOperation`, the same engine as Explorer. Undo keeps its own list:
   a paste is undone by moving the copies to the Recycle Bin (or the moved files back), a Recycle Bin
   delete by putting the files back from `$Recycle.Bin`.
+- Picture previews come from `IShellItemImageFactory`: whatever has a thumbnail in Explorer (photos,
+  videos, PDFs with a PDF handler, PSD with a codec) gets one here; other files fall back to the text preview.
+- The own title bar removes the caption in `WM_NCCALCSIZE` and answers `WM_NCHITTEST` (caption,
+  window buttons, the top resize edge), so the side frames, the shadow and the rounded corners stay
+  the system's.
 - The clipboard holds files in Explorer's format (`CF_HDROP` + "Preferred DropEffect"), and the window
   follows clipboard changes: files copied in Explorer show up as copied here.

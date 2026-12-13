@@ -141,7 +141,9 @@ The launcher always opens on "Apps".
 `tessel-files` is a yazi-style file manager in the Tessel look: three columns (parent / current / preview),
 vim keys (`hjkl`, `gg`/`G`, `/` search, `f` filter, visual mode), tabs, **a clipboard shared with Explorer**
 (`y` / `x` / `p` here, Ctrl+V there and back), copying with the usual Windows progress window, the Recycle Bin
-and `u` to undo (including restoring from the Recycle Bin), bookmarks and a command line.
+and `u` to undo (including restoring from the Recycle Bin), **archives as folders** (zip / 7z / rar / tar…,
+`E` unpacks, `Z` packs; 7-Zip if installed, else Windows' tar), picture previews, bulk rename in your editor,
+its own theme-drawn title bar, bookmarks and a command line.
 `?` inside lists every key. It is a normal window, so it is tiled like any app. Reference:
 [files.md](docs/customization/files.md).
 

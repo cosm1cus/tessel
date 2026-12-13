@@ -160,6 +160,8 @@ pub enum Undo {
     Moved(Vec<(PathBuf, PathBuf)>),
     /// Original paths of items now in the Recycle Bin.
     Trashed(Vec<PathBuf>),
+    /// (from, to) of a bulk rename.
+    BulkRenamed(Vec<(PathBuf, PathBuf)>),
 }
 
 #[derive(Clone, Debug)]
@@ -170,6 +172,10 @@ pub enum Op {
     Rename { from: PathBuf, to: PathBuf },
     Create { path: PathBuf, dir: bool },
     Undo(Undo),
+    /// Unpack archives (whole) / copy entries out of archives (virtual paths) into `dst`.
+    Extract { paths: Vec<PathBuf>, dst: PathBuf },
+    Compress { paths: Vec<PathBuf>, dst: PathBuf },
+    BulkRename(Vec<(PathBuf, PathBuf)>),
 }
 
 #[derive(Clone, Debug, Default)]
@@ -222,7 +228,149 @@ pub fn run(op: Op, owner: isize) -> OpResult {
         Op::Rename { from, to } => rename(&from, &to),
         Op::Create { path, dir } => create(&path, dir),
         Op::Undo(u) => undo(u, owner),
+        Op::Extract { paths, dst } => extract(&paths, &dst),
+        Op::Compress { paths, dst } => compress(&paths, &dst),
+        Op::BulkRename(pairs) => match bulk_rename(&pairs) {
+            Ok(()) => OpResult {
+                message: format!("renamed {}", count(pairs.len())),
+                undo: Some(Undo::BulkRenamed(pairs.clone())),
+                touched: parents(&pairs.iter().map(|(f, _)| f.clone()).collect::<Vec<_>>()),
+                ..Default::default()
+            },
+            Err(e) => OpResult { message: e, error: true, touched: parents(&pairs.iter().map(|(f, _)| f.clone()).collect::<Vec<_>>()), ..Default::default() },
+        },
     }
+}
+
+fn extract(paths: &[PathBuf], dst: &Path) -> OpResult {
+    let (inside, whole): (Vec<PathBuf>, Vec<PathBuf>) = paths.iter().cloned().partition(|p| super::archive::is_virtual(p));
+    let mut made = vec![];
+    let mut errors = vec![];
+    if !inside.is_empty() {
+        match super::archive::extract_members(&inside, dst) {
+            Ok(v) => made.extend(v),
+            Err(e) => errors.push(e),
+        }
+    }
+    for a in &whole {
+        match super::archive::extract_all(a, dst) {
+            Ok(f) => made.push(f),
+            Err(e) => errors.push(format!("{}: {e}", name_of(a))),
+        }
+    }
+    let message = if errors.is_empty() {
+        match made.as_slice() {
+            [one] if !inside.is_empty() || whole.is_empty() => format!("extracted {}", name_of(one)),
+            [one] => format!("unpacked into {}", name_of(one)),
+            v => format!("extracted {}", count(v.len())),
+        }
+    } else {
+        errors.join("; ")
+    };
+    OpResult {
+        message,
+        error: !errors.is_empty(),
+        undo: (!made.is_empty()).then_some(Undo::Copied(made)),
+        touched: vec![dst.to_path_buf()],
+        moved_cut: false,
+    }
+}
+
+fn compress(paths: &[PathBuf], dst: &Path) -> OpResult {
+    let touched = parents(&[dst.to_path_buf()]);
+    if dst.exists() {
+        return OpResult { message: format!("\"{}\" already exists", name_of(dst)), error: true, touched, ..Default::default() };
+    }
+    let Some(dir) = paths.first().and_then(|p| p.parent()) else { return res("nothing to pack", true) };
+    if paths.iter().any(|p| p.parent() != Some(dir)) {
+        return res("pack entries of one folder at a time", true);
+    }
+    let names: Vec<String> = paths.iter().map(|p| name_of(p)).collect();
+    match super::archive::create(dst, dir, &names) {
+        Ok(()) => OpResult {
+            message: format!("packed {} into {}", count(names.len()), name_of(dst)),
+            undo: Some(Undo::Created(dst.to_path_buf())),
+            touched,
+            ..Default::default()
+        },
+        Err(e) => OpResult { message: e, error: true, touched, ..Default::default() },
+    }
+}
+
+/// The edited list of names → (from, to) of the entries that change.
+pub fn plan_bulk(paths: &[PathBuf], text: &str) -> Result<Vec<(PathBuf, PathBuf)>, String> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let mut lines: Vec<&str> = text.lines().map(|l| l.trim_end_matches('\r')).collect();
+    while lines.last().is_some_and(|l| l.trim().is_empty()) {
+        lines.pop();
+    }
+    if lines.len() != paths.len() {
+        return Err(format!("the file has {} lines for {} names: keep one name per line, in the same order", lines.len(), paths.len()));
+    }
+    let mut out = vec![];
+    let mut seen = HashSet::new();
+    for (p, l) in paths.iter().zip(lines) {
+        let name = l.trim();
+        entry::valid_name(name)?;
+        if name.contains(['\\', '/']) {
+            return Err(format!("\"{name}\": a name cannot contain \\ or /"));
+        }
+        let dir = p.parent().map(Path::to_path_buf).unwrap_or_default();
+        let to = dir.join(name);
+        if !seen.insert(lower(&to)) {
+            return Err(format!("\"{name}\" is used twice"));
+        }
+        if name != name_of(p) {
+            out.push((p.clone(), to));
+        }
+    }
+    Ok(out)
+}
+
+/// Rename many entries; swaps (a→b, b→a) work. All or nothing: on an error the done renames are rolled back.
+pub fn bulk_rename(pairs: &[(PathBuf, PathBuf)]) -> Result<(), String> {
+    let sources: HashSet<String> = pairs.iter().map(|(f, _)| lower(f)).collect();
+    for (f, t) in pairs {
+        if !f.exists() {
+            return Err(format!("\"{}\" no longer exists", name_of(f)));
+        }
+        if t.exists() && !same(f, t) && !sources.contains(&lower(t)) {
+            return Err(format!("\"{}\" already exists", name_of(t)));
+        }
+    }
+    // 1: everything to temporary names, 2: temporary names to the new ones
+    let tmp: Vec<PathBuf> = pairs
+        .iter()
+        .enumerate()
+        .map(|(i, (f, _))| f.with_file_name(format!(".tessel-rename-{}-{i}", std::process::id())))
+        .collect();
+    let mut stage1 = 0;
+    let mut err = None;
+    for (i, (f, _)) in pairs.iter().enumerate() {
+        if let Err(e) = std::fs::rename(f, &tmp[i]) {
+            err = Some(format!("{}: {}", name_of(f), entry::short_error(&e)));
+            break;
+        }
+        stage1 += 1;
+    }
+    let mut stage2 = 0;
+    if err.is_none() {
+        for (i, (_, t)) in pairs.iter().enumerate() {
+            if let Err(e) = std::fs::rename(&tmp[i], t) {
+                err = Some(format!("{}: {}", name_of(t), entry::short_error(&e)));
+                break;
+            }
+            stage2 += 1;
+        }
+    }
+    let Some(e) = err else { return Ok(()) };
+    for i in (0..stage2).rev() {
+        let _ = std::fs::rename(&pairs[i].1, &tmp[i]);
+    }
+    for i in (0..stage1).rev() {
+        let _ = std::fs::rename(&tmp[i], &pairs[i].0);
+    }
+    Err(e)
 }
 
 /// (source, name in `dst`) for a paste: collisions get " - Copy" names unless `force`;
@@ -461,6 +609,14 @@ fn undo(u: Undo, owner: HWND) -> OpResult {
                 ..Default::default()
             }
         }
+        Undo::BulkRenamed(pairs) => {
+            let back: Vec<(PathBuf, PathBuf)> = pairs.iter().map(|(f, t)| (t.clone(), f.clone())).collect();
+            let touched = parents(&pairs.iter().map(|(f, _)| f.clone()).collect::<Vec<_>>());
+            match bulk_rename(&back) {
+                Ok(()) => OpResult { message: format!("undone: {} renamed back", count(back.len())), touched, ..Default::default() },
+                Err(e) => OpResult { message: format!("undo: {e}"), error: true, touched, ..Default::default() },
+            }
+        }
         Undo::Trashed(paths) => {
             let (n, errors) = restore(&paths);
             OpResult {
@@ -575,7 +731,16 @@ pub fn peek_file(p: &Path, max_lines: usize) -> Peek {
     let mut buf = vec![0u8; 64 * 1024];
     let n = match std::fs::File::open(p).and_then(|mut f| f.read(&mut buf)) {
         Ok(n) => n,
-        Err(e) => return Peek::Error(entry::short_error(&e)),
+        Err(e) => match super::archive::split(p).filter(|(a, _)| a != p) {
+            Some((a, inner)) => match super::archive::cat(&a, &inner, buf.len()) {
+                Ok(b) => {
+                    buf = b;
+                    buf.len()
+                }
+                Err(e) => return Peek::Error(e),
+            },
+            None => return Peek::Error(entry::short_error(&e)),
+        },
     };
     buf.truncate(n);
     let text = if buf.starts_with(&[0xFF, 0xFE]) {
@@ -636,6 +801,51 @@ pub fn properties(owner: HWND, path: &Path) {
     let f = wide(&path.to_string_lossy());
     unsafe {
         let _ = SHObjectProperties(Some(owner), SHOP_FILEPATH, PCWSTR(f.as_ptr()), PCWSTR::null());
+    }
+}
+
+/// A thumbnail from the shell (pictures, videos, PDFs… anything with a thumbnail handler) at most `px` big:
+/// (width, height, premultiplied BGRA top-down). None when there is no real thumbnail (no icon fallback).
+pub fn thumbnail(path: &Path, px: i32) -> Option<(u32, u32, Vec<u8>)> {
+    use windows::Win32::Graphics::Gdi::*;
+    let w = wide(&path.to_string_lossy());
+    unsafe {
+        let f: IShellItemImageFactory = SHCreateItemFromParsingName(PCWSTR(w.as_ptr()), None).ok()?;
+        let hb = f.GetImage(SIZE { cx: px, cy: px }, SIIGBF_RESIZETOFIT | SIIGBF_THUMBNAILONLY).ok()?;
+        let mut bm = BITMAP::default();
+        GetObjectW(hb.into(), std::mem::size_of::<BITMAP>() as i32, Some(&mut bm as *mut BITMAP as *mut _));
+        let (bw, bh) = (bm.bmWidth, bm.bmHeight.abs());
+        if bw <= 0 || bh <= 0 {
+            let _ = DeleteObject(hb.into());
+            return None;
+        }
+        let mut bi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: bw,
+                biHeight: -bh,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut buf = vec![0u8; (bw * bh * 4) as usize];
+        let dc = GetDC(None);
+        let got = GetDIBits(dc, hb, 0, bh as u32, Some(buf.as_mut_ptr() as *mut _), &mut bi, DIB_RGB_COLORS);
+        ReleaseDC(None, dc);
+        let _ = DeleteObject(hb.into());
+        if got == 0 {
+            return None;
+        }
+        // pictures without transparency come with alpha 0 everywhere
+        if buf.as_chunks::<4>().0.iter().all(|p| p[3] == 0) {
+            for p in buf.as_chunks_mut::<4>().0 {
+                p[3] = 255;
+            }
+        }
+        Some((bw as u32, bh as u32, buf))
     }
 }
 
@@ -719,6 +929,57 @@ mod tests {
         std::fs::write(&b, [1u8, 0, 2, 3]).unwrap();
         assert_eq!(peek_file(&b, 10), Peek::Binary);
         assert!(matches!(peek_file(&dir.join("missing"), 10), Peek::Error(_)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn shell_thumbnails() {
+        let root = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_default();
+        let img = root.join("Web\\Wallpaper\\Windows\\img0.jpg");
+        if !img.is_file() {
+            return;
+        }
+        unsafe {
+            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
+        }
+        let (w, h, px) = thumbnail(&img, 256).expect("a thumbnail for a jpeg");
+        assert!(w <= 256 && h <= 256 && (w == 256 || h == 256), "{w}x{h}");
+        assert_eq!(px.len(), (w * h * 4) as usize);
+        assert!(px.as_chunks::<4>().0.iter().any(|p| p[3] == 255 && p[0] > 0), "opaque, not empty");
+        assert!(thumbnail(&root.join("win.ini"), 256).is_none(), "no icon fallback for text files");
+    }
+
+    #[test]
+    fn bulk_plans_and_swaps() {
+        let dir = std::env::temp_dir().join(format!("tessel-files-bulk-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for (n, t) in [("a.txt", "A"), ("b.txt", "B"), ("c.txt", "C")] {
+            std::fs::write(dir.join(n), t).unwrap();
+        }
+        let paths: Vec<PathBuf> = ["a.txt", "b.txt", "c.txt"].iter().map(|n| dir.join(n)).collect();
+        assert!(plan_bulk(&paths, "x\r\ny\r\n").is_err(), "line count must match");
+        assert!(plan_bulk(&paths, "x\ny\nx\n").is_err(), "duplicates");
+        assert!(plan_bulk(&paths, "x\ny\nz:z\n").is_err(), "invalid names");
+        assert!(plan_bulk(&paths, "x\nsub\\y\nz\n").is_err(), "no folders");
+        assert_eq!(plan_bulk(&paths, "\u{feff}a.txt\nb.txt\nc.txt\n\n").unwrap(), vec![], "nothing changed");
+        // a swap and a plain rename
+        let plan = plan_bulk(&paths, "b.txt\r\na.txt\r\n  d.txt  \r\n").unwrap();
+        assert_eq!(plan.len(), 3);
+        bulk_rename(&plan).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "B");
+        assert_eq!(std::fs::read_to_string(dir.join("b.txt")).unwrap(), "A");
+        assert_eq!(std::fs::read_to_string(dir.join("d.txt")).unwrap(), "C");
+        // undo puts everything back
+        let u = undo(Undo::BulkRenamed(plan), HWND::default());
+        assert!(!u.error, "{}", u.message);
+        assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "A");
+        assert_eq!(std::fs::read_to_string(dir.join("c.txt")).unwrap(), "C");
+        // a collision with an entry outside the set fails before touching anything
+        std::fs::write(dir.join("e.txt"), "E").unwrap();
+        let plan = plan_bulk(&paths, "e.txt\nb.txt\nc.txt\n").unwrap();
+        assert!(bulk_rename(&plan).is_err());
+        assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "A");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
