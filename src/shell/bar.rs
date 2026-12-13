@@ -520,6 +520,7 @@ impl Bar {
                     let name = it.cfg.names.as_ref().and_then(|m| m.get(&key)).cloned().unwrap_or_else(|| key.clone());
                     let get = |k: &str| match k {
                         "index" => Some(n.to_string()),
+                        "roman" => Some(super::ornament::roman(n)),
                         "name" => Some(name.clone()),
                         "windows" => Some(wins.to_string()),
                         _ => None,
@@ -901,6 +902,12 @@ fn brackets(c: &mut gfx::Canvas, r: RectF, len: f32, col: Color, s: f32) {
     c.line(x0, y1, x0 + len * 0.6, y1, t, col.alpha(0.5));
 }
 
+/// Світіння за блоком `r`: еліпс у `size` разів ширший і трохи вищий за блок.
+fn glow(c: &mut gfx::Canvas, r: RectF, col: Color, size: f32) {
+    let (w, h) = (r.w * size.max(0.1) * 1.25, r.h * size.max(0.1) * 1.1);
+    c.glow(RectF::new(r.x + (r.w - w) / 2.0, r.y + (r.h - h) / 2.0, w, h), col);
+}
+
 fn meter(c: &mut gfx::Canvas, r: RectF, frac: f32, stops: &[(f32, Color)], track: Color) {
     c.fill_round(r, r.h / 2.0, Paint::Solid(track));
     let f = RectF::new(r.x, r.y, (r.w * frac.clamp(0.0, 1.0)).max(r.h), r.h);
@@ -1014,6 +1021,14 @@ fn draw(c: &mut gfx::Canvas, f: &Frame, hits: &mut Vec<(RectF, Hit)>) {
     } else {
         let shape = [(x0 + cut, y0), (x1, y0), (x1, y1 - cut), (x1 - cut, y1), (x0, y1), (x0, y0 + cut)];
         c.polygon(&shape, Some(paint(&bg, true)), border);
+    }
+    if let Some(wv) = &st.wave {
+        c.push_clip(panel.inset(px(1.0), px(1.0)));
+        super::ornament::wave(c, &wv.resolve(f.t), panel, s);
+        c.pop_clip();
+    }
+    if let Some(fr) = &st.frame {
+        super::ornament::frame(c, &fr.resolve(f.t), panel, s);
     }
     // шлейф уздовж краю (на активному моніторі яскравіший)
     let edge = st.accent_edge.trim().to_ascii_lowercase();
@@ -1154,6 +1169,11 @@ fn draw_module(c: &mut gfx::Canvas, f: &Frame, i: usize, r: RectF, cy: f32, hits
     let decor = matches!(v.body, Body::Barcode | Body::Spacer | Body::Separator) && !interactive(&f.items[i].cfg);
     let hovered = f.m.hover == Some(Hit::Module(i)) && !decor;
     let plain_hover = !matches!(v.body, Body::Title { .. } | Body::Workspaces(_) | Body::Tray | Body::Spacer);
+    if let Some(gc) = &l.glow
+        && !matches!(v.body, Body::Workspaces(_))
+    {
+        glow(c, r, f.t.resolve(gc).into(), l.glow_size.unwrap_or(1.0));
+    }
     if hovered && plain_hover {
         c.fill(r, Paint::Solid(f.hover_col(l)));
     }
@@ -1208,6 +1228,9 @@ fn draw_module(c: &mut gfx::Canvas, f: &Frame, i: usize, r: RectF, cy: f32, hits
                 let cw = cell_width(c, f, cl);
                 let cr = RectF::new(x, r.y, cw, r.h);
                 let k = &cl.look;
+                if let Some(gc) = &k.glow {
+                    glow(c, cr, f.t.resolve(gc).into(), k.glow_size.unwrap_or(1.0));
+                }
                 if f.m.hover == Some(Hit::Cell(i, cl.n)) {
                     c.fill(cr, Paint::Solid(f.hover_col(k)));
                 }

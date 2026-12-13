@@ -128,7 +128,8 @@ pub enum BorderMode {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct OverlayCfg {
-    pub mode: BorderMode,
+    /// Не задано — з секції `[border]` теми, а там теж ні — "dwm".
+    pub mode: Option<BorderMode>,
     /// Товщина, px при 100%. Типово 2.
     pub width: Option<f32>,
     /// Радіус кутів, px при 100%. Типово 8 (як у вікон Windows 11).
@@ -331,7 +332,7 @@ impl DecorCfg {
         let th: OverlayCfg = if t.sections.contains_key("border") { t.section("border") } else { OverlayCfg::default() };
         let o = &self.border;
         OverlayCfg {
-            mode: o.mode,
+            mode: o.mode.or(th.mode),
             width: o.width.or(th.width),
             radius: o.radius.or(th.radius),
             active: o.active.clone().or(th.active),
@@ -340,6 +341,11 @@ impl DecorCfg {
             rotate: o.rotate.or(th.rotate),
             rotate_period: o.rotate_period.or(th.rotate_period),
         }
+    }
+
+    /// Режим рамки: `[decor.border] mode` конфігу, інакше `[border] mode` теми, інакше DWM.
+    pub fn border_mode(&self, t: &Theme) -> BorderMode {
+        self.overlay_cfg(t).mode.unwrap_or_default()
     }
 
     /// Колір рамки DWM вікон без фокусу в режимі оверлею (`[decor.border] inactive`).
@@ -392,7 +398,7 @@ mod tests {
         assert!(w.is_empty());
         let t = Theme::builtin();
         assert!(d.for_window(&t, None).attrs(&t).is_empty());
-        assert_eq!(d.border.mode, BorderMode::Dwm);
+        assert_eq!(d.border_mode(&Theme::builtin()), BorderMode::Dwm);
         assert_eq!(d.animations.move_spec(180), Spec { ms: 180, curve: Curve::Default });
         assert_eq!(d.animations.open_spec().ms, 0);
         assert_eq!(d.animations.ws_spec().ms, 0);

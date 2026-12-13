@@ -13,6 +13,7 @@ use windows::Win32::Graphics::Imaging::*;
 use windows::core::{Interface, PCWSTR};
 
 use crate::shell::gfx::{Align, Canvas, Color, Font, Gfx, Paint, RectF};
+use crate::shell::ornament;
 use crate::theme::{ColorRef, Fill, FontSpec, Theme};
 
 /// Стиль лаунчера. Розміри — px при масштабі 100%.
@@ -100,6 +101,15 @@ pub struct LauncherStyle {
     pub font_start_item: FontSpec,
     pub font_start_header: FontSpec,
     pub font_start_letter: FontSpec,
+    // ---- прикраси тем ----
+    /// XMB-хвиля на тлі панелі.
+    pub wave: Option<ornament::Wave>,
+    /// Рамка з ромбами всередині панелі.
+    pub frame: Option<ornament::Frame>,
+    /// Світіння за іконкою вибраного рядка (як на PSP).
+    pub selection_glow: Option<ColorRef>,
+    /// Знак праворуч у вибраному рядку замість «↵».
+    pub selection_mark: Option<String>,
 }
 
 fn font(family: &str, size: f32, weight: u32) -> FontSpec {
@@ -176,6 +186,10 @@ impl Default for LauncherStyle {
             font_start_item: font("sans", 13.5, 500),
             font_start_header: font("mono", 9.5, 600),
             font_start_letter: font("display", 10.0, 400),
+            wave: None,
+            frame: None,
+            selection_glow: None,
+            selection_mark: None,
         }
     }
 }
@@ -324,6 +338,10 @@ pub struct Look {
     pub f_start_item: Font,
     pub f_start_header: Font,
     pub f_start_letter: Font,
+    pub wave: Option<ornament::WaveR>,
+    pub frame: Option<ornament::FrameR>,
+    pub sel_glow: Option<Color>,
+    pub mark: String,
 }
 
 impl Look {
@@ -392,6 +410,10 @@ impl Look {
             f_start_item: gfont(th, &st.font_start_item, "sans", s),
             f_start_header: gfont(th, &st.font_start_header, "mono", s),
             f_start_letter: gfont(th, &st.font_start_letter, "display", s),
+            wave: st.wave.as_ref().map(|w| w.resolve(th)),
+            frame: st.frame.as_ref().map(|f| f.resolve(th)),
+            sel_glow: st.selection_glow.as_ref().map(col),
+            mark: st.selection_mark.clone().unwrap_or_else(|| "↵".into()),
         }
     }
 
@@ -451,6 +473,14 @@ pub fn draw_chrome(c: &mut Canvas, lk: &Look, wf: f32, panel_h: f32, ch: &Chrome
         let cut = px(lk.cut);
         let (x0, y0, x1, y1) = (panel.x + 1.0, panel.y + 1.0, panel.right() - 1.0, panel.bottom() - 1.0);
         c.polygon(&[(x0 + cut, y0), (x1, y0), (x1, y1 - cut), (x1 - cut, y1), (x0, y1), (x0, y0 + cut)], Some(paint(&lk.panel, true)), border);
+    }
+    if let Some(w) = &lk.wave {
+        c.push_clip(panel.inset(px(2.0), px(2.0)));
+        ornament::wave(c, w, panel, lk.s);
+        c.pop_clip();
+    }
+    if let Some(f) = &lk.frame {
+        ornament::frame(c, f, panel, lk.s);
     }
     // рядок вводу
     let (pw, _) = if ch.prompt.chars().count() > 1 { c.g.measure(ch.prompt, &lk.f_prompt) } else { (0.0, 0.0) };
@@ -538,10 +568,16 @@ pub fn draw_row(c: &mut Canvas, lk: &Look, r: RectF, v: &RowView) {
         if lk.bar_w > 0.0 {
             c.fill(RectF::new(r.x, r.y, px(lk.bar_w), r.h), Paint::Solid(lk.bar));
         }
-        c.text("↵", &lk.f_enter, RectF::new(r.right() - px(34.0), r.y, px(24.0), r.h), Paint::Solid(lk.accent), Align::Center);
+        c.text(&lk.mark, &lk.f_enter, RectF::new(r.right() - px(34.0), r.y, px(24.0), r.h), Paint::Solid(lk.accent), Align::Center);
     }
     let tx = if lk.show_icons {
         let ib = RectF::new(r.x + px(14.0), r.y + (r.h - px(lk.icon)) / 2.0, px(lk.icon), px(lk.icon));
+        if v.selected
+            && let Some(g) = lk.sel_glow
+        {
+            let d = px(lk.icon) * 2.4;
+            c.glow(RectF::new(ib.x + ib.w / 2.0 - d / 2.0, ib.y + ib.h / 2.0 - d * 0.42, d, d * 0.84), g);
+        }
         match (v.icon, v.glyph) {
             (Some(img), _) => c.image(img, ib, 1.0),
             (None, Some((g, col))) => c.text(g, &lk.f_glyph, ib, Paint::Solid(col), Align::Center),

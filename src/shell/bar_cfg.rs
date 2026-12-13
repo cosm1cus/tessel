@@ -412,6 +412,10 @@ pub struct Look {
     pub icon_size: Option<f32>,
     /// Проміжок між елементами всередині (воркспейси, трей).
     pub spacing: Option<f32>,
+    /// М'яке світіння за модулем / клітинкою (як підсвітка вибраної іконки на PSP).
+    pub glow: Option<ColorRef>,
+    /// Розмір світіння відносно блоку (1 — по його межах).
+    pub glow_size: Option<f32>,
     /// Вигляд у станах: `[bar.module.cpu.state.critical]`.
     pub state: HashMap<String, Look>,
 }
@@ -444,7 +448,7 @@ impl Look {
     pub fn over(&mut self, top: &Look) {
         over!(self, top; format, label, icon, priority, hidden, color, color2, fill, label_color, icon_color, bg, hover,
             border, brackets, brackets_size, inner, dot, dot_alpha, meter_fill, meter_track, meter_width, meter_height,
-            padding, margin, inset, offset_y, min_width, max_width, icon_size, spacing);
+            padding, margin, inset, offset_y, min_width, max_width, icon_size, spacing, glow, glow_size);
         font_over(&mut self.font, &top.font);
         font_over(&mut self.label_font, &top.label_font);
         font_over(&mut self.icon_font, &top.icon_font);
@@ -586,6 +590,10 @@ pub struct BarStyle {
     pub module: HashMap<String, Look>,
     /// Спільний вигляд станів для всіх модулів: `[bar.state.critical]`.
     pub state: HashMap<String, Look>,
+    /// XMB-хвиля на тлі панелі: `wave = { count = 2, color = "accent@0.1" }`.
+    pub wave: Option<crate::shell::ornament::Wave>,
+    /// Рамка з ромбами всередині панелі: `frame = { corner = 3 }`.
+    pub frame: Option<crate::shell::ornament::Frame>,
 }
 
 impl Default for BarStyle {
@@ -622,6 +630,8 @@ impl Default for BarStyle {
             hover: "accent@0.08".into(),
             module: HashMap::new(),
             state: HashMap::new(),
+            wave: None,
+            frame: None,
         }
     }
 }

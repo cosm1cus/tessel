@@ -306,6 +306,7 @@ pub const SHIPPED: &[(&str, &str)] = &[
     ("neon", include_str!("../config/themes/neon.toml")),
     ("nord", include_str!("../config/themes/nord.toml")),
     ("paper", include_str!("../config/themes/paper.toml")),
+    ("nocturne", include_str!("../config/themes/nocturne.toml")),
 ];
 
 /// Каталог тем користувача: `themes` поруч із config.toml.
@@ -839,6 +840,8 @@ mod tests {
                 // стилі компонентів розбираються без помилок
                 t.try_section::<crate::osd::OsdStyle>("osd").unwrap();
                 t.try_section::<crate::shell::dock::DockStyle>("dock").unwrap();
+                t.try_section::<crate::shell::bar_cfg::BarStyle>("bar").unwrap();
+                t.try_section::<crate::shell::launcher::style::LauncherStyle>("launcher").unwrap();
                 assert!(t.sections.contains_key("osd") && t.sections.contains_key("dock"));
             }
         }
@@ -937,8 +940,8 @@ mod tests {
         install_shipped(&d.0);
         assert_eq!(std::fs::read_to_string(d.0.join("nord.toml")).unwrap(), "# моя\n", "файл користувача не чіпаємо");
         assert_eq!(std::fs::read_to_string(d.0.join("neon.toml")).unwrap(), SHIPPED[0].1);
-        assert_eq!(list_in(Some(&d.0)), ["custom", "neon", "nord", "paper"]);
-        assert_eq!(list_in(None), ["neon", "nord", "paper"]);
+        assert_eq!(list_in(Some(&d.0)), ["custom", "neon", "nocturne", "nord", "paper"]);
+        assert_eq!(list_in(None), ["neon", "nocturne", "nord", "paper"]);
     }
 
     #[test]

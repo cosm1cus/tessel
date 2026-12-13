@@ -1612,7 +1612,7 @@ impl Wm {
     fn update_border(&mut self) {
         let t = crate::theme::current();
         let d = &self.cfg.decor;
-        let overlay_mode = d.border.mode == BorderMode::Overlay;
+        let overlay_mode = d.border_mode(&t) == BorderMode::Overlay;
         let fg = win::foreground();
         let active = if self.cfg.border.enabled {
             if self.scratch_shown && self.scratch.contains(&fg) {

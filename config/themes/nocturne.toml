@@ -1,0 +1,241 @@
+# Tessel — тема «nocturne»: PSP XMB + готика середини 2000-х (DMC, Silent Hill, старі FF).
+# Майже чорне тло з вином, кров'яний акцент, старе золото, антиква з засічками,
+# римські цифри, XMB-хвиля на тлі, рамки з «коштовностями», м'яке світіння вибраного.
+# Увімкнути: у config.toml  theme = "nocturne"
+
+name = "nocturne"
+extends = "neon"
+
+[colors]
+bg = "#0a0608@0.94"
+bg2 = "#150b11@0.96"
+line = "#c9a45c@0.16"
+line2 = "#c9a45c@0.34"
+ink = "#ece3d3"               # кістка / пергамент
+ink_dim = "#a39383"
+ink_faint = "#5e4d4a"
+accent = "#d4314a"            # кров
+accent2 = "#c9a45c"           # старе золото
+accent3 = "#7b4a8e"           # аметист
+warn = "#e0a84a"
+crit = "#ff3b55"
+white = "#fff8ec"
+black = "#000000"
+panel_top = "#1b0d14"
+panel_bottom = "#060307"
+wine = "#5a0f1c"              # свій токен: темне вино
+
+[gradients]
+# «позолота» замість хрому
+chrome = [[0.0, "#fff2d6"], [0.5, "#d9b46a"], [1.0, "#8f6b2e"]]
+accent = [[0.0, "accent@0"], [0.5, "accent"], [1.0, "accent@0"]]
+gold = [[0.0, "accent2@0"], [0.5, "accent2@0.75"], [1.0, "accent2@0"]]
+
+[fonts]
+# антиква для тексту, римські капітелі для цифр і заголовків, чистий «цифровий» Geist для значень
+sans = { family = "Cormorant Garamond", size = 15, weight = 600 }
+mono = { family = "Geist", size = 11, weight = 400 }
+display = { family = "Cinzel", size = 12, weight = 500 }
+
+[sizes]
+radius = 0
+cut = 0
+
+# ---------------- бар ----------------
+[bar]
+height = 32
+cut = 0
+radius = 0
+background = ["panel_top", "panel_bottom"]
+border = "line2"
+accent = "grad:accent"
+accent_height = 1
+accent_start = 0.0
+accent_alpha = 0.7
+accent_alpha_unfocused = 0.25
+hover = "accent@0.10"
+wave = { color = "accent@0.07", edge = "accent2@0.2", count = 2, amplitude = 0.22, length = 760, thickness = 0.55, y = 0.5 }
+frame = { color = "accent2@0.42", jewel = "accent", inset = 3, corner = 2.5, center = 0 }
+
+[bar.module.logo]
+color = "accent"
+color2 = "wine"
+inner = "bg@0.9"
+border = "accent2@0.8"
+glow = "accent@0.35"
+glow_size = 1.4
+
+[bar.module.workspaces]
+format = "{roman}"
+font = { family = "display", size = 11.5, weight = 600 }
+min_width = 27
+spacing = 1
+offset_y = -0.5
+dot = "accent2"
+[bar.module.workspaces.state.empty]
+color = "ink_faint"
+[bar.module.workspaces.state.occupied]
+color = "ink"
+[bar.module.workspaces.state.visible]
+color = "accent2"
+[bar.module.workspaces.state.focused]
+color = "white"
+bg = "accent@0"
+brackets = "accent@0"
+glow = "accent@0.6"
+glow_size = 1.15
+
+[bar.module.scratchpad]
+font = { family = "display", size = 10.5, weight = 600 }
+[bar.module.scratchpad.state.shown]
+bg = "accent3@0"
+brackets = "accent3@0"
+glow = "accent3@0.5"
+
+[bar.module.title]
+font = { family = "sans", size = 15.5, weight = 600 }
+bg = "accent@0"
+hover = "accent@0.08"
+border = "accent2@0.35"
+offset_y = -1
+
+[bar.module.clock]
+fill = "grad:chrome"
+font = { family = "display", size = 13, weight = 600 }
+label_color = "ink_dim"
+label_font = { family = "sans", size = 11, weight = 600 }
+brackets = "accent2@0"
+glow = "accent@0.18"
+glow_size = 1.3
+
+[bar.module.cpu]
+label_font = { family = "display", size = 7.5, weight = 700 }
+label_color = "accent2@0.8"
+meter_fill = ["wine", "accent"]
+meter_track = "accent2@0.12"
+[bar.module.mem]
+label_font = { family = "display", size = 7.5, weight = 700 }
+label_color = "accent2@0.8"
+meter_fill = ["wine", "accent"]
+meter_track = "accent2@0.12"
+[bar.module.disk]
+label_font = { family = "display", size = 7.5, weight = 700 }
+label_color = "accent2@0.8"
+meter_fill = ["wine", "accent"]
+meter_track = "accent2@0.12"
+[bar.module.gpu]
+label_font = { family = "display", size = 7.5, weight = 700 }
+label_color = "accent2@0.8"
+meter_fill = ["wine", "accent"]
+meter_track = "accent2@0.12"
+[bar.module.battery]
+label_font = { family = "display", size = 7.5, weight = 700 }
+label_color = "accent2@0.8"
+meter_fill = ["wine", "accent"]
+meter_track = "accent2@0.12"
+[bar.module.kbd]
+label_font = { family = "display", size = 7.5, weight = 700 }
+label_color = "accent2@0.8"
+
+[bar.module.tray]
+border = "line"
+icon_color = "ink_dim"
+
+[bar.module.separator]
+border = "line2"
+
+# неоновий «штрихкод» сюди не пасує
+[bar.module.barcode]
+hidden = true
+
+# ---------------- лаунчер ----------------
+[launcher]
+width = 720
+row_height = 52
+head_height = 66
+cut = 0
+radius = 0
+panel = ["panel_top", "panel_bottom"]
+border = "line2"
+accent = "accent2"
+head_line = "grad:gold"
+text = "ink"
+text_selected = "white"
+dim = "ink_dim"
+hint = "ink_faint"
+separator = "line"
+selection = [[0.0, "accent@0.30"], [0.6, "accent@0.08"], [1.0, "accent@0"]]
+selection_bar = "accent"
+selection_bar_width = 2
+selection_glow = "accent@0.5"
+selection_mark = "◆"
+tab_active = [[0.0, "accent@0"], [1.0, "accent@0.20"]]
+tab_underline = "accent2"
+tab_text = "ink_dim"
+tab_text_active = "white"
+tab_icon = "ink_faint"
+tab_icon_active = "accent"
+glyph_colors = { folder = "accent2", web = "accent3", calc = "accent", run = "accent" }
+prompt = "❧"
+font_prompt = { family = "Segoe UI Symbol", size = 20, weight = 400 }
+font_query = { family = "sans", size = 24, weight = 500 }
+font_title = { family = "sans", size = 18.5, weight = 600 }
+font_subtitle = { family = "sans", size = 12.5, weight = 500, italic = true }
+font_tab = { family = "sans", size = 15.5, weight = 700 }
+font_footer = { family = "sans", size = 12.5, weight = 500, italic = true }
+font_counter = { family = "display", size = 10, weight = 600 }
+font_start_name = { family = "sans", size = 13, weight = 600 }
+font_start_item = { family = "sans", size = 16, weight = 600 }
+font_start_header = { family = "sans", size = 12.5, weight = 700 }
+font_start_letter = { family = "display", size = 11, weight = 600 }
+start_selection = [[0.0, "accent@0.26"], [1.0, "accent@0.06"]]
+start_selection_border = "accent2@0.6"
+start_scrollbar = "accent2@0.5"
+wave = { color = "accent@0.06", edge = "accent2@0.16", count = 3, amplitude = 0.1, length = 820, thickness = 0.16, y = 0.66 }
+frame = { color = "accent2@0.5", jewel = "accent", inset = 5, corner = 3.5, center = 5, flourish = 44 }
+
+# ---------------- підказка воркспейсів ----------------
+[osd]
+bg = "panel_bottom"
+current_bg = "panel_bottom"
+current_fg = "white"
+busy_fg = "ink"
+empty_fg = "ink_faint"
+border = "line2"
+font = { family = "display", size = 34, weight = 600 }
+numerals = "roman"
+current_glow = "accent@0.65"
+cell = 68
+height = 92
+padding = 18
+opacity = 0.95
+duration_ms = 750
+wave = { color = "accent@0.08", edge = "accent2@0.2", count = 2, amplitude = 0.18, length = 520, thickness = 0.4, y = 0.55 }
+frame = { color = "accent2@0.5", jewel = "accent", inset = 5, corner = 3, center = 4.5, flourish = 60 }
+
+# ---------------- док (типово вимкнений) ----------------
+[dock]
+panel = ["panel_top", "panel_bottom"]
+cut = 0
+radius = 0
+underline = "grad:accent"
+hover = "accent@0.12"
+focus = "accent"
+letter_fg = "accent2"
+letter_font = { family = "display", weight = 600 }
+label_font = { family = "sans", size = 14, weight = 600 }
+
+# ---------------- рамка вікна у фокусі ----------------
+[border]
+mode = "overlay"
+width = 2
+radius = 8
+active = [[0.0, "accent"], [0.45, "wine"], [0.75, "accent2"], [1.0, "accent"]]
+angle = 135
+inactive = "line"
+
+# ---------------- заголовки вікон (лише стандартні) ----------------
+[decor]
+dark_title = true
+caption_color = "#120a0e"
+text_color = "ink"

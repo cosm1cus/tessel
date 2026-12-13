@@ -22,11 +22,18 @@ use crate::win::wide;
 static FONT_GEIST: &[u8] = include_bytes!("../../assets/fonts/Geist.ttf");
 static FONT_GEIST_MONO: &[u8] = include_bytes!("../../assets/fonts/GeistMono.ttf");
 static FONT_MICHROMA: &[u8] = include_bytes!("../../assets/fonts/Michroma.ttf");
+static FONT_CORMORANT: &[u8] = include_bytes!("../../assets/fonts/CormorantGaramond.ttf");
+static FONT_CINZEL: &[u8] = include_bytes!("../../assets/fonts/Cinzel.ttf");
 
 pub const SANS: &str = "Geist";
 pub const MONO: &str = "Geist Mono";
 pub const DISPLAY: &str = "Michroma";
 pub const ICONS: &str = "Segoe Fluent Icons";
+/// Вбудовані шрифти тем (OFL): класична антиква з кирилицею і римські капітелі (лише латиниця).
+pub const SERIF: &str = "Cormorant Garamond";
+pub const CAPS: &str = "Cinzel";
+/// Шрифти, що беруться з власної колекції, а не з системи.
+const EMBEDDED: [&str; 5] = [SANS, MONO, DISPLAY, SERIF, CAPS];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Color(pub f32, pub f32, pub f32, pub f32);
@@ -124,7 +131,7 @@ impl Gfx {
         unsafe {
             let family = wide(key.family);
             // вбудовані шрифти — з власної колекції, решта (з теми) — системні
-            let custom = [SANS, MONO, DISPLAY].contains(&key.family);
+            let custom = EMBEDDED.contains(&key.family);
             let coll: Option<IDWriteFontCollection> =
                 if custom { self.fonts.as_ref().and_then(|c| c.cast().ok()) } else { None };
             let f = self
@@ -174,7 +181,7 @@ fn load_fonts(dw: &IDWriteFactory5) -> windows::core::Result<IDWriteFontCollecti
         let loader = dw.CreateInMemoryFontFileLoader()?;
         dw.RegisterFontFileLoader(&loader)?;
         let builder = dw.CreateFontSetBuilder()?;
-        for data in [FONT_GEIST, FONT_GEIST_MONO, FONT_MICHROMA] {
+        for data in [FONT_GEIST, FONT_GEIST_MONO, FONT_MICHROMA, FONT_CORMORANT, FONT_CINZEL] {
             let file = loader.CreateInMemoryFontFileReference(dw, data.as_ptr() as _, data.len() as u32, None)?;
             builder.AddFontFile(&file)?;
         }
@@ -219,7 +226,7 @@ impl Font {
 /// один раз на процес — їх стільки, скільки різних шрифтів у темах.
 pub fn intern(s: &str) -> &'static str {
     static NAMES: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
-    if let Some(k) = [SANS, MONO, DISPLAY, ICONS].into_iter().find(|k| *k == s) {
+    if let Some(k) = [SANS, MONO, DISPLAY, ICONS, SERIF, CAPS].into_iter().find(|k| *k == s) {
         return k;
     }
     let mut names = NAMES.lock().unwrap();
@@ -451,6 +458,52 @@ impl Canvas<'_> {
                 && let Some(b) = self.brush(&Paint::Solid(c), &bounds)
             {
                 self.rt.DrawGeometry(&geo, &b, w, None);
+            }
+        }
+    }
+
+    /// М'яке світіння: еліпс, вписаний у `r`, з кольором `c` у центрі, що згасає до країв.
+    pub fn glow(&mut self, r: RectF, c: Color) {
+        if r.w <= 0.0 || r.h <= 0.0 || c.3 <= 0.0 {
+            return;
+        }
+        unsafe {
+            let st = [
+                D2D1_GRADIENT_STOP { position: 0.0, color: c.d2d() },
+                D2D1_GRADIENT_STOP { position: 0.45, color: c.alpha(0.55).d2d() },
+                D2D1_GRADIENT_STOP { position: 1.0, color: c.alpha(0.0).d2d() },
+            ];
+            let Ok(coll) = self.rt.CreateGradientStopCollection(&st, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP) else { return };
+            let center = Vector2 { x: r.x + r.w / 2.0, y: r.y + r.h / 2.0 };
+            let props = D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES {
+                center,
+                gradientOriginOffset: Vector2 { x: 0.0, y: 0.0 },
+                radiusX: r.w / 2.0,
+                radiusY: r.h / 2.0,
+            };
+            let Ok(b) = self.rt.CreateRadialGradientBrush(&props, None, &coll) else { return };
+            let e = D2D1_ELLIPSE { point: center, radiusX: r.w / 2.0, radiusY: r.h / 2.0 };
+            self.rt.FillEllipse(&e, &b);
+        }
+    }
+
+    /// Ламана (відкрита) лінія — для хвиль і орнаментів.
+    pub fn polyline(&mut self, pts: &[(f32, f32)], width: f32, p: Paint) {
+        if pts.len() < 2 {
+            return;
+        }
+        unsafe {
+            let Ok(geo) = self.g.d2d.CreatePathGeometry() else { return };
+            let Ok(sink) = geo.Open() else { return };
+            sink.BeginFigure(Vector2 { x: pts[0].0, y: pts[0].1 }, D2D1_FIGURE_BEGIN_HOLLOW);
+            let rest: Vec<Vector2> = pts[1..].iter().map(|p| Vector2 { x: p.0, y: p.1 }).collect();
+            sink.AddLines(&rest);
+            sink.EndFigure(D2D1_FIGURE_END_OPEN);
+            let _ = sink.Close();
+            let (x0, x1) = pts.iter().fold((f32::MAX, f32::MIN), |(a, b), p| (a.min(p.0), b.max(p.0)));
+            let (y0, y1) = pts.iter().fold((f32::MAX, f32::MIN), |(a, b), p| (a.min(p.1), b.max(p.1)));
+            if let Some(b) = self.brush(&p, &RectF::new(x0, y0, (x1 - x0).max(1.0), (y1 - y0).max(1.0))) {
+                self.rt.DrawGeometry(&geo, &b, width, None);
             }
         }
     }

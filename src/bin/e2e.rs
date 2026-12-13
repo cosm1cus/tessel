@@ -516,6 +516,11 @@ fn main() {
         custom_test(&root, &exe);
         return;
     }
+    if let Some(i) = std::env::args().position(|a| a == "--look") {
+        let theme = std::env::args().nth(i + 1).unwrap_or_else(|| "neon".into());
+        look_test(&root, &exe, &theme);
+        return;
+    }
     println!("Автотест Tessel: ~1,5 хв. НЕ ЧІПАЙ клавіатуру і мишу.");
     std::thread::sleep(Duration::from_secs(3));
 
@@ -2448,4 +2453,89 @@ fn custom_test(root: &Path, exe: &Path) {
     let seen = seen_consoles.lock().unwrap().clone();
     t.check(seen.is_empty(), &format!("за весь тест не з'явилось жодного вікна консолі {seen:?}"));
     custom_finish(t, &mut child, &victims, t0);
+}
+
+
+/// `--look <тема>`: запустити Tessel з темою і зняти бар, лаунчер, OSD і вікна з рамкою (~20 с).
+/// Теми беруться з config/themes репозиторію (копіюються в out/look/themes), тож правки видно одразу.
+fn look_test(root: &Path, exe: &Path, theme: &str) {
+    let out = root.join("out").join("look");
+    let _ = std::fs::remove_dir_all(&out);
+    std::fs::create_dir_all(out.join("themes")).unwrap();
+    let bin = exe.parent().unwrap().to_path_buf();
+    let _ = MSG_EXE.set(bin.join("tessel-msg.exe"));
+    for e in std::fs::read_dir(root.join("config").join("themes")).unwrap().flatten() {
+        let _ = std::fs::copy(e.path(), out.join("themes").join(e.file_name()));
+    }
+    let cfg = out.join("config.toml");
+    let def = root.join("config").join("default.toml");
+    std::fs::write(&cfg, format!("include = [{}]\ntheme = {}\n", lit(&def.display().to_string()), lit(theme))).unwrap();
+    println!("Скріншоти теми «{theme}»: ~20 с. НЕ ЧІПАЙ клавіатуру і мишу.");
+    std::thread::sleep(Duration::from_secs(2));
+    let mut t = T {
+        out: out.clone(),
+        dump: out.join("state.json"),
+        report: format!("# Тема «{theme}»\n"),
+        step: 0,
+        fails: 0,
+        mons: monitors::enumerate(),
+        names: HashMap::new(),
+    };
+    let mut child = std::process::Command::new(exe).env("TESSEL_CONFIG", &cfg).spawn().expect("tessel.exe");
+    let up = poll(8000, || find_tessel_events().is_some()) && poll(8000, || !bar_windows().is_empty());
+    t.check(up, "tessel запустився, бар є");
+    let a = spawn_victim_titled(0, "TESSEL-E2E A");
+    let b = spawn_victim_titled(1, "TESSEL-E2E B");
+    std::thread::sleep(Duration::from_millis(2500));
+    let pm = t.mons[0].clone();
+    let bh = (48.0 * pm.dpi as f32 / 96.0).round() as i32;
+    t.shot_rect("screen.png", pm.rect, "Основний монітор");
+    t.shot_rect("bar_left.png", Rect::new(pm.rect.x, pm.rect.y, pm.rect.w / 2, bh), "Бар, ліва половина");
+    t.shot_rect("bar_right.png", Rect::new(pm.rect.x + pm.rect.w / 2, pm.rect.y, pm.rect.w / 2, bh), "Бар, права половина");
+    for (i, m) in t.mons.clone().iter().enumerate().skip(1) {
+        t.shot_rect(&format!("bar_m{}.png", i + 1), Rect::new(m.rect.x, m.rect.y, m.rect.w, bh), "Бар на іншому моніторі");
+    }
+    launcher_closed();
+    chord(&[LALT], ' ');
+    poll(2000, || launcher_window().is_some());
+    std::thread::sleep(Duration::from_millis(1500));
+    type_text("no");
+    std::thread::sleep(Duration::from_millis(600));
+    if let Some(r) = launcher_window().and_then(win::frame_rect) {
+        t.shot_rect("launcher.png", expand(r, 16), "Лаунчер");
+    }
+    chord_vk(&[LCTRL, LSHIFT], 0x25);
+    std::thread::sleep(Duration::from_millis(300));
+    if let Some(r) = launcher_window().and_then(win::frame_rect) {
+        t.shot_rect("launcher_select.png", Rect::new(r.x, r.y, r.w, r.h.min(120)), "Лаунчер: виділення");
+    }
+    chord(&[LCTRL, LSHIFT], '\t');
+    std::thread::sleep(Duration::from_millis(900));
+    if let Some(r) = launcher_window().and_then(win::frame_rect) {
+        t.shot_rect("launcher_start.png", expand(r, 16), "Лаунчер: Start");
+    }
+    tap_vk(0x1B);
+    std::thread::sleep(Duration::from_millis(400));
+    let _ = tmsg(&["workspace", "3"]);
+    poll(1000, || find_visible("TesselOsd").is_some());
+    std::thread::sleep(Duration::from_millis(120));
+    match find_visible("TesselOsd").and_then(win::window_rect) {
+        Some(r) => t.shot_rect("osd.png", expand(r, 24), "OSD"),
+        None => t.note("OSD не встигли зловити"),
+    }
+    let _ = tmsg(&["workspace", "1"]);
+    std::thread::sleep(Duration::from_millis(800));
+    t.shot_rect("screen_after.png", pm.rect, "Основний монітор після повернення");
+    release_all();
+    for h in [a, b] {
+        if win::exists(h) {
+            win::close(h);
+        }
+    }
+    let _ = tmsg(&["quit"]);
+    if !poll(5000, || child.try_wait().ok().flatten().is_some()) {
+        let _ = child.kill();
+    }
+    std::fs::write(out.join("report.md"), &t.report).unwrap();
+    println!("Готово: {} помилок. Скріншоти: {}", t.fails, out.display());
 }

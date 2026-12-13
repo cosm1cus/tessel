@@ -14,6 +14,7 @@ pub mod launcher;
 pub mod launcher_cfg;
 pub mod modules;
 pub mod startmenu;
+pub mod ornament;
 pub mod sysinfo;
 pub mod textedit;
 pub mod tray;

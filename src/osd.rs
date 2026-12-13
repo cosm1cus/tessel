@@ -8,11 +8,12 @@ use std::sync::atomic::{AtomicIsize, Ordering};
 
 use serde::Deserialize;
 use windows::Win32::Foundation::*;
-use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{PCWSTR, w};
+use windows::core::w;
 
 use crate::geom::Rect;
+use crate::shell::gfx::{Align, Canvas, Color, Font, Gfx, Paint, RectF, Surface};
+use crate::shell::ornament;
 use crate::theme::{ColorRef, FontSpec, Rgba, Theme};
 use crate::win::{hwnd, val};
 
@@ -63,6 +64,13 @@ pub struct OsdStyle {
     /// Заокруглення кутів вікна і плитки поточного воркспейсу, px при 100%.
     pub radius: f32,
     pub cell_radius: f32,
+    /// "arabic" (1…9) або "roman" (I…IX).
+    pub numerals: String,
+    /// Світіння за поточним воркспейсом.
+    pub current_glow: Option<ColorRef>,
+    /// XMB-хвиля на тлі і рамка з ромбами (як у `[bar]`).
+    pub wave: Option<ornament::Wave>,
+    pub frame: Option<ornament::Frame>,
 }
 
 impl Default for OsdStyle {
@@ -87,12 +95,16 @@ impl Default for OsdStyle {
             padding: 12.0,
             radius: 0.0,
             cell_radius: 0.0,
+            numerals: "arabic".into(),
+            current_glow: None,
+            wave: None,
+            frame: None,
         }
     }
 }
 
 /// Стиль, перетворений для GDI (кольори COLORREF, розміри в px при 100%).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 struct Look {
     enabled: bool,
     bg: u32,
@@ -113,6 +125,10 @@ struct Look {
     padding: f32,
     radius: f32,
     cell_radius: f32,
+    roman: bool,
+    glow: Option<Color>,
+    wave: Option<ornament::WaveR>,
+    frame: Option<ornament::FrameR>,
 }
 
 /// Колір поверх непрозорого фону (GDI не знає альфи).
@@ -152,6 +168,10 @@ impl Look {
             padding: fin(st.padding, d.padding, 0.0, 200.0),
             radius: fin(st.radius, d.radius, 0.0, 200.0),
             cell_radius: fin(st.cell_radius, d.cell_radius, 0.0, 200.0),
+            roman: st.numerals.trim().eq_ignore_ascii_case("roman"),
+            glow: st.current_glow.as_ref().map(|c| t.resolve(c).into()),
+            wave: st.wave.as_ref().map(|w| w.resolve(t)),
+            frame: st.frame.as_ref().map(|f| f.resolve(t)),
         }
     }
 }
@@ -161,6 +181,7 @@ struct OsdState {
     current: usize,
     busy: Vec<bool>,
     dpi: u32,
+    mon: Rect,
     look: Look,
 }
 
@@ -186,6 +207,8 @@ fn place(look: &Look, mon: Rect, dpi: u32) -> (i32, i32, i32, i32) {
 /// Створює вікно підказки. Викликати в потоці з чергою повідомлень (потік подій).
 pub fn init(hinst: HINSTANCE) {
     unsafe {
+        // WIC у Gfx потребує COM у цьому потоці
+        let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
         let class = w!("TesselOsd");
         let wc = WNDCLASSEXW {
             cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
@@ -210,7 +233,6 @@ pub fn init(hinst: HINSTANCE) {
             None,
         );
         if let Ok(h) = h {
-            let _ = SetLayeredWindowAttributes(h, COLORREF(0), ALPHA, LWA_ALPHA);
             HWND_OSD.store(val(h), Ordering::SeqCst);
         }
     }
@@ -226,32 +248,38 @@ pub fn show(current: usize, busy: Vec<bool>, mon: Rect, dpi: u32) {
     if !look.enabled {
         return;
     }
-    let (x, y, w, ht) = place(&look, mon, dpi);
-    *STATE.lock().unwrap() = Some(OsdState { current, busy, dpi, look });
+    *STATE.lock().unwrap() = Some(OsdState { current, busy, dpi, mon, look });
     unsafe {
-        let _ = SetWindowPos(hwnd(h), Some(HWND_TOPMOST), x, y, w, ht, SWP_NOACTIVATE | SWP_SHOWWINDOW);
-        let _ = InvalidateRect(Some(hwnd(h)), None, true);
         let _ = PostMessageW(Some(hwnd(h)), WM_OSD_SHOW, WPARAM(0), LPARAM(0));
     }
 }
 
-/// Заокруглені кути вікна (регіон); 0 — прибрати регіон, якщо він був.
-static ROUNDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+thread_local! {
+    /// Direct2D для підказки — у потоці її вікна.
+    static GFX: std::cell::RefCell<Option<(Gfx, Option<Surface>)>> = const { std::cell::RefCell::new(None) };
+}
 
-unsafe fn set_corners(h: HWND, st: &OsdState) {
-    unsafe {
-        let r = scaled(st.look.radius, st.dpi);
-        if r > 0 {
-            let mut rc = RECT::default();
-            let _ = GetClientRect(h, &mut rc);
-            let rgn = CreateRoundRectRgn(0, 0, rc.right + 1, rc.bottom + 1, 2 * r, 2 * r);
-            // регіоном тепер володіє система
-            SetWindowRgn(h, Some(rgn), true);
-            ROUNDED.store(true, Ordering::Relaxed);
-        } else if ROUNDED.swap(false, Ordering::Relaxed) {
-            SetWindowRgn(h, None, true);
+/// Намалювати підказку і показати з непрозорістю `alpha`.
+fn render(h: HWND, st: &OsdState, alpha: u8) {
+    let (x, y, w, ht) = place(&st.look, st.mon, st.dpi);
+    GFX.with(|cell| {
+        let mut cell = cell.borrow_mut();
+        if cell.is_none() {
+            match Gfx::new() {
+                Ok(g) => *cell = Some((g, None)),
+                Err(e) => {
+                    crate::log::warn(format!("підказка воркспейсів: Direct2D недоступний: {e}"));
+                    return;
+                }
+            }
         }
-    }
+        let Some((g, surf)) = cell.as_mut() else { return };
+        if surf.as_ref().is_none_or(|s| s.w != w || s.h != ht) {
+            *surf = Surface::new(g, w, ht);
+        }
+        let Some(sf) = surf.as_ref() else { return };
+        sf.present_alpha(g, h, x, y, alpha, |c| paint(c, st, w as f32, ht as f32));
+    });
 }
 
 unsafe extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -259,11 +287,11 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
         match m {
             WM_OSD_SHOW => {
                 let Some(st) = STATE.lock().unwrap().clone() else { return LRESULT(0) };
-                set_corners(h, &st);
                 // повторний показ під час згасання — знову повна яскравість
                 let _ = KillTimer(Some(h), TIMER_FADE);
                 FADE.store(0, std::sync::atomic::Ordering::Relaxed);
-                let _ = SetLayeredWindowAttributes(h, COLORREF(0), st.look.alpha, LWA_ALPHA);
+                render(h, &st, st.look.alpha);
+                let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
                 SetTimer(Some(h), TIMER_HIDE, st.look.duration_ms, None);
                 LRESULT(0)
             }
@@ -273,25 +301,19 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
                 LRESULT(0)
             }
             WM_TIMER if wp.0 == TIMER_FADE => {
-                let (alpha, steps) =
-                    STATE.lock().unwrap().as_ref().map(|s| (s.look.alpha, s.look.fade_steps)).unwrap_or((ALPHA, 9));
+                let Some(st) = STATE.lock().unwrap().clone() else {
+                    let _ = KillTimer(Some(h), TIMER_FADE);
+                    return LRESULT(0);
+                };
+                let (alpha, steps) = (st.look.alpha, st.look.fade_steps);
                 // згасання (типово за ~150 мс)
                 let step = FADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
                 if step >= steps {
                     let _ = KillTimer(Some(h), TIMER_FADE);
                     let _ = ShowWindow(h, SW_HIDE);
-                    let _ = SetLayeredWindowAttributes(h, COLORREF(0), alpha, LWA_ALPHA);
                 } else {
-                    let a = (alpha as u32 * (steps - step) / steps) as u8;
-                    let _ = SetLayeredWindowAttributes(h, COLORREF(0), a, LWA_ALPHA);
+                    render(h, &st, (alpha as u32 * (steps - step) / steps) as u8);
                 }
-                LRESULT(0)
-            }
-            WM_PAINT => {
-                let mut ps = PAINTSTRUCT::default();
-                let dc = BeginPaint(h, &mut ps);
-                paint(h, dc);
-                let _ = EndPaint(h, &ps);
                 LRESULT(0)
             }
             WM_NCHITTEST => LRESULT(-1), // HTTRANSPARENT
@@ -300,81 +322,62 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
     }
 }
 
-unsafe fn paint(h: HWND, dc: HDC) {
-    let Some(st) = STATE.lock().unwrap().clone() else { return };
+/// COLORREF (уже змішаний з фоном) → непрозорий колір Direct2D.
+fn cref(c: u32) -> Color {
+    Color((c & 0xff) as f32 / 255.0, ((c >> 8) & 0xff) as f32 / 255.0, ((c >> 16) & 0xff) as f32 / 255.0, 1.0)
+}
+
+fn paint(c: &mut Canvas, st: &OsdState, w: f32, h: f32) {
     let lk = &st.look;
-    unsafe {
-        let mut rc = RECT::default();
-        let _ = GetClientRect(h, &mut rc);
-        let s = |px: f32| scaled(px, st.dpi);
-        let bg = CreateSolidBrush(COLORREF(lk.bg));
-        FillRect(dc, &rc, bg);
-        let _ = DeleteObject(bg.into());
-
-        let family: Vec<u16> = lk.font.family.encode_utf16().chain(std::iter::once(0)).collect();
-        let font = CreateFontW(
-            s(lk.font.size),
-            0,
-            0,
-            0,
-            lk.font.weight as i32,
-            lk.font.italic as u32,
-            0,
-            0,
-            DEFAULT_CHARSET,
-            OUT_DEFAULT_PRECIS,
-            CLIP_DEFAULT_PRECIS,
-            CLEARTYPE_QUALITY,
-            0,
-            PCWSTR(family.as_ptr()),
-        );
-        let old = SelectObject(dc, font.into());
-        SetBkMode(dc, TRANSPARENT);
-        let cell = s(lk.cell);
-        let pad = s(lk.padding);
-        for i in 0..9usize {
-            let x = rc.left + pad + i as i32 * cell;
-            let mut r = RECT { left: x + s(4.0), top: rc.top + s(10.0), right: x + cell - s(4.0), bottom: rc.bottom - s(10.0) };
-            if i == st.current {
-                let accent = CreateSolidBrush(COLORREF(lk.current_bg));
+    let k = st.dpi as f32 / 96.0;
+    let s = |v: f32| scaled(v, st.dpi) as f32;
+    let full = RectF::new(0.0, 0.0, w, h);
+    let r = s(lk.radius);
+    if r > 0.0 {
+        c.fill_round(full, r, Paint::Solid(cref(lk.bg)));
+    } else {
+        c.fill(full, Paint::Solid(cref(lk.bg)));
+    }
+    if let Some(wv) = &lk.wave {
+        c.push_clip(full.inset(s(1.0), s(1.0)));
+        ornament::wave(c, wv, full, k);
+        c.pop_clip();
+    }
+    // розмір шрифту в стилі — висота рядка, як у GDI; DirectWrite хоче кегль
+    let font = Font::from_spec(&FontSpec { size: lk.font.size * 0.75, ..lk.font.clone() }, k);
+    let cell = s(lk.cell);
+    let pad = s(lk.padding);
+    for i in 0..9usize {
+        let x = pad + i as f32 * cell;
+        let r = RectF::new(x + s(4.0), s(10.0), cell - s(8.0), h - s(20.0));
+        let fg = if i == st.current {
+            if let Some(g) = lk.glow {
+                let (gw, gh) = (r.w * 2.2, r.h * 1.5);
+                c.glow(RectF::new(r.x + (r.w - gw) / 2.0, r.y + (r.h - gh) / 2.0, gw, gh), g);
+            }
+            if lk.current_bg != lk.bg {
                 let cr = s(lk.cell_radius);
-                if cr > 0 {
-                    let oldb = SelectObject(dc, accent.into());
-                    let oldp = SelectObject(dc, GetStockObject(NULL_PEN));
-                    let _ = RoundRect(dc, r.left, r.top, r.right + 1, r.bottom + 1, 2 * cr, 2 * cr);
-                    SelectObject(dc, oldp);
-                    SelectObject(dc, oldb);
+                if cr > 0.0 {
+                    c.fill_round(r, cr, Paint::Solid(cref(lk.current_bg)));
                 } else {
-                    FillRect(dc, &r, accent);
+                    c.fill(r, Paint::Solid(cref(lk.current_bg)));
                 }
-                let _ = DeleteObject(accent.into());
-                SetTextColor(dc, COLORREF(lk.current_fg));
-            } else if st.busy.get(i).copied().unwrap_or(false) {
-                SetTextColor(dc, COLORREF(lk.busy_fg));
-            } else {
-                SetTextColor(dc, COLORREF(lk.empty_fg));
             }
-            let mut text: Vec<u16> = format!("{}", i + 1).encode_utf16().collect();
-            DrawTextW(dc, &mut text, &mut r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-        }
-        SelectObject(dc, old);
-        let _ = DeleteObject(font.into());
-
-        if let Some(bc) = lk.border {
-            let bw = s(lk.border_width).max(1);
-            let pen = CreatePen(PS_INSIDEFRAME, bw, COLORREF(bc));
-            let oldp = SelectObject(dc, pen.into());
-            let oldb = SelectObject(dc, GetStockObject(NULL_BRUSH));
-            let r = s(lk.radius);
-            if r > 0 {
-                let _ = RoundRect(dc, rc.left, rc.top, rc.right, rc.bottom, 2 * r, 2 * r);
-            } else {
-                let _ = Rectangle(dc, rc.left, rc.top, rc.right, rc.bottom);
-            }
-            SelectObject(dc, oldb);
-            SelectObject(dc, oldp);
-            let _ = DeleteObject(pen.into());
-        }
+            lk.current_fg
+        } else if st.busy.get(i).copied().unwrap_or(false) {
+            lk.busy_fg
+        } else {
+            lk.empty_fg
+        };
+        let text = if lk.roman { ornament::roman(i + 1) } else { (i + 1).to_string() };
+        c.text(&text, &font, r, Paint::Solid(cref(fg)), Align::Center);
+    }
+    if let Some(bc) = lk.border {
+        let bw = s(lk.border_width).max(1.0);
+        c.stroke_round(full, r, bw, Paint::Solid(cref(bc)));
+    }
+    if let Some(f) = &lk.frame {
+        ornament::frame(c, f, full, k);
     }
 }
 

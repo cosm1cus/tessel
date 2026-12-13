@@ -167,8 +167,9 @@ master_side = "left"
 # backdrop = "mica"
 
 [decor.border]
-# "dwm" — колір системної рамки (як зараз); "overlay" — власна рамка з градієнтом.
-mode = "dwm"
+# "dwm" — колір системної рамки; "overlay" — власна рамка з градієнтом.
+# Не задано — як у темі (секція [border] теми), а там теж ні — "dwm".
+# mode = "overlay"
 # width = 2
 # radius = 8
 # active = ["accent", "accent3"]

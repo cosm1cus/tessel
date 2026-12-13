@@ -26,7 +26,7 @@
 - логи: `%LOCALAPPDATA%\tessel\tessel.log` (ядро) і `tessel-shell.log` (оболонка);
 - історія лаунчера: `%LOCALAPPDATA%\tessel\launcher-history.json`.
 
-- теми: `%APPDATA%\tessel\themes\*.toml` (neon, nord, paper копіюються туди при першому старті; свої файли не перезаписуються).
+- теми: `%APPDATA%\tessel\themes\*.toml` (neon, nord, paper, nocturne копіюються туди при першому старті; свої файли не перезаписуються).
 
 Оболонка сама перечитує конфіг, файли з `include` і тему, щойно вони змінились на диску (~2 с).
 Ядро (правила, клавіші, оформлення вікон, OSD) — за Alt+Shift+R. Перевірити конфіг: `tessel.exe --check`.
@@ -147,6 +147,20 @@
 | Вікна: правила з regex, розмір / позиція / прозорість / без анімації / без рамки; DWM-кути, темний заголовок, кольори, Mica / Acrylic; власна градієнтна рамка; bezier-анімації, поява вікна, ковзання воркспейсів; розкладка master; відступи по воркспейсах, smart gaps | `[[rules]]`, `[decor]`, `[decor.border]`, `[decor.animations]`, `[layout]`, `[gaps]` | [windows.md](docs/customization/windows.md) |
 
 Усе, що Tessel змінює у вікнах (прозорість, оформлення DWM), повертається при виході, а після аварії — охоронцем.
+
+### Тема «nocturne» (готика + PSP)
+
+Темне вино, кров і старе золото, антиква Cormorant Garamond, римські цифри Cinzel, XMB-хвиля
+і рамки з ромбами на бару, лаунчері й підказці воркспейсів, градієнтна рамка вікна у фокусі.
+Увімкнути — `theme = "nocturne"` у `config.toml`. Шпалери до неї генеруються локально
+(у git їх немає):
+
+```powershell
+cargo run --release --example wallpaper
+```
+
+Файли з'являться в `assets\wallpapers\` (2560×1440 і 1080×1920; інші розміри —
+`cargo run --release --example wallpaper -- 3840x2160`).
 
 ## Збірка
 ```
