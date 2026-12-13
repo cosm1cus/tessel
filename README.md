@@ -152,10 +152,11 @@ in `docs\customization\`). Without new keys everything looks and works as before
 
 Everything Tessel changes on windows (opacity, DWM decoration) is restored on exit, and after a crash by the guard.
 
-### The "nocturne" theme (gothic + PSP)
+### The "nocturne" theme (modern gothic + PSP Y2K)
 
-Dark wine, blood and old gold, Cormorant Garamond for text, Cinzel for Roman numerals, an XMB wave
-and diamond-studded frames on the bar, launcher and workspace OSD, a gradient border on the focused window.
+Graphite and smoked glass like a clear PSP shell, brushed silver and a chrome clock, white XMB-style glow
+on the selection, a silver XMB wave on the bar, launcher and workspace OSD, wide Y2K numerals (Michroma),
+a chrome border on the focused window and a single drop of blood red (the dots under busy workspaces).
 Enable it with `theme = "nocturne"` in `config.toml`. Its wallpapers are generated locally
 (they are not in git):
 

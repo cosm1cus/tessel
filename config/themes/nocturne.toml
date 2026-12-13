@@ -1,141 +1,141 @@
-# Tessel: the "nocturne" theme, PSP XMB + mid-2000s gothic (DMC, Silent Hill, old FF).
-# A near-black wine-tinted background, a blood accent, old gold, a serif typeface,
-# Roman numerals, an XMB wave in the background, jewel-studded frames, a soft glow on the selection.
+# Tessel: the "nocturne" theme. Modern gothic meets PSP-era Y2K retro-futurism.
+# Graphite and smoked glass like a clear PSP shell, brushed silver and chrome, white XMB-style glow
+# on the selection, a silver XMB wave, wide Y2K numerals (Michroma) and a single drop of blood red.
 # Enable it in config.toml:  theme = "nocturne"
 
 name = "nocturne"
 extends = "neon"
 
 [colors]
-bg = "#0a0608@0.94"
-bg2 = "#150b11@0.96"
-line = "#c9a45c@0.16"
-line2 = "#c9a45c@0.34"
-ink = "#ece3d3"               # bone / parchment
-ink_dim = "#a39383"
-ink_faint = "#5e4d4a"
-accent = "#d4314a"            # blood
-accent2 = "#c9a45c"           # old gold
-accent3 = "#7b4a8e"           # amethyst
-warn = "#e0a84a"
-crit = "#ff3b55"
-white = "#fff8ec"
+bg = "#0b0c0f@0.92"
+bg2 = "#15171c@0.95"
+line = "#c9d1dc@0.13"
+line2 = "#c9d1dc@0.28"
+ink = "#e8ecf1"               # cold white
+ink_dim = "#99a0aa"           # brushed silver
+ink_faint = "#575d66"         # graphite
+accent = "#e9eef5"            # silver-white: selection, glow, highlights
+accent2 = "#8ea4c4"           # steel blue, the tint of an old LCD
+accent3 = "#b3202f"           # blood: used sparingly
+warn = "#d9b25e"
+crit = "#ff3b4e"
+white = "#ffffff"
 black = "#000000"
-panel_top = "#1b0d14"
-panel_bottom = "#060307"
-wine = "#5a0f1c"              # custom token: dark wine
+panel_top = "#1d2026"          # lighter on top like a glossy shell
+panel_bottom = "#08090b"
+steel = "#5c6573"             # custom token: dark steel
 
 [gradients]
-# "gilding" instead of chrome
-chrome = [[0.0, "#fff2d6"], [0.5, "#d9b46a"], [1.0, "#8f6b2e"]]
-accent = [[0.0, "accent@0"], [0.5, "accent"], [1.0, "accent@0"]]
-gold = [[0.0, "accent2@0"], [0.5, "accent2@0.75"], [1.0, "accent2@0"]]
+# real chrome: white highlight, dark band, light reflection
+chrome = [[0.0, "#ffffff"], [0.45, "#c3cad4"], [0.55, "#7d8693"], [1.0, "#e3e8ee"]]
+# glossy highlight that fades out at both ends
+accent = [[0.0, "white@0"], [0.5, "white@0.85"], [1.0, "white@0"]]
+silver = [[0.0, "steel"], [1.0, "accent"]]
 
 [fonts]
-# a serif for text, Roman capitals for numerals and headings, a clean "digital" Geist for values
-sans = { family = "Cormorant Garamond", size = 15, weight = 600 }
-mono = { family = "Geist", size = 11, weight = 400 }
-display = { family = "Cinzel", size = 12, weight = 500 }
+# clean sans for text, wide Y2K "digital" Michroma for numbers and labels
+sans = { family = "Geist", size = 13, weight = 400 }
+mono = { family = "Geist Mono", size = 11, weight = 400 }
+display = { family = "Michroma", size = 10, weight = 400 }
 
 [sizes]
-radius = 0
+radius = 6
 cut = 0
 
 # ---------------- bar ----------------
 [bar]
-height = 32
+height = 30
 cut = 0
-radius = 0
-background = ["panel_top", "panel_bottom"]
+radius = 6
+background = ["panel_top@0.9", "panel_bottom@0.92"]   # smoked glass
 border = "line2"
-accent = "grad:accent"
+accent = "grad:accent"        # glossy highlight along the top edge
+accent_edge = "top"
 accent_height = 1
 accent_start = 0.0
-accent_alpha = 0.7
-accent_alpha_unfocused = 0.25
-hover = "accent@0.10"
-wave = { color = "accent@0.07", edge = "accent2@0.2", count = 2, amplitude = 0.22, length = 760, thickness = 0.55, y = 0.5 }
-frame = { color = "accent2@0.42", jewel = "accent", inset = 3, corner = 2.5, center = 0 }
+accent_alpha = 0.55
+accent_alpha_unfocused = 0.2
+hover = "white@0.06"
+wave = { color = "white@0.025", edge = "white@0.10", count = 3, amplitude = 0.3, length = 980, thickness = 0.5, y = 0.6 }
 
 [bar.module.logo]
 color = "accent"
-color2 = "wine"
+color2 = "steel"
 inner = "bg@0.9"
-border = "accent2@0.8"
-glow = "accent@0.35"
-glow_size = 1.4
+border = "white@0.6"
+glow = "white@0.18"
+glow_size = 1.3
 
 [bar.module.workspaces]
-format = "{roman}"
-font = { family = "display", size = 11.5, weight = 600 }
-min_width = 27
-spacing = 1
-offset_y = -0.5
-dot = "accent2"
+format = "{index}"
+font = { family = "display", size = 8.5 }
+min_width = 24
+spacing = 2
+dot = "accent3"               # the one drop of red: a window lives here
+dot_alpha = 0.9
 [bar.module.workspaces.state.empty]
 color = "ink_faint"
 [bar.module.workspaces.state.occupied]
-color = "ink"
+color = "ink_dim"
 [bar.module.workspaces.state.visible]
 color = "accent2"
 [bar.module.workspaces.state.focused]
 color = "white"
-bg = "accent@0"
-brackets = "accent@0"
-glow = "accent@0.6"
-glow_size = 1.15
+bg = "white@0"
+brackets = "white@0"
+glow = "white@0.28"
+glow_size = 1.1
 
 [bar.module.scratchpad]
-font = { family = "display", size = 10.5, weight = 600 }
+font = { family = "display", size = 8.5 }
 [bar.module.scratchpad.state.shown]
 bg = "accent3@0"
 brackets = "accent3@0"
-glow = "accent3@0.5"
+glow = "accent3@0.45"
 
 [bar.module.title]
-font = { family = "sans", size = 15.5, weight = 600 }
-bg = "accent@0"
-hover = "accent@0.08"
-border = "accent2@0.35"
-offset_y = -1
+font = { family = "sans", size = 12.5, weight = 400 }
+bg = "white@0"
+hover = "white@0.05"
+border = "line2"
 
 [bar.module.clock]
 fill = "grad:chrome"
-font = { family = "display", size = 13, weight = 600 }
+font = { family = "display", size = 11 }
 label_color = "ink_dim"
-label_font = { family = "sans", size = 11, weight = 600 }
-brackets = "accent2@0"
-glow = "accent@0.18"
-glow_size = 1.3
+label_font = { family = "sans", size = 9.5, weight = 500 }
+brackets = "white@0"
+glow = "white@0.10"
+glow_size = 1.2
 
 [bar.module.cpu]
-label_font = { family = "display", size = 7.5, weight = 700 }
-label_color = "accent2@0.8"
-meter_fill = ["wine", "accent"]
-meter_track = "accent2@0.12"
+label_font = { family = "display", size = 6.5 }
+label_color = "ink_dim"
+meter_fill = "grad:silver"
+meter_track = "white@0.08"
 [bar.module.mem]
-label_font = { family = "display", size = 7.5, weight = 700 }
-label_color = "accent2@0.8"
-meter_fill = ["wine", "accent"]
-meter_track = "accent2@0.12"
+label_font = { family = "display", size = 6.5 }
+label_color = "ink_dim"
+meter_fill = "grad:silver"
+meter_track = "white@0.08"
 [bar.module.disk]
-label_font = { family = "display", size = 7.5, weight = 700 }
-label_color = "accent2@0.8"
-meter_fill = ["wine", "accent"]
-meter_track = "accent2@0.12"
+label_font = { family = "display", size = 6.5 }
+label_color = "ink_dim"
+meter_fill = "grad:silver"
+meter_track = "white@0.08"
 [bar.module.gpu]
-label_font = { family = "display", size = 7.5, weight = 700 }
-label_color = "accent2@0.8"
-meter_fill = ["wine", "accent"]
-meter_track = "accent2@0.12"
+label_font = { family = "display", size = 6.5 }
+label_color = "ink_dim"
+meter_fill = "grad:silver"
+meter_track = "white@0.08"
 [bar.module.battery]
-label_font = { family = "display", size = 7.5, weight = 700 }
-label_color = "accent2@0.8"
-meter_fill = ["wine", "accent"]
-meter_track = "accent2@0.12"
+label_font = { family = "display", size = 6.5 }
+label_color = "ink_dim"
+meter_fill = "grad:silver"
+meter_track = "white@0.08"
 [bar.module.kbd]
-label_font = { family = "display", size = 7.5, weight = 700 }
-label_color = "accent2@0.8"
+label_font = { family = "display", size = 6.5 }
+label_color = "ink_dim"
 
 [bar.module.tray]
 border = "line"
@@ -144,98 +144,98 @@ icon_color = "ink_dim"
 [bar.module.separator]
 border = "line2"
 
-# the neon "barcode" does not fit here
 [bar.module.barcode]
 hidden = true
 
 # ---------------- launcher ----------------
 [launcher]
-width = 720
-row_height = 52
-head_height = 66
+width = 700
+row_height = 50
+head_height = 62
 cut = 0
-radius = 0
+radius = 10
 panel = ["panel_top", "panel_bottom"]
 border = "line2"
-accent = "accent2"
-head_line = "grad:gold"
-text = "ink"
+accent = "accent"
+head_line = "grad:accent"
+text = "ink_dim"
 text_selected = "white"
-dim = "ink_dim"
+dim = "ink_faint"
 hint = "ink_faint"
 separator = "line"
-selection = [[0.0, "accent@0.30"], [0.6, "accent@0.08"], [1.0, "accent@0"]]
-selection_bar = "accent"
+selection = [[0.0, "white@0.11"], [0.7, "white@0.03"], [1.0, "white@0"]]
+selection_bar = "white"
 selection_bar_width = 2
-selection_glow = "accent@0.5"
-selection_mark = "◆"
-tab_active = [[0.0, "accent@0"], [1.0, "accent@0.20"]]
-tab_underline = "accent2"
-tab_text = "ink_dim"
+selection_glow = "white@0.30"  # XMB: the selected icon glows
+selection_mark = "✦"
+tab_active = [[0.0, "white@0"], [1.0, "white@0.09"]]
+tab_underline = "white"
+tab_text = "ink_faint"
 tab_text_active = "white"
 tab_icon = "ink_faint"
-tab_icon_active = "accent"
-glyph_colors = { folder = "accent2", web = "accent3", calc = "accent", run = "accent" }
-prompt = "❧"
-font_prompt = { family = "Segoe UI Symbol", size = 20, weight = 400 }
-font_query = { family = "sans", size = 24, weight = 500 }
-font_title = { family = "sans", size = 18.5, weight = 600 }
-font_subtitle = { family = "sans", size = 12.5, weight = 500, italic = true }
-font_tab = { family = "sans", size = 15.5, weight = 700 }
-font_footer = { family = "sans", size = 12.5, weight = 500, italic = true }
-font_counter = { family = "display", size = 10, weight = 600 }
-font_start_name = { family = "sans", size = 13, weight = 600 }
-font_start_item = { family = "sans", size = 16, weight = 600 }
-font_start_header = { family = "sans", size = 12.5, weight = 700 }
-font_start_letter = { family = "display", size = 11, weight = 600 }
-start_selection = [[0.0, "accent@0.26"], [1.0, "accent@0.06"]]
-start_selection_border = "accent2@0.6"
-start_scrollbar = "accent2@0.5"
-wave = { color = "accent@0.06", edge = "accent2@0.16", count = 3, amplitude = 0.1, length = 820, thickness = 0.16, y = 0.66 }
-frame = { color = "accent2@0.5", jewel = "accent", inset = 5, corner = 3.5, center = 5, flourish = 44 }
+tab_icon_active = "white"
+glyph_colors = { folder = "accent2", web = "accent2", calc = "accent", run = "accent3", entry = "accent", script = "accent" }
+prompt = "✦"
+font_prompt = { family = "Segoe UI Symbol", size = 15, weight = 400 }
+font_query = { family = "sans", size = 20, weight = 300 }
+font_title = { family = "sans", size = 15, weight = 400 }
+font_subtitle = { family = "mono", size = 9, weight = 400 }
+font_tab = { family = "sans", size = 12.5, weight = 500 }
+font_footer = { family = "mono", size = 9, weight = 400 }
+font_counter = { family = "display", size = 7.5 }
+font_start_name = { family = "sans", size = 12, weight = 400 }
+font_start_item = { family = "sans", size = 14, weight = 400 }
+font_start_header = { family = "display", size = 7.5 }
+font_start_letter = { family = "display", size = 8.5 }
+start_selection = [[0.0, "white@0.12"], [1.0, "white@0.03"]]
+start_selection_border = "white@0.35"
+start_scrollbar = "white@0.3"
+wave = { color = "white@0.022", edge = "white@0.09", count = 3, amplitude = 0.12, length = 900, thickness = 0.2, y = 0.7 }
 
 # ---------------- workspace OSD ----------------
 [osd]
 bg = "panel_bottom"
 current_bg = "panel_bottom"
 current_fg = "white"
-busy_fg = "ink"
+busy_fg = "ink_dim"
 empty_fg = "ink_faint"
 border = "line2"
-font = { family = "display", size = 34, weight = 600 }
-numerals = "roman"
-current_glow = "accent@0.65"
-cell = 68
-height = 92
-padding = 18
+font = { family = "display", size = 24 }
+numerals = "arabic"
+current_glow = "white@0.15"
+cell = 58
+height = 80
+padding = 16
+radius = 12
 opacity = 0.95
-duration_ms = 750
-wave = { color = "accent@0.08", edge = "accent2@0.2", count = 2, amplitude = 0.18, length = 520, thickness = 0.4, y = 0.55 }
-frame = { color = "accent2@0.5", jewel = "accent", inset = 5, corner = 3, center = 4.5, flourish = 60 }
+duration_ms = 700
+wave = { color = "white@0.03", edge = "white@0.12", count = 2, amplitude = 0.22, length = 560, thickness = 0.45, y = 0.58 }
 
 # ---------------- dock (off by default) ----------------
 [dock]
 panel = ["panel_top", "panel_bottom"]
 cut = 0
-radius = 0
+radius = 10
 underline = "grad:accent"
-hover = "accent@0.12"
-focus = "accent"
-letter_fg = "accent2"
-letter_font = { family = "display", weight = 600 }
-label_font = { family = "sans", size = 14, weight = 600 }
+hover = "white@0.08"
+focus = "white"
+dot = "ink_dim"
+letter_fg = "accent"
+letter_font = { family = "display" }
+label_font = { family = "sans", size = 12.5, weight = 500 }
+label_radius = 6
 
 # ---------------- focused window border ----------------
 [border]
 mode = "overlay"
 width = 2
 radius = 8
-active = [[0.0, "accent"], [0.45, "wine"], [0.75, "accent2"], [1.0, "accent"]]
+active = "grad:chrome"
 angle = 135
 inactive = "line"
 
 # ---------------- window title bars (standard ones only) ----------------
 [decor]
 dark_title = true
-caption_color = "#120a0e"
+caption_color = "#101114"
 text_color = "ink"

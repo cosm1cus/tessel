@@ -33,7 +33,7 @@ theme = "neon"
 | `neon`  | default: dark, neon, "ice" `#7fe9ff`, cut corners |
 | `nord`  | calm blue-grey (Nord palette), rounded corners |
 | `paper` | light, "paper", blue accent |
-| `nocturne` | gothic + PSP XMB: near-black wine, blood and old gold, serif type, Roman numerals, a wave and frames with diamonds |
+| `nocturne` | modern gothic + PSP-era Y2K: graphite, silver and chrome, XMB glow and wave, wide Michroma numerals, a drop of blood red |
 
 Where a theme named `X` comes from:
 

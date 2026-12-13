@@ -1,5 +1,6 @@
-//! Wallpapers for the "nocturne" theme: dark wine, an XMB wave (like the PSP menu) of blood-red and gold
-//! threads, a vignette and light grain (which also removes banding on dark gradients).
+//! Wallpapers for the "nocturne" theme: graphite, an XMB wave (like the PSP menu) of silver and steel
+//! threads with one thin blood-red thread, a vignette and light grain (which also removes banding on
+//! dark gradients).
 //!
 //!     cargo run --release --example wallpaper -- [dir] [WxH ...]
 //!
@@ -49,18 +50,19 @@ fn hash(x: u32, y: u32) -> f32 {
 fn render(w: usize, h: usize) -> Vec<u8> {
     let (wf, hf) = (w as f32, h as f32);
     let unit = hf.min(wf * 0.5625).max(1.0) / 1440.0; // scale relative to 1440p
-    let top = Rgb::hex(0x0c0608);
-    let bottom = Rgb::hex(0x16060d);
-    let wine = Rgb::hex(0x4a0c19);
-    let blood = Rgb::hex(0xd4314a);
-    let gold = Rgb::hex(0xc9a45c);
-    let amethyst = Rgb::hex(0x7b4a8e);
+    let top = Rgb::hex(0x0a0b0d);
+    let bottom = Rgb::hex(0x121419);
+    let haze = Rgb::hex(0x2a3140); // cold steel haze behind the wave
+    let silver = Rgb::hex(0xd8dee6);
+    let steel = Rgb::hex(0x8ea4c4);
+    let white = Rgb::hex(0xffffff);
+    let blood = Rgb::hex(0xb3202f);
     let portrait = h > w;
     let base = if portrait { 0.58 } else { 0.62 };
     let ribbons = [
-        Ribbon { y: base, amp: 0.07, len: 1.25, phase: 0.3, thick: 0.10, lines: 22, color: blood, edge: gold, alpha: 0.10 },
-        Ribbon { y: base + 0.03, amp: 0.05, len: 0.9, phase: 2.2, thick: 0.07, lines: 16, color: wine, edge: blood, alpha: 0.12 },
-        Ribbon { y: base - 0.04, amp: 0.06, len: 1.6, phase: 4.1, thick: 0.05, lines: 12, color: amethyst, edge: gold, alpha: 0.07 },
+        Ribbon { y: base, amp: 0.07, len: 1.25, phase: 0.3, thick: 0.10, lines: 22, color: silver, edge: white, alpha: 0.07 },
+        Ribbon { y: base + 0.03, amp: 0.05, len: 0.9, phase: 2.2, thick: 0.07, lines: 16, color: steel, edge: silver, alpha: 0.08 },
+        Ribbon { y: base - 0.04, amp: 0.06, len: 1.6, phase: 4.1, thick: 0.012, lines: 2, color: blood, edge: blood, alpha: 0.10 },
     ];
     // per-column ribbon parameters: (top, bottom) of each
     let cols: Vec<Vec<(f32, f32)>> = (0..w)
@@ -87,7 +89,7 @@ fn render(w: usize, h: usize) -> Vec<u8> {
             let mut c = top.lerp(bottom, v.powf(1.3));
             let (gx, gy) = ((u - 0.38) * wf / hf, v - 0.55);
             let g = (-(gx * gx * 2.2 + gy * gy * 5.0)).exp();
-            c = c.screen(wine, 0.55 * g);
+            c = c.screen(haze, 0.6 * g);
             // wave: threads between the top and bottom of each ribbon, bright edges, a soft glow
             let fade = (u * 5.0).min((1.0 - u) * 5.0).clamp(0.0, 1.0);
             let fade = fade * fade * (3.0 - 2.0 * fade);

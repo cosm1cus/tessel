@@ -4,7 +4,7 @@
 # Full key references: docs\customization\*.md (theme, bar, launcher, windows, scripting).
 
 # Theme: "neon" (default), "nord" (calm blue-grey), "paper" (light),
-# "nocturne" (gothic + PSP: wine, blood, gold, Roman numerals)
+# "nocturne" (modern gothic + PSP Y2K: graphite, silver, chrome, XMB glow)
 # or your own file %APPDATA%\tessel\themes\<name>.toml (themes are copied there on first start).
 # NOTE: theme and include are top-level keys; they must come BEFORE the first [section].
 theme = "neon"
