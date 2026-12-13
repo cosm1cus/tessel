@@ -50,6 +50,7 @@ The core (rules, keys, window decoration, OSD) reloads on Alt+Shift+R. To valida
 | Alt + S | show / hide the scratchpad (windows on top of everything, centred on the monitor) |
 | Alt + Shift + S | send the window to the scratchpad; inside the scratchpad, bring it back to the current workspace |
 | Alt + Shift + Enter | Windows Terminal |
+| Alt + E | file manager `tessel-files` |
 | Alt + M | workspace layout: dwindle ↔ master (Alt+Ctrl+M / Alt+Ctrl+Shift+M: more / fewer master windows) |
 | Alt + R | resize mode: H/J/K/L without Alt (Shift moves), Esc or Enter exits |
 | Alt + Shift + R | reload config |
@@ -135,6 +136,15 @@ The launcher always opens on "Apps".
 - Pinned apps are read via `Export-StartLayout` and cached in `%LOCALAPPDATA%\tessel\start-layout.json`;
   they are re-read only when you change the pinned apps in Start.
 
+## File manager (Alt+E)
+
+`tessel-files` is a yazi-style file manager in the Tessel look: three columns (parent / current / preview),
+vim keys (`hjkl`, `gg`/`G`, `/` search, `f` filter, visual mode), tabs, **a clipboard shared with Explorer**
+(`y` / `x` / `p` here, Ctrl+V there and back), copying with the usual Windows progress window, the Recycle Bin
+and `u` to undo (including restoring from the Recycle Bin), bookmarks and a command line.
+`?` inside lists every key. It is a normal window, so it is tiled like any app. Reference:
+[files.md](docs/customization/files.md).
+
 ## Customization
 
 Everything is configured in `config.toml` (defaults are in `config\default.toml`, full references
@@ -146,6 +156,7 @@ in `docs\customization\`). Without new keys everything looks and works as before
 | A waybar-style bar: modules on the left / centre / right, separate sets per monitor, formats, click and scroll actions, state thresholds, per-module styling; media, battery, disk, gpu (NVIDIA), text; **custom script modules** (`custom/<name>`, text or JSON, on an interval or streaming) | `[bar]`, `[bar.module.*]`, `[style.bar]` | [bar.md](docs/customization/bar.md) |
 | A wofi/rofi-style launcher: size and look, tabs, sources, key actions, **custom entries**, **prefixes** (`yt query`), **custom tabs** (folders, entries or a script in rofi mode), exclusions for folder search | `[launcher]`, `[[launcher.entry]]`, `[[launcher.prefix]]`, `[[launcher.tab]]`, `[style.launcher]` | [launcher.md](docs/customization/launcher.md) |
 | `tessel-dmenu`: lines from stdin → pick one → stdout (like `wofi --dmenu`) | `"a`nb" \| tessel-dmenu -p "Pick"` | [launcher.md](docs/customization/launcher.md) |
+| `tessel-files`: settings, bookmarks, your own keys, look | `[files]`, `[files.keys]`, `[files.bookmarks]`, `[style.files]` | [files.md](docs/customization/files.md) |
 | `tessel-msg`: commands, state as JSON, event subscription | `tessel-msg workspace 3`, `tessel-msg state`, `tessel-msg subscribe` | [scripting.md](docs/customization/scripting.md) |
 | Event hooks (workspace, focus, window opened / closed, monitors, game, pause), autostart; key submaps | `[hooks]`, `[keys.submap.<name>]` | [scripting.md](docs/customization/scripting.md) |
 | Windows: regex rules, size / position / opacity / no animation / no border; DWM corners, dark title bar, colors, Mica / Acrylic; a custom gradient overlay border; bezier animations, window pop-in, workspace slide; master layout; per-workspace gaps, smart gaps | `[[rules]]`, `[decor]`, `[decor.border]`, `[decor.animations]`, `[layout]`, `[gaps]` | [windows.md](docs/customization/windows.md) |

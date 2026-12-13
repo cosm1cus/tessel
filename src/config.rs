@@ -382,6 +382,9 @@ struct RawConfig {
     bar: BarCfg,
     #[serde(default)]
     dock: DockCfg,
+    /// The file manager (tessel-files).
+    #[serde(default)]
+    files: crate::files::FilesCfg,
     /// Hotkeys "alt+h" = "focus left" and submaps `[keys.submap.<name>]`.
     #[serde(default)]
     keys: toml::Table,
@@ -684,6 +687,8 @@ pub struct Config {
     pub decor: crate::decor::DecorCfg,
     pub bar: BarCfg,
     pub dock: DockCfg,
+    /// `[files]`: the file manager (tessel-files).
+    pub file_manager: crate::files::FilesCfg,
     /// Workspace (0..9) -> the monitor it is pinned to (like `workspace N output X` in i3).
     pub pinned: [Option<String>; 9],
     /// Config files: config.toml itself and every `include` (for hot reload).
@@ -861,6 +866,7 @@ impl Config {
                 warnings.push(format!("[gaps.workspace] / [layout.workspace]: \"{k}\": expected \"1\"…\"9\""));
             }
         }
+        warnings.extend(raw.files.validate());
         Ok((
             Config {
                 general: raw.general,
@@ -878,6 +884,7 @@ impl Config {
                 decor,
                 bar: raw.bar,
                 dock: raw.dock,
+                file_manager: raw.files,
                 pinned,
                 submaps,
                 files,

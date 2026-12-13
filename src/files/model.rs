@@ -1,0 +1,1513 @@
+//! State of tessel-files without any I/O: tabs, cursor, selection, modes, keys → effects.
+//! The window (app.rs) feeds it key presses and folder listings and carries out the effects
+//! (read a folder, open a file, copy, move to the Recycle Bin…).
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::path::{Component, Path, PathBuf};
+
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+
+use super::entry::{self, Entry, Sort, SortBy};
+use super::keys::{Action, Key, Keymap, Lookup, Press, token};
+use crate::shell::textedit::{Edit, Outcome};
+
+/// A read folder, sorted.
+#[derive(Clone, Debug, Default)]
+pub struct Listing {
+    pub entries: Vec<Entry>,
+    pub error: Option<String>,
+}
+
+/// Preview of a file.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Peek {
+    Text(Vec<String>),
+    Binary,
+    Error(String),
+}
+
+/// Work for the window: I/O and the outside world.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Effect {
+    List(PathBuf),
+    Peek(PathBuf),
+    Open(PathBuf),
+    OpenWith(PathBuf),
+    Terminal(PathBuf),
+    Properties(PathBuf),
+    /// Put files on the system clipboard (Explorer can paste them too).
+    Yank { paths: Vec<PathBuf>, cut: bool },
+    Unyank,
+    /// Paste the files from the system clipboard into `dst`.
+    Paste { dst: PathBuf, force: bool },
+    Trash(Vec<PathBuf>),
+    Delete(Vec<PathBuf>),
+    Rename { from: PathBuf, to: PathBuf },
+    Create { path: PathBuf, dir: bool },
+    CopyText(String),
+    Undo,
+    SaveMarks,
+    Exec(String),
+    /// Reload the config and the theme.
+    Refresh,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum InputKind {
+    Search,
+    Filter,
+    Rename(PathBuf),
+    Create,
+    Command,
+}
+
+#[derive(Clone, Debug)]
+pub struct Input {
+    pub kind: InputKind,
+    pub text: String,
+    pub edit: Edit,
+    /// Cursor before a search (Esc returns to it).
+    origin: usize,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Confirm {
+    Delete(Vec<PathBuf>),
+}
+
+#[derive(Clone, Debug)]
+pub enum Mode {
+    Normal,
+    Input(Input),
+    Confirm(Confirm),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Await {
+    Mark,
+    Jump,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Tab {
+    pub cwd: PathBuf,
+    /// Indices into the folder's entries that are shown (hidden files and the filter applied).
+    pub shown: Vec<usize>,
+    /// Index into `shown`.
+    pub cursor: usize,
+    /// First visible row.
+    pub top: usize,
+    pub filter: String,
+    /// Visual mode: (anchor in `shown`, select = true / unselect = false).
+    pub visual: Option<(usize, bool)>,
+    pub selected: BTreeSet<PathBuf>,
+    back: Vec<PathBuf>,
+    fwd: Vec<PathBuf>,
+    /// Put the cursor on this name once the listing is there.
+    want: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Yank {
+    pub paths: Vec<PathBuf>,
+    pub cut: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Status {
+    pub text: String,
+    pub error: bool,
+}
+
+pub struct Model {
+    pub tabs: Vec<Tab>,
+    pub cur: usize,
+    pub cache: HashMap<PathBuf, Listing>,
+    pending: HashSet<PathBuf>,
+    pub peeks: HashMap<PathBuf, Peek>,
+    peeking: HashSet<PathBuf>,
+    pub sort: Sort,
+    pub show_hidden: bool,
+    pub preview: bool,
+    pub mode: Mode,
+    /// Keys typed so far of a longer sequence ("g" of "gg").
+    pub seq: Vec<String>,
+    awaiting: Option<Await>,
+    pub keymap: Keymap,
+    pub status: Option<Status>,
+    /// What is on the clipboard (ours or Explorer's), for marking the files.
+    pub yank: Option<Yank>,
+    pub marks: BTreeMap<char, PathBuf>,
+    /// Named places for `go-*`: home, downloads, desktop, documents, pictures, config, temp.
+    pub places: HashMap<String, PathBuf>,
+    /// Visible rows of the current column.
+    pub rows: usize,
+    pub help: bool,
+    pub quit: bool,
+    search: String,
+    /// Last hovered name per folder, so coming back restores the cursor.
+    memo: HashMap<PathBuf, String>,
+    effects: Vec<Effect>,
+}
+
+/// Case-insensitive substring match, also in the other keyboard layout and transliterated.
+pub fn matches(name: &str, q: &str) -> bool {
+    let q = q.trim().to_lowercase();
+    if q.is_empty() {
+        return true;
+    }
+    let n = name.to_lowercase();
+    n.contains(&q) || crate::shell::fuzzy::variants(&q).iter().any(|v| n.contains(v.as_str()))
+}
+
+/// Lexical normalization: `C:\a\..\b` → `C:\b`, `.` dropped.
+pub fn normalize(p: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for c in p.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if out.file_name().is_some() {
+                    out.pop();
+                }
+            }
+            c => out.push(c.as_os_str()),
+        }
+    }
+    out
+}
+
+fn fix_scroll(t: &mut Tab, rows: usize) {
+    let rows = rows.max(1);
+    let so = 3.min(rows.saturating_sub(1) / 2);
+    if t.cursor < t.top + so {
+        t.top = t.cursor.saturating_sub(so);
+    }
+    if t.cursor + so >= t.top + rows {
+        t.top = (t.cursor + so + 1).saturating_sub(rows);
+    }
+    t.top = t.top.min(t.shown.len().saturating_sub(rows));
+}
+
+impl Model {
+    pub fn new(start: PathBuf, select: Option<String>, keymap: Keymap) -> Model {
+        let mut m = Model {
+            tabs: vec![Tab { cwd: start, want: select, ..Default::default() }],
+            cur: 0,
+            cache: HashMap::new(),
+            pending: HashSet::new(),
+            peeks: HashMap::new(),
+            peeking: HashSet::new(),
+            sort: Sort::default(),
+            show_hidden: false,
+            preview: true,
+            mode: Mode::Normal,
+            seq: vec![],
+            awaiting: None,
+            keymap,
+            status: None,
+            yank: None,
+            marks: BTreeMap::new(),
+            places: HashMap::new(),
+            rows: 20,
+            help: false,
+            quit: false,
+            search: String::new(),
+            memo: HashMap::new(),
+            effects: vec![],
+        };
+        m.request();
+        m
+    }
+
+    pub fn take_effects(&mut self) -> Vec<Effect> {
+        std::mem::take(&mut self.effects)
+    }
+
+    pub fn tab(&self) -> &Tab {
+        &self.tabs[self.cur]
+    }
+
+    pub fn cwd(&self) -> &Path {
+        &self.tab().cwd
+    }
+
+    pub fn listing(&self, p: &Path) -> Option<&Listing> {
+        self.cache.get(p)
+    }
+
+    fn hovered_in(&self, ti: usize) -> Option<&Entry> {
+        let t = &self.tabs[ti];
+        let l = self.cache.get(&t.cwd)?;
+        t.shown.get(t.cursor).and_then(|&i| l.entries.get(i))
+    }
+
+    pub fn hovered(&self) -> Option<&Entry> {
+        self.hovered_in(self.cur)
+    }
+
+    pub fn hovered_path(&self) -> Option<PathBuf> {
+        self.hovered().map(|e| entry::child(self.cwd(), &e.name))
+    }
+
+    /// Entries of the current folder as shown.
+    pub fn shown(&self) -> Vec<&Entry> {
+        let t = self.tab();
+        match self.cache.get(&t.cwd) {
+            Some(l) => t.shown.iter().filter_map(|&i| l.entries.get(i)).collect(),
+            None => vec![],
+        }
+    }
+
+    /// Entries of another folder as the side columns show them (hidden files respected, no filter).
+    pub fn visible(&self, p: &Path) -> Option<Vec<&Entry>> {
+        let l = self.cache.get(p)?;
+        Some(l.entries.iter().filter(|e| self.show_hidden || !e.hidden).collect())
+    }
+
+    /// Remembered hovered name of a folder (for the preview column).
+    pub fn memo(&self, p: &Path) -> Option<&str> {
+        self.memo.get(p).map(String::as_str)
+    }
+
+    pub fn set_status(&mut self, text: impl Into<String>, error: bool) {
+        self.status = Some(Status { text: text.into(), error });
+    }
+
+    pub fn clear_status(&mut self) {
+        self.status = None;
+    }
+
+    pub fn set_rows(&mut self, rows: usize) {
+        self.rows = rows.max(1);
+        for t in &mut self.tabs {
+            fix_scroll(t, self.rows);
+        }
+    }
+
+    // ---------- listings ----------
+
+    /// Ask for whatever the screen needs and is not loaded yet.
+    fn request(&mut self) {
+        let mut need: Vec<PathBuf> = self.tabs.iter().map(|t| t.cwd.clone()).collect();
+        let cwd = self.cwd().to_path_buf();
+        if let Some(p) = entry::parent(&cwd) {
+            need.push(p);
+        }
+        let mut peek = None;
+        if let Some(e) = self.hovered() {
+            let p = entry::child(&cwd, &e.name);
+            if e.dir {
+                need.push(p);
+            } else if self.preview {
+                peek = Some(p);
+            }
+        }
+        for p in &need {
+            if !self.cache.contains_key(p) && self.pending.insert(p.clone()) {
+                self.effects.push(Effect::List(p.clone()));
+            }
+        }
+        if let Some(p) = peek
+            && !self.peeks.contains_key(&p)
+            && self.peeking.insert(p.clone())
+        {
+            self.effects.push(Effect::Peek(p));
+        }
+        if self.cache.len() > 160 {
+            self.cache.retain(|k, _| need.contains(k));
+        }
+        if self.peeks.len() > 48 {
+            let h = self.hovered_path();
+            self.peeks.retain(|k, _| Some(k) == h.as_ref());
+        }
+    }
+
+    fn hovered_name(&self, ti: usize) -> Option<String> {
+        self.hovered_in(ti).map(|e| e.name.clone())
+    }
+
+    /// A folder was read (or failed to).
+    pub fn listed(&mut self, path: PathBuf, res: Result<Vec<Entry>, String>) {
+        self.pending.remove(&path);
+        for ti in 0..self.tabs.len() {
+            if self.tabs[ti].cwd == path && self.tabs[ti].want.is_none() {
+                self.tabs[ti].want = self.hovered_name(ti);
+            }
+        }
+        let l = match res {
+            Ok(mut v) => {
+                entry::sort(&mut v, self.sort);
+                Listing { entries: v, error: None }
+            }
+            Err(e) => Listing { entries: vec![], error: Some(e) },
+        };
+        self.cache.insert(path.clone(), l);
+        for ti in 0..self.tabs.len() {
+            if self.tabs[ti].cwd == path {
+                self.refresh_tab(ti);
+            }
+        }
+        self.request();
+    }
+
+    pub fn peeked(&mut self, path: PathBuf, p: Peek) {
+        self.peeking.remove(&path);
+        self.peeks.insert(path, p);
+    }
+
+    /// Read a folder again (it changed); the old listing stays on screen until then.
+    pub fn reload(&mut self, path: &Path) {
+        if self.pending.insert(path.to_path_buf()) {
+            self.effects.push(Effect::List(path.to_path_buf()));
+        }
+    }
+
+    /// Folders to watch for changes: the current one of every tab, its parent and the previewed one.
+    pub fn watched(&self) -> Vec<PathBuf> {
+        let mut v: Vec<PathBuf> = self.tabs.iter().map(|t| t.cwd.clone()).collect();
+        if let Some(p) = entry::parent(self.cwd()) {
+            v.push(p);
+        }
+        if let Some(e) = self.hovered().filter(|e| e.dir) {
+            v.push(entry::child(self.cwd(), &e.name));
+        }
+        v.sort();
+        v.dedup();
+        v
+    }
+
+    /// Rebuild the shown entries of a tab, keeping the cursor on the same name.
+    fn refresh_tab(&mut self, ti: usize) {
+        let hidden = self.show_hidden;
+        let rows = self.rows;
+        let t = &mut self.tabs[ti];
+        let Some(l) = self.cache.get(&t.cwd) else { return };
+        let want = t.want.take();
+        t.shown = (0..l.entries.len())
+            .filter(|&i| {
+                let e = &l.entries[i];
+                (hidden || !e.hidden) && (t.filter.is_empty() || matches(&e.name, &t.filter))
+            })
+            .collect();
+        if let Some(w) = want
+            && let Some(pos) = t.shown.iter().position(|&i| l.entries[i].name == w)
+        {
+            t.cursor = pos;
+        }
+        t.cursor = t.cursor.min(t.shown.len().saturating_sub(1));
+        if let Some((a, s)) = t.visual {
+            t.visual = Some((a.min(t.shown.len().saturating_sub(1)), s));
+        }
+        fix_scroll(t, rows);
+    }
+
+    fn rebuild(&mut self, ti: usize) {
+        if self.tabs[ti].want.is_none() {
+            self.tabs[ti].want = self.hovered_name(ti);
+        }
+        self.refresh_tab(ti);
+    }
+
+    // ---------- navigation ----------
+
+    fn cd(&mut self, to: PathBuf, want: Option<String>, history: bool) {
+        let ci = self.cur;
+        if to == self.tabs[ci].cwd {
+            if want.is_some() {
+                self.tabs[ci].want = want;
+                self.refresh_tab(ci);
+            }
+            return;
+        }
+        if let Some(n) = self.hovered_name(ci) {
+            self.memo.insert(self.tabs[ci].cwd.clone(), n);
+        }
+        self.commit_visual();
+        let memo = self.memo.get(&to).cloned();
+        let t = &mut self.tabs[ci];
+        if history {
+            t.back.push(t.cwd.clone());
+            t.fwd.clear();
+            if t.back.len() > 200 {
+                t.back.remove(0);
+            }
+        }
+        t.cwd = to;
+        t.filter.clear();
+        t.cursor = 0;
+        t.top = 0;
+        t.shown.clear();
+        t.want = want.or(memo);
+        self.refresh_tab(ci);
+    }
+
+    fn move_cursor(&mut self, d: isize) {
+        let rows = self.rows;
+        let t = &mut self.tabs[self.cur];
+        if t.shown.is_empty() {
+            return;
+        }
+        let n = t.shown.len() as isize;
+        t.cursor = (t.cursor as isize + d).clamp(0, n - 1) as usize;
+        fix_scroll(t, rows);
+    }
+
+    fn go_parent(&mut self) {
+        let cwd = self.cwd().to_path_buf();
+        if let Some(p) = entry::parent(&cwd) {
+            self.cd(p, Some(entry::name_of(&cwd)), true);
+        }
+    }
+
+    /// Enter the hovered folder; open a file (`open_files`).
+    fn enter(&mut self, open_files: bool) {
+        let Some(e) = self.hovered().cloned() else { return };
+        let p = entry::child(self.cwd(), &e.name);
+        if e.dir {
+            self.cd(p, None, true);
+        } else if open_files {
+            self.effects.push(Effect::Open(p));
+        }
+    }
+
+    fn history(&mut self, forward: bool) {
+        let ci = self.cur;
+        let t = &mut self.tabs[ci];
+        let Some(to) = (if forward { t.fwd.pop() } else { t.back.pop() }) else { return };
+        let from = t.cwd.clone();
+        if forward { t.back.push(from) } else { t.fwd.push(from) }
+        self.cd(to, None, false);
+    }
+
+    /// `~`, `%VAR%`, relative paths and `..` → an absolute path.
+    pub fn expand_path(&self, s: &str) -> PathBuf {
+        let s = s.trim().trim_matches('"');
+        let s = match (s.strip_prefix('~'), self.places.get("home")) {
+            (Some(r), Some(h)) if r.is_empty() || r.starts_with(['\\', '/']) => format!("{}{r}", h.display()),
+            _ => crate::shell::launcher_cfg::expand(s),
+        };
+        let s = s.replace('/', "\\");
+        let p = PathBuf::from(&s);
+        let p = if p.is_absolute() || s.starts_with("\\\\") {
+            p
+        } else if s.len() == 2 && s.ends_with(':') {
+            PathBuf::from(format!("{s}\\"))
+        } else {
+            self.cwd().join(p)
+        };
+        normalize(&p)
+    }
+
+    // ---------- selection ----------
+
+    fn visual_range(&self) -> Option<(usize, usize, bool)> {
+        let t = self.tab();
+        let (a, s) = t.visual?;
+        Some((a.min(t.cursor), a.max(t.cursor), s))
+    }
+
+    /// Whether the entry at `idx` of the current folder is selected (visual range included).
+    pub fn is_selected(&self, idx: usize, path: &Path) -> bool {
+        let base = self.tab().selected.contains(path);
+        match self.visual_range() {
+            Some((a, b, s)) if (a..=b).contains(&idx) => s,
+            _ => base,
+        }
+    }
+
+    /// Whether a path anywhere is selected (side columns: no visual range there).
+    pub fn is_selected_path(&self, path: &Path) -> bool {
+        self.tab().selected.contains(path)
+    }
+
+    /// The clipboard state of a path: Some(cut).
+    pub fn yanked(&self, path: &Path) -> Option<bool> {
+        self.yank.as_ref().filter(|y| y.paths.iter().any(|p| p == path)).map(|y| y.cut)
+    }
+
+    fn path_at(&self, idx: usize) -> Option<PathBuf> {
+        let t = self.tab();
+        let l = self.cache.get(&t.cwd)?;
+        t.shown.get(idx).and_then(|&i| l.entries.get(i)).map(|e| entry::child(&t.cwd, &e.name))
+    }
+
+    fn commit_visual(&mut self) {
+        let Some((a, b, s)) = self.visual_range() else { return };
+        let paths: Vec<PathBuf> = (a..=b).filter_map(|i| self.path_at(i)).collect();
+        let t = &mut self.tabs[self.cur];
+        for p in paths {
+            if s {
+                t.selected.insert(p);
+            } else {
+                t.selected.remove(&p);
+            }
+        }
+        t.visual = None;
+    }
+
+    /// What an operation applies to: the selection, otherwise the hovered entry.
+    pub fn targets(&mut self) -> Vec<PathBuf> {
+        self.commit_visual();
+        let t = self.tab();
+        if !t.selected.is_empty() {
+            return t.selected.iter().cloned().collect();
+        }
+        self.hovered_path().into_iter().collect()
+    }
+
+    fn clear_selection(&mut self) {
+        let t = &mut self.tabs[self.cur];
+        t.selected.clear();
+        t.visual = None;
+    }
+
+    // ---------- keys ----------
+
+    pub fn in_input(&self) -> bool {
+        matches!(self.mode, Mode::Input(_))
+    }
+
+    /// A key in normal mode (or an answer to a confirmation).
+    pub fn press(&mut self, p: Press) {
+        if self.help {
+            self.help = false;
+            return;
+        }
+        match &self.mode {
+            Mode::Input(_) => return,
+            Mode::Confirm(c) => {
+                let c = c.clone();
+                self.mode = Mode::Normal;
+                if matches!(p.key, Key::Char('y') | Key::Char('Y') | Key::Enter) {
+                    match c {
+                        Confirm::Delete(paths) => {
+                            self.effects.push(Effect::Delete(paths));
+                            self.clear_selection();
+                        }
+                    }
+                } else {
+                    self.set_status("cancelled", false);
+                }
+                return;
+            }
+            Mode::Normal => {}
+        }
+        if let Some(aw) = self.awaiting.take() {
+            self.clear_status();
+            match p.key {
+                Key::Char(c) if !p.ctrl && !p.alt && c != ' ' => self.mark(aw, c),
+                _ => self.set_status("cancelled", false),
+            }
+            return;
+        }
+        let tok = token(&p);
+        if tok == "<Esc>" && !self.seq.is_empty() {
+            self.seq.clear();
+            return;
+        }
+        self.seq.push(tok);
+        match self.keymap.lookup(&self.seq) {
+            Lookup::Action(a) => {
+                let a = a.clone();
+                self.seq.clear();
+                self.act(a);
+            }
+            Lookup::Prefix => {}
+            Lookup::None => self.seq.clear(),
+        }
+    }
+
+    fn mark(&mut self, aw: Await, c: char) {
+        match aw {
+            Await::Mark => {
+                if self.cwd().as_os_str().is_empty() {
+                    return self.set_status("This PC cannot be bookmarked", true);
+                }
+                self.marks.insert(c, self.cwd().to_path_buf());
+                self.effects.push(Effect::SaveMarks);
+                self.set_status(format!("bookmark '{c} → {}", self.cwd().display()), false);
+            }
+            Await::Jump if c == '\'' => self.history(false),
+            Await::Jump => match self.marks.get(&c).cloned() {
+                Some(p) => self.cd(p, None, true),
+                None => self.set_status(format!("no bookmark '{c}"), true),
+            },
+        }
+        self.request();
+    }
+
+    /// Carry out an action.
+    pub fn act(&mut self, a: Action) {
+        let rows = self.rows as isize;
+        let here = !self.cwd().as_os_str().is_empty();
+        match a {
+            Action::Down => self.move_cursor(1),
+            Action::Up => self.move_cursor(-1),
+            Action::HalfDown => self.move_cursor((rows / 2).max(1)),
+            Action::HalfUp => self.move_cursor(-(rows / 2).max(1)),
+            Action::PageDown => self.move_cursor(rows.max(1)),
+            Action::PageUp => self.move_cursor(-rows.max(1)),
+            Action::Top => self.move_cursor(isize::MIN / 2),
+            Action::Bottom => self.move_cursor(isize::MAX / 2),
+            Action::Parent => self.go_parent(),
+            Action::Enter => self.enter(true),
+            Action::Open => self.enter(true),
+            Action::OpenWith => {
+                if let Some(p) = self.hovered().filter(|e| !e.dir).map(|e| entry::child(self.cwd(), &e.name)) {
+                    self.effects.push(Effect::OpenWith(p));
+                }
+            }
+            Action::Back => self.history(false),
+            Action::Forward => self.history(true),
+            Action::ToggleSelect => {
+                if let Some(p) = self.hovered_path() {
+                    let t = &mut self.tabs[self.cur];
+                    if !t.selected.remove(&p) {
+                        t.selected.insert(p);
+                    }
+                    self.move_cursor(1);
+                }
+            }
+            Action::Visual | Action::VisualUnset => {
+                let want = a == Action::Visual;
+                match self.tab().visual {
+                    Some((_, s)) if s == want => self.commit_visual(),
+                    _ => {
+                        self.commit_visual();
+                        let c = self.tab().cursor;
+                        self.tabs[self.cur].visual = Some((c, want));
+                    }
+                }
+            }
+            Action::SelectAll => {
+                let paths: Vec<PathBuf> = (0..self.tab().shown.len()).filter_map(|i| self.path_at(i)).collect();
+                self.tabs[self.cur].selected.extend(paths);
+            }
+            Action::InvertSelect => {
+                self.commit_visual();
+                let paths: Vec<PathBuf> = (0..self.tab().shown.len()).filter_map(|i| self.path_at(i)).collect();
+                let t = &mut self.tabs[self.cur];
+                for p in paths {
+                    if !t.selected.remove(&p) {
+                        t.selected.insert(p);
+                    }
+                }
+            }
+            Action::Escape => {
+                let t = &self.tabs[self.cur];
+                if t.visual.is_some() {
+                    self.commit_visual();
+                } else if !t.filter.is_empty() {
+                    self.tabs[self.cur].filter.clear();
+                    self.rebuild(self.cur);
+                } else if !t.selected.is_empty() {
+                    self.tabs[self.cur].selected.clear();
+                }
+                self.clear_status();
+            }
+            Action::Copy | Action::Cut => {
+                let cut = a == Action::Cut;
+                let paths: Vec<PathBuf> = self.targets().into_iter().filter(|p| entry::parent(p).is_some_and(|x| !x.as_os_str().is_empty())).collect();
+                if paths.is_empty() {
+                    return self.set_status("nothing to copy", true);
+                }
+                let n = paths.len();
+                self.yank = Some(Yank { paths: paths.clone(), cut });
+                self.effects.push(Effect::Yank { paths, cut });
+                self.clear_selection();
+                self.set_status(format!("{} {}", plural(n, "item", "items"), if cut { "cut" } else { "copied" }), false);
+            }
+            Action::Paste | Action::PasteForce => {
+                if !here {
+                    return self.set_status("cannot paste into This PC", true);
+                }
+                self.effects.push(Effect::Paste { dst: self.cwd().to_path_buf(), force: a == Action::PasteForce });
+            }
+            Action::Unyank => {
+                if self.yank.take().is_some() {
+                    self.effects.push(Effect::Unyank);
+                }
+            }
+            Action::Trash | Action::Delete => {
+                let paths: Vec<PathBuf> = self.targets().into_iter().filter(|p| entry::parent(p).is_some_and(|x| !x.as_os_str().is_empty())).collect();
+                if paths.is_empty() {
+                    return self.set_status("nothing to delete", true);
+                }
+                if a == Action::Trash {
+                    self.effects.push(Effect::Trash(paths));
+                    self.clear_selection();
+                } else {
+                    self.mode = Mode::Confirm(Confirm::Delete(paths));
+                }
+            }
+            Action::Create => {
+                if !here {
+                    return self.set_status("cannot create files in This PC", true);
+                }
+                self.start_input(InputKind::Create, String::new(), None);
+            }
+            Action::Rename => {
+                if !here {
+                    return self.set_status("drives cannot be renamed here", true);
+                }
+                if let Some(e) = self.hovered().cloned() {
+                    let path = entry::child(self.cwd(), &e.name);
+                    let stem = entry::stem_len(&e.name, e.dir);
+                    self.start_input(InputKind::Rename(path), e.name.clone(), Some(Edit { cur: stem, anchor: Some(0) }));
+                }
+            }
+            Action::Undo => self.effects.push(Effect::Undo),
+            Action::Search => self.start_input(InputKind::Search, String::new(), None),
+            Action::SearchNext | Action::SearchPrev => {
+                let q = self.search.clone();
+                if q.is_empty() {
+                    return self.set_status("no search yet: press /", true);
+                }
+                let d = if a == Action::SearchNext { 1 } else { -1 };
+                let start = self.tab().cursor;
+                if !self.find(&q, start, d, false) {
+                    self.set_status(format!("not found: {q}"), true);
+                }
+            }
+            Action::Filter => {
+                let f = self.tab().filter.clone();
+                self.start_input(InputKind::Filter, f, None);
+            }
+            Action::ToggleHidden => {
+                self.show_hidden = !self.show_hidden;
+                for ti in 0..self.tabs.len() {
+                    self.rebuild(ti);
+                }
+                self.set_status(if self.show_hidden { "hidden files shown" } else { "hidden files hidden" }, false);
+            }
+            Action::SortBy(by, rev) => self.set_sort(Sort { by, reverse: rev }),
+            Action::CopyPath | Action::CopyDir | Action::CopyName | Action::CopyStem => {
+                let text = match a {
+                    Action::CopyDir => self.cwd().display().to_string(),
+                    _ => {
+                        let t = self.targets();
+                        t.iter()
+                            .map(|p| match a {
+                                Action::CopyName => entry::name_of(p),
+                                Action::CopyStem => {
+                                    let n = entry::name_of(p);
+                                    let is_dir = self.hovered().is_some_and(|e| e.dir && entry::name_of(p) == e.name);
+                                    n[..entry::stem_len(&n, is_dir)].to_string()
+                                }
+                                _ => p.display().to_string(),
+                            })
+                            .collect::<Vec<_>>()
+                            .join("\r\n")
+                    }
+                };
+                if !text.is_empty() {
+                    self.set_status(format!("copied: {}", text.lines().next().unwrap_or("")), false);
+                    self.effects.push(Effect::CopyText(text));
+                }
+            }
+            Action::Go(place) => {
+                if place == "drives" {
+                    self.cd(PathBuf::new(), None, true);
+                } else if let Some(p) = self.places.get(&place).cloned() {
+                    self.cd(p, None, true);
+                } else {
+                    self.set_status(format!("unknown place \"{place}\""), true);
+                }
+            }
+            Action::NewTab => self.new_tab(None),
+            Action::CloseTab => {
+                if self.tabs.len() == 1 {
+                    self.quit = true;
+                } else {
+                    self.tabs.remove(self.cur);
+                    self.cur = self.cur.min(self.tabs.len() - 1);
+                }
+            }
+            Action::Quit => self.quit = true,
+            Action::NextTab => self.cur = (self.cur + 1) % self.tabs.len(),
+            Action::PrevTab => self.cur = (self.cur + self.tabs.len() - 1) % self.tabs.len(),
+            Action::Tab(n) => {
+                if n < self.tabs.len() {
+                    self.cur = n;
+                }
+            }
+            Action::Command => self.start_input(InputKind::Command, String::new(), None),
+            Action::Terminal => {
+                let dir = if here { self.cwd().to_path_buf() } else { self.places.get("home").cloned().unwrap_or_default() };
+                self.effects.push(Effect::Terminal(dir));
+            }
+            Action::Properties => {
+                if let Some(p) = self.hovered_path() {
+                    self.effects.push(Effect::Properties(p));
+                }
+            }
+            Action::Help => self.help = true,
+            Action::Refresh => {
+                let w = self.watched();
+                for p in w {
+                    self.reload(&p);
+                }
+                self.peeks.clear();
+                self.effects.push(Effect::Refresh);
+            }
+            Action::MarkSet => {
+                self.awaiting = Some(Await::Mark);
+                self.set_status("bookmark: press a letter", false);
+            }
+            Action::MarkJump => {
+                self.awaiting = Some(Await::Jump);
+                let list: Vec<String> = self.marks.iter().map(|(k, v)| format!("'{k} {}", entry::name_of(v))).collect();
+                self.set_status(if list.is_empty() { "no bookmarks yet (m<letter> sets one)".to_string() } else { list.join("   ") }, false);
+            }
+            Action::Cd(p) => {
+                let p = self.expand_path(&p);
+                self.cd(p, None, true);
+            }
+            Action::Exec(cmd) => {
+                let cmd = self.fill(&cmd);
+                self.effects.push(Effect::Exec(cmd));
+            }
+            Action::Nothing => {}
+        }
+        self.request();
+    }
+
+    /// {path}, {dir}, {name}, {paths} in a command.
+    fn fill(&mut self, tpl: &str) -> String {
+        let path = self.hovered_path().map(|p| p.display().to_string()).unwrap_or_default();
+        let name = self.hovered().map(|e| e.name.clone()).unwrap_or_default();
+        let dir = self.cwd().display().to_string();
+        let paths = if tpl.contains("{paths}") {
+            self.targets().iter().map(|p| format!("\"{}\"", p.display())).collect::<Vec<_>>().join(" ")
+        } else {
+            String::new()
+        };
+        tpl.replace("{paths}", &paths).replace("{path}", &path).replace("{dir}", &dir).replace("{name}", &name)
+    }
+
+    fn new_tab(&mut self, at: Option<PathBuf>) {
+        if self.tabs.len() >= 9 {
+            return self.set_status("at most 9 tabs", true);
+        }
+        let (cwd, want) = match at {
+            Some(p) => (p, None),
+            None => (self.cwd().to_path_buf(), self.hovered().map(|e| e.name.clone())),
+        };
+        self.tabs.insert(self.cur + 1, Tab { cwd, want, ..Default::default() });
+        self.cur += 1;
+        self.refresh_tab(self.cur);
+    }
+
+    fn set_sort(&mut self, s: Sort) {
+        for ti in 0..self.tabs.len() {
+            if self.tabs[ti].want.is_none() {
+                self.tabs[ti].want = self.hovered_name(ti);
+            }
+        }
+        self.sort = s;
+        for l in self.cache.values_mut() {
+            entry::sort(&mut l.entries, s);
+        }
+        for ti in 0..self.tabs.len() {
+            self.refresh_tab(ti);
+        }
+        let dir = match (s.by, s.reverse) {
+            (SortBy::Name | SortBy::Ext, false) | (SortBy::Modified | SortBy::Size, true) => "↑",
+            _ => "↓",
+        };
+        self.set_status(format!("sorted by {} {dir}", s.by.label()), false);
+    }
+
+    /// Move the cursor to the next match of `q` from `start` in direction `d`.
+    fn find(&mut self, q: &str, start: usize, d: isize, include_start: bool) -> bool {
+        let names: Vec<String> = self.shown().iter().map(|e| e.name.clone()).collect();
+        let n = names.len() as isize;
+        for k in 0..n {
+            let step = if include_start { k } else { k + 1 };
+            let i = (start as isize + d * step).rem_euclid(n.max(1)) as usize;
+            if matches(&names[i], q) {
+                self.tabs[self.cur].cursor = i;
+                let rows = self.rows;
+                fix_scroll(&mut self.tabs[self.cur], rows);
+                return true;
+            }
+        }
+        false
+    }
+
+    // ---------- input line ----------
+
+    fn start_input(&mut self, kind: InputKind, text: String, edit: Option<Edit>) {
+        let mut e = Edit::default();
+        e.reset(&text);
+        let edit = edit.unwrap_or(e);
+        let origin = self.tab().cursor;
+        self.mode = Mode::Input(Input { kind, text, edit, origin });
+    }
+
+    /// Prompt, text and cursor of the input line.
+    pub fn input(&self) -> Option<(&'static str, &Input)> {
+        let Mode::Input(i) = &self.mode else { return None };
+        let label = match i.kind {
+            InputKind::Search => "find:",
+            InputKind::Filter => "filter:",
+            InputKind::Rename(_) => "rename:",
+            InputKind::Create => "create:",
+            InputKind::Command => ":",
+        };
+        Some((label, i))
+    }
+
+    /// Editing keys of the input line (WM_KEYDOWN); text comes through `input_char`.
+    pub fn input_key(&mut self, vk: VIRTUAL_KEY, ctrl: bool, shift: bool, get: impl FnOnce() -> Option<String>, set: impl FnOnce(&str)) {
+        let Mode::Input(inp) = &mut self.mode else { return };
+        let kind = inp.kind.clone();
+        match vk {
+            VK_RETURN => self.submit(),
+            VK_ESCAPE => self.cancel_input(),
+            VK_UP | VK_DOWN if kind == InputKind::Filter => {
+                self.move_cursor(if vk == VK_DOWN { 1 } else { -1 });
+                self.request();
+            }
+            VK_UP | VK_DOWN if kind == InputKind::Search => {
+                let q = inp.text.clone();
+                let start = self.tab().cursor;
+                self.find(&q, start, if vk == VK_DOWN { 1 } else { -1 }, false);
+                self.request();
+            }
+            _ => {
+                if inp.edit.key(&mut inp.text, vk, ctrl, shift, get, set) == Outcome::Changed {
+                    self.input_changed();
+                }
+            }
+        }
+    }
+
+    /// A typed character of the input line (WM_CHAR). Backspace on an empty line leaves it.
+    pub fn input_char(&mut self, c: char) {
+        let Mode::Input(inp) = &mut self.mode else { return };
+        match c {
+            '\u{8}' | '\u{7f}' => {
+                if inp.text.is_empty() {
+                    return self.cancel_input();
+                }
+                inp.edit.backspace(&mut inp.text, c == '\u{7f}');
+            }
+            c if (c as u32) < 32 => return,
+            c => inp.edit.insert(&mut inp.text, c.encode_utf8(&mut [0; 4])),
+        }
+        self.input_changed();
+    }
+
+    fn input_changed(&mut self) {
+        let Mode::Input(inp) = &self.mode else { return };
+        let (kind, text, origin) = (inp.kind.clone(), inp.text.clone(), inp.origin);
+        match kind {
+            InputKind::Search => {
+                if !text.is_empty() && !self.find(&text, origin, 1, true) {
+                    self.tabs[self.cur].cursor = origin;
+                }
+            }
+            InputKind::Filter => {
+                self.tabs[self.cur].filter = text;
+                self.rebuild(self.cur);
+            }
+            _ => {}
+        }
+        self.request();
+    }
+
+    fn cancel_input(&mut self) {
+        let Mode::Input(inp) = std::mem::replace(&mut self.mode, Mode::Normal) else { return };
+        match inp.kind {
+            InputKind::Search => {
+                self.tabs[self.cur].cursor = inp.origin;
+                let rows = self.rows;
+                fix_scroll(&mut self.tabs[self.cur], rows);
+            }
+            InputKind::Filter => {
+                self.tabs[self.cur].filter.clear();
+                self.rebuild(self.cur);
+            }
+            _ => {}
+        }
+        self.request();
+    }
+
+    fn submit(&mut self) {
+        let Mode::Input(inp) = std::mem::replace(&mut self.mode, Mode::Normal) else { return };
+        let text = inp.text.trim().to_string();
+        match inp.kind {
+            InputKind::Search => {
+                if !text.is_empty() {
+                    self.search = text;
+                }
+            }
+            InputKind::Filter => {
+                if !text.is_empty() {
+                    self.set_status(format!("filter: {text}  (Esc clears)"), false);
+                }
+            }
+            InputKind::Rename(from) => {
+                let old = entry::name_of(&from);
+                if text.is_empty() || text == old {
+                    return;
+                }
+                if let Err(e) = entry::valid_name(&text).and_then(|_| if text.contains(['\\', '/']) { Err("a name cannot contain \\ or /".into()) } else { Ok(()) }) {
+                    return self.set_status(e, true);
+                }
+                let to = from.parent().map(|p| p.join(&text)).unwrap_or_else(|| PathBuf::from(&text));
+                self.tabs[self.cur].want = Some(text);
+                self.effects.push(Effect::Rename { from, to });
+            }
+            InputKind::Create => self.create(&text),
+            InputKind::Command => self.command(&text),
+        }
+        self.request();
+    }
+
+    fn create(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        let dir = text.ends_with(['\\', '/']);
+        let rel = text.trim_end_matches(['\\', '/']).replace('/', "\\");
+        for part in rel.split('\\') {
+            if let Err(e) = entry::valid_name(part) {
+                return self.set_status(e, true);
+            }
+        }
+        let first = rel.split('\\').next().unwrap_or("").to_string();
+        self.tabs[self.cur].want = Some(first);
+        self.effects.push(Effect::Create { path: self.cwd().join(&rel), dir });
+    }
+
+    /// `:` commands.
+    fn command(&mut self, text: &str) {
+        let (cmd, arg) = match text.split_once(char::is_whitespace) {
+            Some((c, a)) => (c, a.trim()),
+            None => (text, ""),
+        };
+        if let Some(rest) = text.strip_prefix('!') {
+            let cmd = self.fill(rest.trim());
+            self.effects.push(Effect::Exec(cmd));
+            return;
+        }
+        match cmd {
+            "" => {}
+            "q" | "q!" | "quit" | "qa" | "wq" | "x" => self.quit = true,
+            "cd" | "e" | "edit" => {
+                let p = if arg.is_empty() { self.places.get("home").cloned().unwrap_or_default() } else { self.expand_path(arg) };
+                self.cd(p, None, true);
+            }
+            "mkdir" | "md" if !arg.is_empty() => self.create(&format!("{arg}\\")),
+            "touch" | "new" if !arg.is_empty() => self.create(arg),
+            "tab" | "tabnew" | "tabe" => {
+                let p = (!arg.is_empty()).then(|| self.expand_path(arg));
+                self.new_tab(p);
+            }
+            "hidden" => self.act(Action::ToggleHidden),
+            "sort" => {
+                let mut it = arg.split_whitespace();
+                let by = match it.next().unwrap_or("name") {
+                    "name" | "n" => SortBy::Name,
+                    "modified" | "date" | "time" | "m" => SortBy::Modified,
+                    "size" | "s" => SortBy::Size,
+                    "ext" | "extension" | "e" => SortBy::Ext,
+                    other => return self.set_status(format!("sort: unknown key \"{other}\" (name, modified, size, ext)"), true),
+                };
+                let rev = it.next().is_some_and(|r| matches!(r, "rev" | "reverse" | "-r" | "desc"));
+                self.set_sort(Sort { by, reverse: rev });
+            }
+            "term" | "terminal" => self.act(Action::Terminal),
+            "open" => self.act(Action::Open),
+            "props" | "properties" => self.act(Action::Properties),
+            "exec" | "run" if !arg.is_empty() => {
+                let c = self.fill(arg);
+                self.effects.push(Effect::Exec(c));
+            }
+            "help" | "h" => self.help = true,
+            "undo" | "u" => self.effects.push(Effect::Undo),
+            _ if crate::shell::launcher_cfg::path_like(text) => {
+                let p = self.expand_path(text);
+                self.cd(p, None, true);
+            }
+            _ => self.set_status(format!("unknown command \"{cmd}\" (:help lists the keys)"), true),
+        }
+    }
+
+    // ---------- mouse ----------
+
+    pub fn click_row(&mut self, idx: usize) {
+        if idx < self.tab().shown.len() {
+            self.tabs[self.cur].cursor = idx;
+            let rows = self.rows;
+            fix_scroll(&mut self.tabs[self.cur], rows);
+            self.request();
+        }
+    }
+
+    pub fn open_row(&mut self, idx: usize) {
+        self.click_row(idx);
+        self.act(Action::Open);
+    }
+
+    /// A click on an entry of the parent column.
+    pub fn click_parent(&mut self, name: &str, dir: bool) {
+        let Some(par) = entry::parent(self.cwd()) else { return };
+        if dir {
+            self.cd(entry::child(&par, name), None, true);
+        } else {
+            self.cd(par, Some(name.to_string()), true);
+        }
+        self.request();
+    }
+
+    /// A click on an entry of the preview column (the hovered folder).
+    pub fn click_preview(&mut self, name: &str) {
+        let Some(e) = self.hovered().filter(|e| e.dir).cloned() else { return };
+        let p = entry::child(self.cwd(), &e.name);
+        self.cd(p, Some(name.to_string()), true);
+        self.request();
+    }
+
+    pub fn scroll(&mut self, d: isize) {
+        self.move_cursor(d);
+        self.request();
+    }
+
+    pub fn switch_tab(&mut self, i: usize) {
+        if i < self.tabs.len() {
+            self.cur = i;
+            self.request();
+        }
+    }
+
+    /// After a paste of cut files: the clipboard is empty now.
+    pub fn yank_done(&mut self) {
+        self.yank = None;
+    }
+
+    /// Mode name for the status line.
+    pub fn mode_label(&self) -> &'static str {
+        match &self.mode {
+            Mode::Normal => match self.tab().visual {
+                Some((_, true)) => "VISUAL",
+                Some((_, false)) => "UNSET",
+                None => "NORMAL",
+            },
+            Mode::Input(i) => match i.kind {
+                InputKind::Search => "FIND",
+                InputKind::Filter => "FILTER",
+                InputKind::Rename(_) => "RENAME",
+                InputKind::Create => "CREATE",
+                InputKind::Command => "COMMAND",
+            },
+            Mode::Confirm(_) => "CONFIRM",
+        }
+    }
+
+    /// Question for the confirmation mode.
+    pub fn confirm_text(&self) -> Option<String> {
+        match &self.mode {
+            Mode::Confirm(Confirm::Delete(p)) => Some(match p.as_slice() {
+                [one] => format!("Delete \"{}\" permanently? y / n", entry::name_of(one)),
+                v => format!("Delete {} permanently? y / n", plural(v.len(), "item", "items")),
+            }),
+            _ => None,
+        }
+    }
+}
+
+pub fn plural(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::files::keys::Keymap;
+
+    fn p(s: &str) -> PathBuf {
+        PathBuf::from(s)
+    }
+
+    fn model() -> Model {
+        let (k, _) = Keymap::build(&HashMap::new());
+        let mut m = Model::new(p("C:\\w"), None, k);
+        m.places.insert("home".into(), p("C:\\Users\\me"));
+        m.places.insert("downloads".into(), p("C:\\Users\\me\\Downloads"));
+        let fx = vec![
+            Entry::folder("src"),
+            Entry::folder("docs"),
+            Entry::file("b.txt", 20),
+            Entry::file("a.md", 300),
+            Entry { hidden: true, ..Entry::file(".secret", 1) },
+        ];
+        m.listed(p("C:\\w"), Ok(fx));
+        m.listed(p("C:\\"), Ok(vec![Entry::folder("w"), Entry::folder("Windows")]));
+        m.take_effects();
+        m
+    }
+
+    fn keys(m: &mut Model, s: &str) {
+        for c in s.chars() {
+            m.press(Press::ch(c));
+        }
+    }
+
+    fn typing(m: &mut Model, s: &str) {
+        for c in s.chars() {
+            m.input_char(c);
+        }
+    }
+
+    fn enter(m: &mut Model) {
+        m.input_key(VK_RETURN, false, false, || None, |_| {});
+    }
+
+    fn hovered(m: &Model) -> String {
+        m.hovered().map(|e| e.name.clone()).unwrap_or_default()
+    }
+
+    #[test]
+    fn startup_requests() {
+        let (k, _) = Keymap::build(&HashMap::new());
+        let mut m = Model::new(p("C:\\w"), Some("b.txt".into()), k);
+        assert_eq!(m.take_effects(), vec![Effect::List(p("C:\\w")), Effect::List(p("C:\\"))]);
+        m.listed(p("C:\\w"), Ok(vec![Entry::file("a", 1), Entry::file("b.txt", 1)]));
+        assert_eq!(hovered(&m), "b.txt");
+        assert_eq!(m.take_effects(), vec![Effect::Peek(p("C:\\w\\b.txt"))]);
+    }
+
+    #[test]
+    fn navigation() {
+        let mut m = model();
+        // folders first, natural order; hidden file not shown
+        let names: Vec<_> = m.shown().iter().map(|e| e.name.clone()).collect();
+        assert_eq!(names, ["docs", "src", "a.md", "b.txt"]);
+        assert_eq!(hovered(&m), "docs");
+        keys(&mut m, "jj");
+        assert_eq!(hovered(&m), "a.md");
+        assert!(m.take_effects().contains(&Effect::Peek(p("C:\\w\\a.md"))));
+        keys(&mut m, "l");
+        assert_eq!(m.take_effects(), vec![Effect::Open(p("C:\\w\\a.md"))]);
+        keys(&mut m, "G");
+        assert_eq!(hovered(&m), "b.txt");
+        keys(&mut m, "gg");
+        assert_eq!(hovered(&m), "docs");
+        keys(&mut m, "jl");
+        assert_eq!(m.cwd(), Path::new("C:\\w\\src"));
+        m.listed(p("C:\\w\\src"), Ok(vec![Entry::file("main.rs", 1)]));
+        keys(&mut m, "h");
+        assert_eq!(m.cwd(), Path::new("C:\\w"));
+        assert_eq!(hovered(&m), "src", "the cursor comes back to the folder we left");
+        keys(&mut m, "h");
+        assert_eq!(m.cwd(), Path::new("C:\\"));
+        assert_eq!(hovered(&m), "w");
+        keys(&mut m, "H");
+        assert_eq!(m.cwd(), Path::new("C:\\w"));
+        keys(&mut m, "L");
+        assert_eq!(m.cwd(), Path::new("C:\\"));
+        keys(&mut m, "h");
+        assert_eq!(m.cwd(), Path::new(""), "above a drive root is This PC");
+        keys(&mut m, "gh");
+        assert_eq!(m.cwd(), Path::new("C:\\Users\\me"));
+        // an unknown second key drops the sequence
+        keys(&mut m, "gzj");
+        assert!(m.seq.is_empty());
+    }
+
+    #[test]
+    fn selection_and_yank() {
+        let mut m = model();
+        keys(&mut m, " ");
+        assert!(m.is_selected_path(Path::new("C:\\w\\docs")));
+        assert_eq!(hovered(&m), "src");
+        keys(&mut m, "vj");
+        assert_eq!(m.mode_label(), "VISUAL");
+        assert!(m.is_selected(2, Path::new("C:\\w\\a.md")));
+        m.press(Press::key(Key::Esc));
+        assert_eq!(m.mode_label(), "NORMAL");
+        assert_eq!(m.tab().selected.len(), 3);
+        m.take_effects();
+        keys(&mut m, "y");
+        let fx = m.take_effects();
+        assert!(matches!(&fx[0], Effect::Yank { paths, cut: false } if paths.len() == 3));
+        assert!(m.tab().selected.is_empty(), "yank clears the selection");
+        assert_eq!(m.yanked(Path::new("C:\\w\\src")), Some(false));
+        keys(&mut m, "p");
+        assert_eq!(m.take_effects(), vec![Effect::Paste { dst: p("C:\\w"), force: false }]);
+        keys(&mut m, "x");
+        assert!(matches!(&m.take_effects()[0], Effect::Yank { paths, cut: true } if paths == &vec![p("C:\\w\\a.md")]));
+        m.press(Press::ctrl('a'));
+        assert_eq!(m.tab().selected.len(), 4);
+        m.press(Press::ctrl('r'));
+        assert!(m.tab().selected.is_empty());
+    }
+
+    #[test]
+    fn search_and_filter() {
+        let mut m = model();
+        keys(&mut m, "/");
+        assert!(m.in_input());
+        typing(&mut m, "b.t");
+        assert_eq!(hovered(&m), "b.txt");
+        m.input_key(VK_ESCAPE, false, false, || None, |_| {});
+        assert_eq!(hovered(&m), "docs", "Esc returns to where the search started");
+        keys(&mut m, "/");
+        typing(&mut m, "s");
+        enter(&mut m);
+        assert_eq!(hovered(&m), "docs");
+        keys(&mut m, "n");
+        assert_eq!(hovered(&m), "src");
+        keys(&mut m, "N");
+        assert_eq!(hovered(&m), "docs");
+        // the wrong keyboard layout still finds it: "ікс" is "src" typed in the Ukrainian layout
+        keys(&mut m, "/");
+        typing(&mut m, "ікс");
+        assert_eq!(hovered(&m), "src");
+        enter(&mut m);
+        keys(&mut m, "f");
+        typing(&mut m, "md");
+        assert_eq!(m.shown().len(), 1);
+        enter(&mut m);
+        assert_eq!(m.tab().filter, "md");
+        m.press(Press::key(Key::Esc));
+        assert_eq!(m.shown().len(), 4);
+        keys(&mut m, ".");
+        assert_eq!(m.shown().len(), 5);
+    }
+
+    #[test]
+    fn rename_create_delete() {
+        let mut m = model();
+        keys(&mut m, "jjr");
+        let (_, inp) = m.input().unwrap();
+        assert_eq!(inp.text, "a.md");
+        assert_eq!(inp.edit.selection(), Some((0, 1)), "the name without the extension is selected");
+        m.take_effects();
+        typing(&mut m, "readme");
+        enter(&mut m);
+        assert_eq!(m.take_effects(), vec![Effect::Rename { from: p("C:\\w\\a.md"), to: p("C:\\w\\readme.md") }]);
+        keys(&mut m, "r");
+        m.input_key(VK_END, false, false, || None, |_| {});
+        typing(&mut m, ":");
+        enter(&mut m);
+        assert!(m.status.as_ref().is_some_and(|s| s.error));
+        assert!(m.take_effects().is_empty());
+        keys(&mut m, "a");
+        typing(&mut m, "new\\");
+        enter(&mut m);
+        assert_eq!(m.take_effects(), vec![Effect::Create { path: p("C:\\w\\new"), dir: true }]);
+        keys(&mut m, "a");
+        typing(&mut m, "x/y.txt");
+        enter(&mut m);
+        assert_eq!(m.take_effects(), vec![Effect::Create { path: p("C:\\w\\x\\y.txt"), dir: false }]);
+        keys(&mut m, "D");
+        assert_eq!(m.mode_label(), "CONFIRM");
+        keys(&mut m, "n");
+        assert!(m.take_effects().is_empty());
+        keys(&mut m, "Dy");
+        assert_eq!(m.take_effects(), vec![Effect::Delete(vec![p("C:\\w\\a.md")])]);
+        keys(&mut m, "d");
+        assert_eq!(m.take_effects(), vec![Effect::Trash(vec![p("C:\\w\\a.md")])]);
+        keys(&mut m, "u");
+        assert_eq!(m.take_effects(), vec![Effect::Undo]);
+    }
+
+    #[test]
+    fn tabs_marks_commands() {
+        let mut m = model();
+        keys(&mut m, "jt");
+        assert_eq!((m.tabs.len(), m.cur), (2, 1));
+        assert_eq!(hovered(&m), "src");
+        keys(&mut m, "l1");
+        assert_eq!(m.cur, 0);
+        assert_eq!(m.tabs[1].cwd, p("C:\\w\\src"));
+        keys(&mut m, "]");
+        assert_eq!(m.cur, 1);
+        keys(&mut m, "q");
+        assert_eq!(m.tabs.len(), 1);
+        keys(&mut m, "ma");
+        assert_eq!(m.marks.get(&'a'), Some(&p("C:\\w")));
+        assert!(m.take_effects().contains(&Effect::SaveMarks));
+        keys(&mut m, "gd");
+        assert_eq!(m.cwd(), Path::new("C:\\Users\\me\\Downloads"));
+        keys(&mut m, "'a");
+        assert_eq!(m.cwd(), Path::new("C:\\w"));
+        keys(&mut m, "''");
+        assert_eq!(m.cwd(), Path::new("C:\\Users\\me\\Downloads"));
+        keys(&mut m, ":");
+        typing(&mut m, "cd ..\\w\\..\\..\\Public");
+        enter(&mut m);
+        assert_eq!(m.cwd(), Path::new("C:\\Users\\Public"));
+        keys(&mut m, ":");
+        typing(&mut m, "sort size");
+        enter(&mut m);
+        assert_eq!(m.sort.by, SortBy::Size);
+        keys(&mut m, ":");
+        typing(&mut m, "bogus");
+        enter(&mut m);
+        assert!(m.status.as_ref().is_some_and(|s| s.error));
+        keys(&mut m, ":");
+        typing(&mut m, "q");
+        enter(&mut m);
+        assert!(m.quit);
+    }
+
+    #[test]
+    fn sort_keeps_cursor() {
+        let mut m = model();
+        keys(&mut m, "G");
+        assert_eq!(hovered(&m), "b.txt");
+        keys(&mut m, ",s");
+        let names: Vec<_> = m.shown().iter().map(|e| e.name.clone()).collect();
+        assert_eq!(names, ["docs", "src", "a.md", "b.txt"]);
+        keys(&mut m, ",S");
+        let names: Vec<_> = m.shown().iter().map(|e| e.name.clone()).collect();
+        assert_eq!(names, ["src", "docs", "b.txt", "a.md"]);
+        assert_eq!(hovered(&m), "b.txt");
+    }
+
+    #[test]
+    fn relisting_keeps_cursor() {
+        let mut m = model();
+        keys(&mut m, "G");
+        m.listed(p("C:\\w"), Ok(vec![Entry::file("0.txt", 1), Entry::file("b.txt", 1), Entry::folder("src")]));
+        assert_eq!(hovered(&m), "b.txt");
+        // the hovered file is gone: the cursor stays in range
+        m.listed(p("C:\\w"), Ok(vec![Entry::file("0.txt", 1)]));
+        assert_eq!(hovered(&m), "0.txt");
+        m.listed(p("C:\\w"), Err("Access is denied".into()));
+        assert!(m.hovered().is_none());
+        assert_eq!(m.listing(Path::new("C:\\w")).unwrap().error.as_deref(), Some("Access is denied"));
+    }
+
+    #[test]
+    fn exec_placeholders() {
+        let mut m = model();
+        keys(&mut m, "j");
+        m.act(Action::Exec("code \"{path}\" --cwd {dir} {name}".into()));
+        assert_eq!(m.take_effects().last(), Some(&Effect::Exec("code \"C:\\w\\src\" --cwd C:\\w src".into())));
+    }
+
+    #[test]
+    fn scrolling() {
+        let (k, _) = Keymap::build(&HashMap::new());
+        let mut m = Model::new(p("C:\\big"), None, k);
+        m.set_rows(10);
+        m.listed(p("C:\\big"), Ok((0..100).map(|i| Entry::file(&format!("f{i:03}"), 1)).collect()));
+        m.press(Press::ctrl('d'));
+        assert_eq!(m.tab().cursor, 5);
+        keys(&mut m, "G");
+        assert_eq!((m.tab().cursor, m.tab().top), (99, 90));
+        keys(&mut m, "gg");
+        assert_eq!((m.tab().cursor, m.tab().top), (0, 0));
+        for _ in 0..8 {
+            keys(&mut m, "j");
+        }
+        assert_eq!(m.tab().top, 2, "3 rows of context below the cursor");
+    }
+}

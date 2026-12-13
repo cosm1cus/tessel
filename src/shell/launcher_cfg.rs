@@ -669,8 +669,12 @@ impl LauncherCfg {
 pub fn read_config() -> (crate::config::Config, Vec<String>) {
     use crate::config::{Config, DEFAULT};
     let path = crate::config::config_path();
-    let text = std::fs::read_to_string(&path).unwrap_or_else(|_| DEFAULT.to_string());
-    match Config::parse(&text) {
+    let (text, from_file) = match std::fs::read_to_string(&path) {
+        Ok(t) => (t, true),
+        Err(_) => (DEFAULT.to_string(), false),
+    };
+    // with the path, `include = [...]` resolves relative to the config like in the core
+    match Config::parse_at(&text, from_file.then_some(path.as_path())) {
         Ok(r) => r,
         Err(e) => {
             let (c, mut w) = Config::parse(DEFAULT).expect("default config is valid");

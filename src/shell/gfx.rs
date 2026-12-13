@@ -362,7 +362,14 @@ impl Surface {
 /// Drawing context of one frame.
 pub struct Canvas<'a> {
     pub g: &'a Gfx,
-    rt: &'a ID2D1DCRenderTarget,
+    rt: &'a ID2D1RenderTarget,
+}
+
+impl<'a> Canvas<'a> {
+    /// A canvas over any render target (e.g. the HWND target of a normal window, see tessel-files).
+    pub fn new(g: &'a Gfx, rt: &'a ID2D1RenderTarget) -> Canvas<'a> {
+        Canvas { g, rt }
+    }
 }
 
 pub enum Paint<'a> {

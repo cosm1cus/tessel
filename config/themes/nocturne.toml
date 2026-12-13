@@ -211,6 +211,50 @@ opacity = 0.95
 duration_ms = 700
 wave = { color = "white@0.03", edge = "white@0.12", count = 2, amplitude = 0.22, length = 560, thickness = 0.45, y = 0.58 }
 
+# ---------------- file manager (tessel-files) ----------------
+[files]
+base = "panel_bottom"
+background = ["panel_top", "panel_bottom"]
+header = [[0.0, "white@0.045"], [1.0, "white@0.01"]]
+status = [[0.0, "white@0.015"], [1.0, "white@0.045"]]
+separator = "line"
+text = "ink_dim"
+dim = "ink_dim"
+faint = "ink_faint"
+dir = "accent2"
+link = "accent"
+exec = "warn"
+archive = "accent3"
+media = "#b9a7c9"
+cursor = [[0.0, "white@0.13"], [0.7, "white@0.035"], [1.0, "white@0"]]
+cursor_inactive = [[0.0, "white@0.06"], [1.0, "white@0"]]
+cursor_bar = "white"
+cursor_text = "white"
+cursor_glow = "white@0.28"      # XMB: the hovered icon glows
+marked = "accent3"              # selection: a drop of blood
+copied = "accent2"
+cut = "crit"
+path = "ink_faint"
+path_current = "white"
+tab_active = [[0.0, "white@0"], [1.0, "white@0.09"]]
+tab_underline = "white"
+tab_text = "ink_faint"
+tab_text_active = "white"
+mode_normal = "accent"
+mode_visual = "accent3"
+mode_input = "accent2"
+mode_confirm = "crit"
+mode_text = "black"
+row_height = 26
+radius = 5
+font_list = { family = "sans", size = 13 }
+font_path = { family = "sans", size = 12.5, weight = 500 }
+font_mode = { family = "display", size = 7.5 }
+font_status = { family = "mono", size = 10 }
+font_info = { family = "mono", size = 9.5 }
+font_preview = { family = "mono", size = 10.5 }
+wave = { color = "white@0.012", edge = "white@0.045", count = 3, amplitude = 0.14, length = 1100, thickness = 0.2, y = 0.78 }
+
 # ---------------- dock (off by default) ----------------
 [dock]
 panel = ["panel_top", "panel_bottom"]

@@ -307,6 +307,24 @@ action = "ignore"
 match_title = "Picture-in-Picture"
 action = "float"
 
+# File manager tessel-files (Alt+E): three columns, vim keys, tabs, a clipboard shared with
+# Explorer, Recycle Bin and undo. `?` inside it lists every key. Its look is [files] in the theme.
+[files]
+# start = "D:\\"                # empty: the home folder
+show_hidden = false
+sort = "name"                  # name / modified / size / ext
+sort_reverse = false
+preview = true                 # the third column
+terminal = 'wt.exe -d "{dir}"' # `!` and :term
+# Extra or changed keys: "sequence" = "action". "nothing" unbinds a key.
+# Actions: `?` shows the list; also "cd <path>", "exec <command>" ({path} {dir} {name} {paths}), "tab-3".
+[files.keys]
+# "gw" = "cd D:\\work"
+# "<C-e>" = "exec code {dir}"
+# Bookmarks: `'p` jumps, `mp` sets one at runtime (those are kept in files-state.toml).
+[files.bookmarks]
+# p = "D:\\04_Projects"
+
 # Keys: the modifier is the LEFT Alt only. They work in any keyboard layout (scan codes).
 # Alt+arrows are left alone: in browsers they mean back/forward.
 [keys]
@@ -363,6 +381,7 @@ action = "float"
 "alt+s" = "scratchpad"
 "alt+shift+s" = "move-to-scratchpad"
 "alt+shift+enter" = "exec wt.exe"
+"alt+e" = "exec tessel-files"
 
 "alt+m" = "layout toggle"
 "alt+ctrl+m" = "master-count +1"

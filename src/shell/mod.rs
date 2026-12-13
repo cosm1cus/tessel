@@ -788,7 +788,8 @@ pub fn run_target(cmd: &str, admin: bool) {
     let (file, args) = if cmd.starts_with("shell:") || cmd.contains("://") {
         (cmd.to_string(), String::new())
     } else {
-        crate::launch::split_command(cmd)
+        let (f, a) = crate::launch::split_command(cmd);
+        (crate::launch::resolve_own(&f), a)
     };
     run_file(&file, &args, admin);
 }

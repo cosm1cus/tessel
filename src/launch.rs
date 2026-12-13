@@ -94,6 +94,20 @@ fn direct(file: &str, args: &str) -> Result<(), String> {
     unsafe { ShellExecuteExW(&mut info) }.map_err(|e| e.to_string())
 }
 
+/// Tessel's own programs ("tessel-files", "tessel-dmenu.exe") by their bare name: the folder of the
+/// running exe is usually not in PATH, so they resolve to the file next to it. Anything else is kept.
+pub fn resolve_own(file: &str) -> String {
+    let lower = file.to_ascii_lowercase();
+    if !lower.starts_with("tessel-") || file.contains(['\\', '/', ':']) {
+        return file.to_string();
+    }
+    let name = if lower.ends_with(".exe") { file.to_string() } else { format!("{file}.exe") };
+    match std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join(&name))) {
+        Some(p) if p.exists() => p.display().to_string(),
+        _ => file.to_string(),
+    }
+}
+
 /// Runs the command in a separate thread (COM STA) without blocking the core.
 pub fn spawn(cmd: String, elevated: bool) {
     std::thread::spawn(move || {
@@ -101,6 +115,7 @@ pub fn spawn(cmd: String, elevated: bool) {
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         }
         let (file, args) = split_command(&cmd);
+        let file = resolve_own(&file);
         if elevated {
             match via_explorer(&file, &args) {
                 Ok(()) => {
@@ -120,6 +135,14 @@ pub fn spawn(cmd: String, elevated: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn own_programs() {
+        assert_eq!(resolve_own("wt.exe"), "wt.exe");
+        assert_eq!(resolve_own("C:\\x\\tessel-files.exe"), "C:\\x\\tessel-files.exe");
+        // the test exe lives in target\…\deps, where no tessel-files.exe is: the name stays
+        assert_eq!(resolve_own("tessel-nonexistent"), "tessel-nonexistent");
+    }
 
     #[test]
     fn split() {

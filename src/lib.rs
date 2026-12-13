@@ -7,6 +7,7 @@ pub mod config;
 pub mod ctl;
 pub mod decor;
 pub mod events;
+pub mod files;
 pub mod folders;
 pub mod geom;
 pub mod hook;

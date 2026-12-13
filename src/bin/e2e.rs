@@ -504,6 +504,10 @@ fn main() {
     let dump = out.join("state.json");
     let exe = root.join("target").join("release").join("tessel.exe");
 
+    if std::env::args().any(|a| a == "--files") {
+        files_test(&root, &root.join("target").join("release").join("tessel-files.exe"));
+        return;
+    }
     if find_tessel_events().is_some() {
         println!("Tessel is already running — stop it (Alt+Shift+E) and run the test again.");
         return;
@@ -2538,4 +2542,233 @@ fn look_test(root: &Path, exe: &Path, theme: &str) {
     }
     std::fs::write(out.join("report.md"), &t.report).unwrap();
     println!("Done: {} failures. Screenshots: {}", t.fails, out.display());
+}
+
+// ---------- tessel-files ----------
+
+/// Normal-mode keys as the US layout types them (Shift for capitals and symbols).
+fn vim(keys: &str) {
+    for c in keys.chars() {
+        let (vk, shift) = match c {
+            'a'..='z' => (0x41 + (c as u16 - 'a' as u16), false),
+            'A'..='Z' => (0x41 + (c as u16 - 'A' as u16), true),
+            '0'..='9' => (0x30 + (c as u16 - '0' as u16), false),
+            ' ' => (0x20, false),
+            '/' => (0xBF, false),
+            '?' => (0xBF, true),
+            '.' => (0xBE, false),
+            ',' => (0xBC, false),
+            ':' => (0xBA, true),
+            '\'' => (0xDE, false),
+            '[' => (0xDB, false),
+            ']' => (0xDD, false),
+            '!' => (0x31, true),
+            _ => panic!("vim key {c}"),
+        };
+        if shift {
+            chord_vk(&[LSHIFT], vk);
+        } else {
+            tap_vk(vk);
+        }
+        std::thread::sleep(Duration::from_millis(40));
+    }
+    std::thread::sleep(Duration::from_millis(250));
+}
+
+fn clipboard_has_files() -> bool {
+    unsafe { windows::Win32::System::DataExchange::IsClipboardFormatAvailable(15).is_ok() }
+}
+
+/// Search for a name and stop on it (`/name` Enter).
+fn files_go(name: &str) {
+    vim("/");
+    type_text(name);
+    tap_vk(0x0D);
+    std::thread::sleep(Duration::from_millis(300));
+}
+
+fn files_test(root: &Path, exe: &Path) {
+    let out = root.join("out").join("files");
+    let _ = std::fs::remove_dir_all(&out);
+    let tree = out.join("tree");
+    for d in ["docs", "photos", "src"] {
+        std::fs::create_dir_all(tree.join(d)).unwrap();
+    }
+    std::fs::write(tree.join("docs").join("guide.md"), "# Guide\n").unwrap();
+    std::fs::write(tree.join("docs").join("notes.txt"), "notes\n").unwrap();
+    std::fs::write(tree.join("photos").join("sunset.png"), [0x89u8, b'P', b'N', b'G', 0, 0, 0, 0]).unwrap();
+    std::fs::write(
+        tree.join("src").join("main.rs"),
+        "fn main() {\n    let files = tessel::files::run();\n    std::process::exit(files);\n}\n",
+    )
+    .unwrap();
+    std::fs::write(tree.join("archive.zip"), [b'P', b'K', 3, 4, 0, 0]).unwrap();
+    let readme: String = (1..=40).map(|i| format!("Line {i}: tessel-files shows the beginning of text files here.\n")).collect();
+    std::fs::write(tree.join("readme.md"), format!("# tessel-files\n\nA keyboard-first file manager.\n\n{readme}")).unwrap();
+    std::fs::write(tree.join("report.pdf"), b"%PDF-1.4\n").unwrap();
+    std::fs::write(tree.join("setup.exe"), [b'M', b'Z', 0, 0]).unwrap();
+    let theme = std::env::args().skip_while(|a| a != "--files").nth(1).filter(|a| !a.starts_with("--")).unwrap_or_else(|| "nocturne".into());
+    std::fs::create_dir_all(out.join("themes")).unwrap();
+    for e in std::fs::read_dir(root.join("config").join("themes")).unwrap().flatten() {
+        let _ = std::fs::copy(e.path(), out.join("themes").join(e.file_name()));
+    }
+    let cfg = out.join("config.toml");
+    let def = root.join("config").join("default.toml");
+    std::fs::write(&cfg, format!("include = [{}]\ntheme = {}\n", lit(&def.display().to_string()), lit(&theme))).unwrap();
+
+    println!("tessel-files e2e (theme `{theme}`): ~40 s. DO NOT touch the keyboard or mouse.");
+    std::thread::sleep(Duration::from_secs(2));
+    let mut t = T {
+        out: out.clone(),
+        dump: out.join("state.json"),
+        report: format!("# tessel-files e2e (theme `{theme}`)\n"),
+        step: 0,
+        fails: 0,
+        mons: monitors::enumerate(),
+        names: HashMap::new(),
+    };
+    let mut child = std::process::Command::new(exe).arg(&tree).env("TESSEL_CONFIG", &cfg).spawn().expect("tessel-files.exe");
+    let up = poll(8000, || find_visible("TesselFiles").is_some());
+    t.check(up, "the window opened");
+    let Some(h) = find_visible("TesselFiles") else {
+        let _ = child.kill();
+        let _ = child.wait();
+        std::fs::write(out.join("report.md"), &t.report).unwrap();
+        println!("Done: the window did not open. Log: %LOCALAPPDATA%\\tessel\\tessel-files.log");
+        return;
+    };
+    let pm = t.mons[0].clone();
+    let s = pm.dpi as f32 / 96.0;
+    let (w, hh) = ((1100.0 * s) as i32, (660.0 * s) as i32);
+    unsafe {
+        let _ = SetWindowPos(win::hwnd(h), None, pm.rect.x + (60.0 * s) as i32, pm.rect.y + (90.0 * s) as i32, w, hh, SWP_NOZORDER);
+    }
+    std::thread::sleep(Duration::from_millis(1200));
+    if win::foreground() != h
+        && let Some(r) = win::frame_rect(h)
+    {
+        // the status line: a click there only focuses the window
+        click(r.x + r.w / 2, r.y + r.h - (12.0 * s) as i32);
+        std::thread::sleep(Duration::from_millis(400));
+    }
+    t.check(win::foreground() == h, "the window has the keyboard focus");
+    let shot = |t: &mut T, name: &str, caption: &str| {
+        std::thread::sleep(Duration::from_millis(500));
+        if let Some(r) = win::frame_rect(h) {
+            t.shot_rect(name, r, caption);
+        }
+    };
+    t.check(win::title(h).starts_with("tree"), &format!("the title names the folder ({})", win::title(h)));
+    shot(&mut t, "start.png", "Start: folders first, the preview shows the hovered folder");
+
+    t.section("Moving and previews");
+    vim("jjjj");
+    shot(&mut t, "preview_text.png", "jjjj: readme.md with its text in the third column");
+    vim("cf");
+    std::thread::sleep(Duration::from_millis(300));
+    t.check(clipboard_text() == "readme.md", &format!("cf copies the name ({:?})", clipboard_text()));
+    vim("G");
+    vim("cf");
+    std::thread::sleep(Duration::from_millis(300));
+    t.check(clipboard_text() == "setup.exe", "G goes to the last entry");
+    vim("gg");
+    vim("l");
+    vim("cc");
+    std::thread::sleep(Duration::from_millis(300));
+    t.check(clipboard_text() == tree.join("docs").join("guide.md").display().to_string(), "l enters a folder, cc copies the full path");
+    vim("h");
+    vim("cf");
+    std::thread::sleep(Duration::from_millis(300));
+    t.check(clipboard_text() == "docs", "h comes back with the cursor on the folder we left");
+
+    t.section("Search");
+    vim("/");
+    type_text("rep");
+    shot(&mut t, "search.png", "/rep: the search line jumps while typing");
+    tap_vk(0x0D);
+    vim("cf");
+    std::thread::sleep(Duration::from_millis(300));
+    t.check(clipboard_text() == "report.pdf", "the search stops on report.pdf");
+
+    t.section("Create, rename");
+    vim("a");
+    type_text("new-folder\\");
+    tap_vk(0x0D);
+    t.check(poll(4000, || tree.join("new-folder").is_dir()), "a + name\\ creates a folder");
+    std::thread::sleep(Duration::from_millis(600));
+    vim("r");
+    chord_vk(&[LCTRL], 0x41);
+    type_text("renamed");
+    tap_vk(0x0D);
+    t.check(poll(4000, || tree.join("renamed").is_dir() && !tree.join("new-folder").exists()), "r renames it");
+
+    t.section("Clipboard, paste");
+    files_go("readme");
+    vim("y");
+    std::thread::sleep(Duration::from_millis(400));
+    t.check(clipboard_has_files(), "y puts the file on the clipboard as files (Explorer can paste it)");
+    shot(&mut t, "yanked.png", "y: the copied file is marked");
+    files_go("renamed");
+    vim("l");
+    std::thread::sleep(Duration::from_millis(400));
+    vim("p");
+    t.check(poll(5000, || tree.join("renamed").join("readme.md").is_file()), "p pastes the copy");
+    vim("p");
+    t.check(poll(5000, || tree.join("renamed").join("readme - Copy.md").is_file()), "a second p makes \"readme - Copy.md\"");
+    shot(&mut t, "pasted.png", "Two pastes into the folder");
+    vim("u");
+    t.check(poll(5000, || !tree.join("renamed").join("readme - Copy.md").exists()), "u undoes the last paste");
+    vim("h");
+
+    t.section("Recycle Bin and undo");
+    files_go("report");
+    vim("d");
+    t.check(poll(5000, || !tree.join("report.pdf").exists()), "d moves the file to the Recycle Bin");
+    vim("u");
+    t.check(poll(5000, || tree.join("report.pdf").is_file()), "u restores it from the Recycle Bin");
+
+    t.section("Permanent delete");
+    files_go("renamed");
+    vim("D");
+    shot(&mut t, "confirm.png", "D asks before deleting permanently");
+    t.check(tree.join("renamed").exists(), "nothing is deleted before the answer");
+    vim("y");
+    t.check(poll(5000, || !tree.join("renamed").exists()), "y deletes it");
+
+    t.section("Visual mode, tabs, help");
+    vim("gg");
+    vim("vjj");
+    shot(&mut t, "visual.png", "v + jj: a visual selection");
+    tap_vk(0x1B);
+    vim("t");
+    vim("l");
+    shot(&mut t, "tabs.png", "t: a second tab");
+    vim("q");
+    std::thread::sleep(Duration::from_millis(300));
+    vim(".");
+    shot(&mut t, "hidden.png", "Hidden files shown (none here) and the sort/hidden marks in the status line");
+    vim(".");
+    vim("?");
+    shot(&mut t, "help.png", "? lists every key");
+    tap_vk(0x1B);
+    vim(":");
+    type_text("sort size rev");
+    shot(&mut t, "command.png", ": the command line");
+    tap_vk(0x0D);
+    std::thread::sleep(Duration::from_millis(400));
+    shot(&mut t, "sorted.png", ":sort size rev");
+
+    vim("Q");
+    t.check(poll(4000, || child.try_wait().ok().flatten().is_some()), "Q quits");
+    if child.try_wait().ok().flatten().is_none() {
+        let _ = child.kill();
+    }
+    let _ = child.wait();
+    release_all();
+    let log = log_tail("tessel-files.log");
+    let run = log.rfind("===== start tessel-files").map(|i| &log[i..]).unwrap_or(&log);
+    let bad: Vec<&str> = run.lines().filter(|l| l.contains("ERROR") || l.contains("WARN")).collect();
+    t.check(bad.is_empty(), &format!("no warnings in tessel-files.log ({bad:?})"));
+    std::fs::write(out.join("report.md"), &t.report).unwrap();
+    println!("Done: {} failures. Report and screenshots: {}", t.fails, out.display());
 }

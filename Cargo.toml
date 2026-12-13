@@ -28,6 +28,10 @@ name = "tessel-e2e"
 path = "src/bin/e2e.rs"
 
 [[bin]]
+name = "tessel-files"
+path = "src/bin/files.rs"
+
+[[bin]]
 name = "tessel-msg"
 path = "src/bin/msg.rs"
 

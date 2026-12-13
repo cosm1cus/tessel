@@ -738,6 +738,9 @@ fn check_at(path: &Path, dir: &Path) -> (Vec<String>, i32) {
         if let Err(e) = t.try_section::<crate::shell::dock::DockStyle>("dock") {
             lint.push(e);
         }
+        if let Err(e) = t.try_section::<crate::files::style::FilesStyle>("files") {
+            lint.push(e);
+        }
         out.extend(lint.iter().map(|x| format!("  warning: {x}")));
         warns += lint.len();
     }
@@ -843,6 +846,7 @@ mod tests {
                 t.try_section::<crate::shell::dock::DockStyle>("dock").unwrap();
                 t.try_section::<crate::shell::bar_cfg::BarStyle>("bar").unwrap();
                 t.try_section::<crate::shell::launcher::style::LauncherStyle>("launcher").unwrap();
+                t.try_section::<crate::files::style::FilesStyle>("files").unwrap();
                 assert!(t.sections.contains_key("osd") && t.sections.contains_key("dock"));
             }
         }

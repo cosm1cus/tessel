@@ -1,0 +1,1365 @@
+//! The tessel-files window: a normal top-level window (the tiling manager arranges it like any app),
+//! drawn with Direct2D straight into the window. Keys and the mouse go to the model; its effects are
+//! carried out here (reading on the worker pool, file operations on their own threads).
+
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+use serde::{Deserialize, Serialize};
+use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Direct2D::Common::*;
+use windows::Win32::Graphics::Direct2D::*;
+use windows::Win32::Graphics::Dwm::*;
+use windows::Win32::Graphics::Dxgi::Common::*;
+use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::Graphics::Imaging::IWICBitmapSource;
+use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL, FILE_FLAGS_AND_ATTRIBUTES};
+use windows::Win32::System::Com::*;
+use windows::Win32::UI::HiDpi::*;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::Shell::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::{GUID, PCWSTR, w};
+
+use super::FilesCfg;
+use super::entry::{self, Entry, Sort};
+use super::keys::{Action, Key, Keymap, Press};
+use super::model::{Input, Mode, Model, Peek};
+use super::ops::{self, Op, Undo};
+use super::style::{FilesStyle, Look};
+use super::worker::{Done, Job, Pool};
+use crate::shell::gfx::{self, Align, Canvas, Color, Gfx, Paint, RectF};
+use crate::shell::launcher::style::paint;
+use crate::shell::ornament;
+use crate::win::wide;
+
+const WM_DONE: u32 = WM_APP + 1;
+const WM_CLIPBOARDUPDATE: u32 = 0x031D;
+const T_CARET: usize = 1;
+const T_POLL: usize = 2;
+const T_STATUS: usize = 3;
+
+static INBOX: Mutex<Vec<Done>> = Mutex::new(Vec::new());
+static HWND_V: AtomicIsize = AtomicIsize::new(0);
+/// The input line is open: key presses get translated into characters.
+static INPUT: AtomicBool = AtomicBool::new(false);
+
+fn post(d: Done) {
+    INBOX.lock().unwrap().push(d);
+    let h = HWND_V.load(Ordering::SeqCst);
+    if h != 0 {
+        unsafe {
+            let _ = PostMessageW(Some(HWND(h as _)), WM_DONE, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
+// ---------- icons ----------
+
+/// File icons: one per extension (fast, no disk access), per file only for exe / lnk / ico and drives.
+#[derive(Default)]
+struct FileIcons {
+    by_kind: HashMap<String, Option<IWICBitmapSource>>,
+    types: HashMap<String, String>,
+    shell: crate::shell::icons::Icons,
+}
+
+fn shfileinfo(name: &str, dir: bool, flags: SHGFI_FLAGS) -> Option<SHFILEINFOW> {
+    let w = wide(name);
+    let attrs: FILE_FLAGS_AND_ATTRIBUTES = if dir { FILE_ATTRIBUTE_DIRECTORY } else { FILE_ATTRIBUTE_NORMAL };
+    let mut fi = SHFILEINFOW::default();
+    let r = unsafe { SHGetFileInfoW(PCWSTR(w.as_ptr()), attrs, Some(&mut fi), std::mem::size_of::<SHFILEINFOW>() as u32, flags | SHGFI_USEFILEATTRIBUTES) };
+    (r != 0).then_some(fi)
+}
+
+impl FileIcons {
+    fn get(&mut self, g: &Gfx, path: &Path, e: &Entry, px: i32) -> Option<IWICBitmapSource> {
+        let ext = e.ext();
+        let drive = path.parent().is_none();
+        if drive || matches!(ext.as_str(), "exe" | "lnk" | "ico" | "url" | "msc" | "cpl" | "scr" | "appref-ms") {
+            return self.shell.for_path(g, &path.to_string_lossy(), px);
+        }
+        let key = if e.dir { format!("<dir>:{px}") } else { format!(".{ext}:{px}") };
+        if let Some(v) = self.by_kind.get(&key) {
+            return v.clone();
+        }
+        let size = if px <= 20 { SHGFI_SMALLICON } else { SHGFI_LARGEICON };
+        let name = if e.dir { "folder".to_string() } else { format!("file.{ext}") };
+        let v = shfileinfo(&name, e.dir, SHGFI_ICON | size).and_then(|fi| {
+            let b = gfx::wic_from_hicon(g, fi.hIcon);
+            unsafe {
+                let _ = DestroyIcon(fi.hIcon);
+            }
+            b
+        });
+        self.by_kind.insert(key, v.clone());
+        v
+    }
+
+    /// "Text Document", "File folder"…
+    fn type_name(&mut self, e: &Entry) -> String {
+        let key = if e.dir { "<dir>".to_string() } else { e.ext() };
+        if let Some(t) = self.types.get(&key) {
+            return t.clone();
+        }
+        let name = if e.dir { "folder".to_string() } else { format!("file.{}", e.ext()) };
+        let t = shfileinfo(&name, e.dir, SHGFI_TYPENAME)
+            .map(|fi| String::from_utf16_lossy(&fi.szTypeName[..fi.szTypeName.iter().position(|c| *c == 0).unwrap_or(0)]))
+            .unwrap_or_default();
+        self.types.insert(key, t.clone());
+        t
+    }
+}
+
+// ---------- layout ----------
+
+struct Layout {
+    w: f32,
+    h: f32,
+    head: RectF,
+    body: RectF,
+    status: RectF,
+    cols: [RectF; 3],
+    rows: usize,
+}
+
+fn layout(lk: &Look, w: f32, h: f32, preview: bool) -> Layout {
+    let head = RectF::new(0.0, 0.0, w, lk.head_h);
+    let status = RectF::new(0.0, (h - lk.status_h).max(head.bottom()), w, lk.status_h);
+    let body = RectF::new(0.0, head.bottom(), w, (status.y - head.bottom()).max(0.0));
+    let mut ratio = lk.columns;
+    if !preview {
+        ratio[2] = 0.0;
+    }
+    let total: f32 = ratio.iter().sum::<f32>().max(0.01);
+    let gaps = ratio.iter().filter(|r| **r > 0.0).count().saturating_sub(1) as f32 * lk.pad;
+    let avail = (w - lk.pad * 2.0 - gaps).max(10.0);
+    let vpad = lk.pad * 0.6;
+    let mut x = lk.pad;
+    let mut cols = [RectF::default(); 3];
+    for i in 0..3 {
+        if ratio[i] <= 0.0 {
+            cols[i] = RectF::new(x, body.y + vpad, 0.0, 0.0);
+            continue;
+        }
+        let cw = avail * ratio[i] / total;
+        cols[i] = RectF::new(x, body.y + vpad, cw, (body.h - 2.0 * vpad).max(0.0));
+        x += cw + lk.pad;
+    }
+    let rows = (cols[1].h / lk.row).floor().max(1.0) as usize;
+    Layout { w, h, head, body, status, cols, rows }
+}
+
+#[derive(Clone, Debug)]
+enum Hit {
+    Row(usize),
+    Parent(String, bool),
+    Preview(String),
+    Tab(usize),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Col {
+    Parent,
+    Current,
+    Preview,
+}
+
+// ---------- the app ----------
+
+struct App {
+    hwnd: HWND,
+    g: Gfx,
+    rt: Option<ID2D1HwndRenderTarget>,
+    s: f32,
+    m: Model,
+    cfg: FilesCfg,
+    pool: Pool,
+    undo: Vec<Undo>,
+    busy: usize,
+    caret: bool,
+    hits: Vec<(RectF, Hit)>,
+    /// Folder → its stamp when it was read (to notice changes).
+    stamps: HashMap<PathBuf, u64>,
+    icons: FileIcons,
+    surrogate: Option<u16>,
+    shown_status: Option<super::model::Status>,
+    title: String,
+}
+
+thread_local! {
+    static APP: RefCell<Option<App>> = const { RefCell::new(None) };
+}
+
+unsafe extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if m == WM_DESTROY {
+        unsafe { PostQuitMessage(0) };
+        return LRESULT(0);
+    }
+    let r = APP.with(|a| a.try_borrow_mut().ok().and_then(|mut a| a.as_mut().and_then(|a| a.on_message(m, wp, lp))));
+    match r {
+        Some(r) => r,
+        None => unsafe { DefWindowProcW(h, m, wp, lp) },
+    }
+}
+
+fn lparam_xy(lp: LPARAM) -> (f32, f32) {
+    ((lp.0 & 0xffff) as i16 as f32, ((lp.0 >> 16) & 0xffff) as i16 as f32)
+}
+
+/// WM_KEYDOWN → a key as vim sees it. Letters and punctuation follow the US layout positions,
+/// so the keys work the same with the Ukrainian layout switched on.
+pub fn press_from_vk(vk: u16, ctrl: bool, shift: bool, alt: bool) -> Option<Press> {
+    let pick = |a: char, b: char| if shift { b } else { a };
+    let key = match VIRTUAL_KEY(vk) {
+        VK_UP => Key::Up,
+        VK_DOWN => Key::Down,
+        VK_LEFT => Key::Left,
+        VK_RIGHT => Key::Right,
+        VK_RETURN => Key::Enter,
+        VK_ESCAPE => Key::Esc,
+        VK_BACK => Key::Back,
+        VK_TAB => Key::Tab,
+        VK_HOME => Key::Home,
+        VK_END => Key::End,
+        VK_PRIOR => Key::PageUp,
+        VK_NEXT => Key::PageDown,
+        VK_DELETE => Key::Del,
+        VK_SPACE => Key::Char(' '),
+        VK_OEM_1 => Key::Char(pick(';', ':')),
+        VK_OEM_PLUS => Key::Char(pick('=', '+')),
+        VK_OEM_COMMA => Key::Char(pick(',', '<')),
+        VK_OEM_MINUS => Key::Char(pick('-', '_')),
+        VK_OEM_PERIOD => Key::Char(pick('.', '>')),
+        VK_OEM_2 => Key::Char(pick('/', '?')),
+        VK_OEM_3 => Key::Char(pick('`', '~')),
+        VK_OEM_4 => Key::Char(pick('[', '{')),
+        VK_OEM_5 => Key::Char(pick('\\', '|')),
+        VK_OEM_6 => Key::Char(pick(']', '}')),
+        VK_OEM_7 => Key::Char(pick('\'', '"')),
+        VK_DIVIDE => Key::Char('/'),
+        VK_MULTIPLY => Key::Char('*'),
+        VK_SUBTRACT => Key::Char('-'),
+        VK_ADD => Key::Char('+'),
+        VK_DECIMAL => Key::Char('.'),
+        v if (VK_F1.0..=VK_F24.0).contains(&v.0) => Key::F((v.0 - VK_F1.0 + 1) as u8),
+        v if (0x41..=0x5A).contains(&v.0) => {
+            let c = (v.0 as u8 as char).to_ascii_lowercase();
+            Key::Char(if shift { c.to_ascii_uppercase() } else { c })
+        }
+        v if (0x30..=0x39).contains(&v.0) => {
+            let d = (v.0 - 0x30) as usize;
+            Key::Char(if shift { ")!@#$%^&*(".as_bytes()[d] as char } else { (b'0' + d as u8) as char })
+        }
+        v if (VK_NUMPAD0.0..=VK_NUMPAD9.0).contains(&v.0) => Key::Char((b'0' + (v.0 - VK_NUMPAD0.0) as u8) as char),
+        _ => return None,
+    };
+    Some(Press { key, ctrl, shift, alt })
+}
+
+impl App {
+    fn invalidate(&self) {
+        unsafe {
+            let _ = InvalidateRect(Some(self.hwnd), None, false);
+        }
+    }
+
+    fn client(&self) -> (f32, f32) {
+        let mut rc = RECT::default();
+        unsafe {
+            let _ = GetClientRect(self.hwnd, &mut rc);
+        }
+        ((rc.right - rc.left) as f32, (rc.bottom - rc.top) as f32)
+    }
+
+    fn update_rows(&mut self) {
+        let (st, th) = FilesStyle::current();
+        let lk = Look::new(&st, &th, self.s);
+        let (w, h) = self.client();
+        let lay = layout(&lk, w, h, self.m.preview);
+        self.m.set_rows(lay.rows);
+    }
+
+    fn on_message(&mut self, m: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
+        match m {
+            WM_PAINT => {
+                let mut ps = PAINTSTRUCT::default();
+                unsafe { BeginPaint(self.hwnd, &mut ps) };
+                self.render();
+                unsafe {
+                    let _ = EndPaint(self.hwnd, &ps);
+                }
+                Some(LRESULT(0))
+            }
+            WM_ERASEBKGND => Some(LRESULT(1)),
+            WM_SIZE => {
+                if let Some(rt) = &self.rt {
+                    let size = D2D_SIZE_U { width: (lp.0 & 0xffff) as u32, height: ((lp.0 >> 16) & 0xffff) as u32 };
+                    unsafe {
+                        let _ = rt.Resize(&size);
+                    }
+                }
+                self.update_rows();
+                self.invalidate();
+                Some(LRESULT(0))
+            }
+            WM_DPICHANGED => {
+                self.s = ((wp.0 >> 16) & 0xffff) as f32 / 96.0;
+                let r = unsafe { &*(lp.0 as *const RECT) };
+                unsafe {
+                    let _ = SetWindowPos(self.hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+                }
+                self.update_rows();
+                self.invalidate();
+                Some(LRESULT(0))
+            }
+            WM_GETMINMAXINFO => {
+                let mmi = unsafe { &mut *(lp.0 as *mut MINMAXINFO) };
+                mmi.ptMinTrackSize = POINT { x: (360.0 * self.s) as i32, y: (220.0 * self.s) as i32 };
+                Some(LRESULT(0))
+            }
+            WM_KEYDOWN | WM_SYSKEYDOWN => self.key(m, wp),
+            WM_SYSKEYUP | WM_SYSCHAR => Some(LRESULT(0)),
+            WM_CHAR => {
+                self.char(wp.0 as u16);
+                Some(LRESULT(0))
+            }
+            WM_LBUTTONDOWN => {
+                let (x, y) = lparam_xy(lp);
+                if self.m.help {
+                    self.m.help = false;
+                } else if let Some(hit) = self.hit(x, y) {
+                    match hit {
+                        Hit::Row(i) => self.m.click_row(i),
+                        Hit::Parent(n, d) => self.m.click_parent(&n, d),
+                        Hit::Preview(n) => self.m.click_preview(&n),
+                        Hit::Tab(i) => self.m.switch_tab(i),
+                    }
+                }
+                self.after();
+                Some(LRESULT(0))
+            }
+            WM_LBUTTONDBLCLK => {
+                let (x, y) = lparam_xy(lp);
+                if let Some(Hit::Row(i)) = self.hit(x, y) {
+                    self.m.open_row(i);
+                    self.after();
+                }
+                Some(LRESULT(0))
+            }
+            WM_MOUSEWHEEL => {
+                let d = ((wp.0 >> 16) & 0xffff) as i16;
+                self.m.scroll(if d > 0 { -3 } else { 3 });
+                self.after();
+                Some(LRESULT(0))
+            }
+            WM_XBUTTONUP => {
+                let b = (wp.0 >> 16) & 0xffff;
+                self.m.act(if b == 1 { Action::Back } else { Action::Forward });
+                self.after();
+                Some(LRESULT(1))
+            }
+            WM_TIMER => {
+                match wp.0 {
+                    T_CARET => self.caret = !self.caret,
+                    T_STATUS => {
+                        self.m.clear_status();
+                        self.shown_status = None;
+                        unsafe {
+                            let _ = KillTimer(Some(self.hwnd), T_STATUS);
+                        }
+                    }
+                    T_POLL => {
+                        let v: Vec<(PathBuf, u64)> = self.m.watched().into_iter().filter_map(|p| self.stamps.get(&p).map(|s| (p, *s))).collect();
+                        if !v.is_empty() {
+                            self.pool.push(Job::Stamps(v));
+                        }
+                        return Some(LRESULT(0));
+                    }
+                    _ => {}
+                }
+                self.invalidate();
+                Some(LRESULT(0))
+            }
+            WM_DONE => {
+                self.drain();
+                Some(LRESULT(0))
+            }
+            WM_CLIPBOARDUPDATE => {
+                self.sync_yank();
+                self.invalidate();
+                Some(LRESULT(0))
+            }
+            WM_ACTIVATE => {
+                self.invalidate();
+                None
+            }
+            _ => None,
+        }
+    }
+
+    fn hit(&self, x: f32, y: f32) -> Option<Hit> {
+        self.hits.iter().find(|(r, _)| r.contains(x, y)).map(|(_, h)| h.clone())
+    }
+
+    fn key(&mut self, msg: u32, wp: WPARAM) -> Option<LRESULT> {
+        let vk = wp.0 as u16;
+        let down = |k: VIRTUAL_KEY| unsafe { GetKeyState(k.0 as i32) } < 0;
+        let (ctrl, shift) = (down(VK_CONTROL), down(VK_SHIFT));
+        let alt = msg == WM_SYSKEYDOWN || down(VK_MENU);
+        if alt && vk == VK_F4.0 {
+            return None;
+        }
+        if self.m.in_input() {
+            if alt {
+                return Some(LRESULT(0));
+            }
+            self.m.input_key(VIRTUAL_KEY(vk), ctrl, shift, crate::shell::launcher::get_clipboard, crate::shell::launcher::set_clipboard);
+        } else {
+            match press_from_vk(vk, ctrl, shift, alt) {
+                Some(p) => self.m.press(p),
+                None => return Some(LRESULT(0)),
+            }
+        }
+        self.caret = true;
+        self.after();
+        Some(LRESULT(0))
+    }
+
+    fn char(&mut self, c: u16) {
+        if !self.m.in_input() {
+            return;
+        }
+        let ch = match c {
+            0xD800..=0xDBFF => {
+                self.surrogate = Some(c);
+                return;
+            }
+            0xDC00..=0xDFFF => self.surrogate.take().and_then(|hi| String::from_utf16_lossy(&[hi, c]).chars().next()),
+            c => char::from_u32(c as u32),
+        };
+        if let Some(ch) = ch {
+            self.m.input_char(ch);
+            self.caret = true;
+            self.after();
+        }
+    }
+
+    /// After every change: carry out effects, update timers and the title, repaint.
+    fn after(&mut self) {
+        self.flush();
+        if self.m.quit {
+            unsafe {
+                let _ = DestroyWindow(self.hwnd);
+            }
+            return;
+        }
+        let input = self.m.in_input();
+        INPUT.store(input, Ordering::SeqCst);
+        unsafe {
+            if input {
+                SetTimer(Some(self.hwnd), T_CARET, 530, None);
+            } else {
+                let _ = KillTimer(Some(self.hwnd), T_CARET);
+            }
+        }
+        if self.m.status != self.shown_status {
+            self.shown_status = self.m.status.clone();
+            if self.shown_status.is_some() {
+                unsafe { SetTimer(Some(self.hwnd), T_STATUS, 6000, None) };
+            }
+        }
+        let t = format!("{} — Files", entry::name_of(self.m.cwd()));
+        if t != self.title {
+            let w = wide(&t);
+            unsafe {
+                let _ = SetWindowTextW(self.hwnd, PCWSTR(w.as_ptr()));
+            }
+            self.title = t;
+        }
+        self.invalidate();
+    }
+
+    fn exec(&self, cmd: String, dir: &Path) {
+        if !dir.as_os_str().is_empty() {
+            let _ = std::env::set_current_dir(dir);
+        }
+        crate::launch::spawn(cmd, false);
+    }
+
+    fn start_op(&mut self, op: Op, label: &str) {
+        self.busy += 1;
+        self.m.set_status(label, false);
+        let h = self.hwnd.0 as isize;
+        ops::spawn_com(move || post(Done::Op(ops::run(op, h))));
+    }
+
+    fn flush(&mut self) {
+        use super::model::Effect;
+        for e in self.m.take_effects() {
+            match e {
+                Effect::List(p) => self.pool.push(Job::List(p)),
+                Effect::Peek(p) => self.pool.push(Job::Peek(p)),
+                Effect::Open(p) => ops::spawn_com(move || {
+                    if let Err(e) = ops::shell_open(&p) {
+                        post(Done::Status(e, true));
+                    }
+                }),
+                Effect::OpenWith(p) => {
+                    let h = self.hwnd.0 as isize;
+                    ops::spawn_com(move || {
+                        if let Err(e) = ops::open_with(h, &p) {
+                            post(Done::Status(e, true));
+                        }
+                    });
+                }
+                Effect::Terminal(dir) => {
+                    let d = dir.display().to_string();
+                    // a quoted root `D:\` would escape the closing quote
+                    let d = if d.ends_with('\\') { format!("{d}.") } else { d };
+                    let cmd = self.cfg.terminal.replace("{dir}", &d);
+                    self.exec(cmd, &dir);
+                }
+                Effect::Properties(p) => ops::properties(self.hwnd, &p),
+                Effect::Yank { paths, cut } => {
+                    if !ops::set_clipboard_files(self.hwnd, &paths, cut) {
+                        self.m.set_status("the clipboard is busy, try again", true);
+                    }
+                }
+                Effect::Unyank => ops::clear_clipboard_files(),
+                Effect::Paste { dst, force } => match ops::clipboard_files() {
+                    Some((srcs, cut)) => self.start_op(Op::Paste { srcs, dst, cut, force }, if cut { "moving…" } else { "copying…" }),
+                    None => self.m.set_status("no files on the clipboard (y / x copies, Explorer's Ctrl+C works too)", true),
+                },
+                Effect::Trash(v) => self.start_op(Op::Trash(v), "moving to the Recycle Bin…"),
+                Effect::Delete(v) => self.start_op(Op::Delete(v), "deleting…"),
+                Effect::Rename { from, to } => self.start_op(Op::Rename { from, to }, "renaming…"),
+                Effect::Create { path, dir } => self.start_op(Op::Create { path, dir }, "creating…"),
+                Effect::CopyText(t) => crate::shell::launcher::set_clipboard(&t),
+                Effect::Undo => match self.undo.pop() {
+                    Some(u) => self.start_op(Op::Undo(u), "undoing…"),
+                    None => self.m.set_status("nothing to undo", false),
+                },
+                Effect::SaveMarks => save_marks(&self.m.marks, &self.cfg),
+                Effect::Exec(cmd) => {
+                    let d = self.m.cwd().to_path_buf();
+                    self.exec(cmd, &d);
+                }
+                Effect::Refresh => self.reload_config(),
+            }
+        }
+    }
+
+    fn drain(&mut self) {
+        let items: Vec<Done> = std::mem::take(&mut *INBOX.lock().unwrap());
+        for d in items {
+            match d {
+                Done::Listed { path, res, stamp } => {
+                    self.stamps.insert(path.clone(), stamp);
+                    self.m.listed(path, res);
+                }
+                Done::Peeked(p, pk) => self.m.peeked(p, pk),
+                Done::Changed(v) => {
+                    for p in v {
+                        self.m.peeks.retain(|k, _| k.parent() != Some(p.as_path()));
+                        self.m.reload(&p);
+                    }
+                }
+                Done::Op(r) => {
+                    self.busy = self.busy.saturating_sub(1);
+                    if let Some(u) = r.undo {
+                        self.undo.push(u);
+                        if self.undo.len() > 100 {
+                            self.undo.remove(0);
+                        }
+                    }
+                    for t in &r.touched {
+                        self.m.peeks.retain(|k, _| k.parent() != Some(t.as_path()));
+                        self.m.reload(t);
+                    }
+                    if r.moved_cut {
+                        ops::clear_clipboard_files();
+                        self.m.yank_done();
+                    }
+                    self.m.set_status(r.message, r.error);
+                }
+                Done::Status(t, e) => self.m.set_status(t, e),
+            }
+        }
+        self.after();
+    }
+
+    /// The clipboard changed (here or in Explorer): mark the files that are on it.
+    fn sync_yank(&mut self) {
+        self.m.yank = ops::clipboard_files().map(|(paths, cut)| super::model::Yank { paths, cut });
+    }
+
+    fn reload_config(&mut self) {
+        let (cfg, mut warns) = crate::shell::launcher_cfg::read_config();
+        if let Err(e) = crate::theme::apply(&cfg) {
+            warns.push(e);
+        }
+        self.cfg = cfg.file_manager.clone();
+        let (k, kw) = Keymap::build(&self.cfg.keys);
+        warns.extend(kw);
+        self.m.keymap = k;
+        self.m.preview = self.cfg.preview;
+        self.icons = FileIcons::default();
+        match warns.first() {
+            Some(w) => self.m.set_status(w.clone(), true),
+            None => self.m.set_status("config and theme reloaded", false),
+        }
+        self.update_rows();
+    }
+
+    // ---------- drawing ----------
+
+    fn create_rt(&self) -> Option<ID2D1HwndRenderTarget> {
+        let mut rc = RECT::default();
+        unsafe {
+            let _ = GetClientRect(self.hwnd, &mut rc);
+        }
+        let props = D2D1_RENDER_TARGET_PROPERTIES {
+            r#type: D2D1_RENDER_TARGET_TYPE_DEFAULT,
+            pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_IGNORE },
+            dpiX: 96.0,
+            dpiY: 96.0,
+            usage: D2D1_RENDER_TARGET_USAGE_NONE,
+            minLevel: D2D1_FEATURE_LEVEL_DEFAULT,
+        };
+        let hp = D2D1_HWND_RENDER_TARGET_PROPERTIES {
+            hwnd: self.hwnd,
+            pixelSize: D2D_SIZE_U { width: (rc.right - rc.left).max(1) as u32, height: (rc.bottom - rc.top).max(1) as u32 },
+            presentOptions: D2D1_PRESENT_OPTIONS_NONE,
+        };
+        let rt = unsafe { self.g.d2d.CreateHwndRenderTarget(&props, &hp) }.ok()?;
+        unsafe { rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE) };
+        Some(rt)
+    }
+
+    fn render(&mut self) {
+        if self.rt.is_none() {
+            self.rt = self.create_rt();
+        }
+        let Some(rt) = self.rt.clone() else { return };
+        let (st, th) = FilesStyle::current();
+        let lk = Look::new(&st, &th, self.s);
+        let size = unsafe { rt.GetPixelSize() };
+        let lay = layout(&lk, size.width as f32, size.height as f32, self.m.preview);
+        if lay.rows != self.m.rows {
+            self.m.set_rows(lay.rows);
+        }
+        let mut hits = vec![];
+        unsafe {
+            rt.BeginDraw();
+            rt.Clear(Some(&D2D1_COLOR_F { r: lk.base.0, g: lk.base.1, b: lk.base.2, a: 1.0 }));
+        }
+        {
+            let App { g, m, icons, busy, caret, .. } = self;
+            let mut c = Canvas::new(g, &rt);
+            let ui = Ui { busy: *busy, caret: *caret, undo: 0 };
+            draw(&mut c, &lk, &lay, m, icons, &ui, &mut hits);
+        }
+        if let Err(e) = unsafe { rt.EndDraw(None, None) } {
+            if e.code() == D2DERR_RECREATE_TARGET {
+                self.rt = None;
+                self.invalidate();
+            } else {
+                crate::log::warn(format!("tessel-files: EndDraw: {e}"));
+            }
+        }
+        self.hits = hits;
+    }
+}
+
+struct Ui {
+    busy: usize,
+    caret: bool,
+    #[allow(dead_code)]
+    undo: usize,
+}
+
+fn draw(c: &mut Canvas, lk: &Look, lay: &Layout, m: &Model, icons: &mut FileIcons, ui: &Ui, hits: &mut Vec<(RectF, Hit)>) {
+    let s = lk.s;
+    c.fill(RectF::new(0.0, 0.0, lay.w, lay.h), paint(&lk.background, true));
+    if let Some(wv) = &lk.wave {
+        ornament::wave(c, wv, lay.body, s);
+    }
+    c.fill(lay.head, paint(&lk.header, true));
+    c.line(0.0, lay.head.bottom() - 0.5, lay.w, lay.head.bottom() - 0.5, 1.0, lk.sep);
+    draw_header(c, lk, lay, m, hits);
+
+    let cwd = m.cwd().to_path_buf();
+    // separators between the columns
+    for i in 0..2 {
+        let (a, b) = (lay.cols[i], lay.cols[i + 1]);
+        if a.w > 0.0 && b.w > 0.0 {
+            let x = (a.right() + b.x) / 2.0;
+            c.line(x, a.y, x, a.bottom(), 1.0, lk.sep);
+        }
+    }
+    // parent
+    if lay.cols[0].w > 0.0
+        && let Some(par) = entry::parent(&cwd)
+        && let Some(list) = m.visible(&par)
+    {
+        let name = entry::name_of(&cwd);
+        let cur = list.iter().position(|e| e.name == name);
+        let top = side_top(cur, lay.rows, list.len());
+        draw_list(c, lk, lay.cols[0], &list, &par, cur, top, Col::Parent, m, icons, hits);
+    }
+    // current
+    let r = lay.cols[1];
+    match m.listing(&cwd) {
+        None => draw_note(c, lk, r, "loading…", lk.faint),
+        Some(l) if l.error.is_some() => draw_note(c, lk, r, l.error.as_deref().unwrap_or(""), lk.error),
+        Some(_) => {
+            let list = m.shown();
+            if list.is_empty() {
+                draw_note(c, lk, r, if m.tab().filter.is_empty() { "empty folder" } else { "no matches" }, lk.faint);
+            } else {
+                draw_list(c, lk, r, &list, &cwd, Some(m.tab().cursor), m.tab().top, Col::Current, m, icons, hits);
+            }
+        }
+    }
+    // preview
+    let r = lay.cols[2];
+    if r.w > 0.0
+        && let Some(e) = m.hovered()
+    {
+        let p = entry::child(&cwd, &e.name);
+        if e.dir {
+            match (m.listing(&p), m.visible(&p)) {
+                (Some(l), _) if l.error.is_some() => draw_note(c, lk, r, l.error.as_deref().unwrap_or(""), lk.error),
+                (_, Some(list)) if list.is_empty() => draw_note(c, lk, r, if e.note.is_empty() { "empty folder" } else { &e.note }, lk.faint),
+                (_, Some(list)) => {
+                    let cur = m.memo(&p).and_then(|n| list.iter().position(|x| x.name == n));
+                    let top = side_top(cur, lay.rows, list.len());
+                    draw_list(c, lk, r, &list, &p, cur, top, Col::Preview, m, icons, hits);
+                }
+                _ => {}
+            }
+        } else {
+            draw_file(c, lk, r, &p, e, m.peeks.get(&p), icons);
+        }
+    }
+    draw_status(c, lk, lay, m, ui);
+    if m.help {
+        draw_help(c, lk, lay, m);
+    }
+}
+
+/// First row of a side column so that its cursor is visible.
+fn side_top(cur: Option<usize>, rows: usize, len: usize) -> usize {
+    match cur {
+        Some(c) if c >= rows => (c + 1 - rows / 2).min(len.saturating_sub(rows)),
+        _ => 0,
+    }
+}
+
+fn draw_note(c: &mut Canvas, lk: &Look, r: RectF, text: &str, col: Color) {
+    let t = RectF::new(r.x + 10.0 * lk.s, r.y, r.w - 20.0 * lk.s, lk.row);
+    c.text(text, &lk.f_list, t, Paint::Solid(col), Align::Left);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_list(c: &mut Canvas, lk: &Look, r: RectF, list: &[&Entry], dir: &Path, cursor: Option<usize>, top: usize, col: Col, m: &Model, icons: &mut FileIcons, hits: &mut Vec<(RectF, Hit)>) {
+    let s = lk.s;
+    let rows = (r.h / lk.row).floor().max(1.0) as usize;
+    c.push_clip(r);
+    for (i, e) in list.iter().enumerate().skip(top).take(rows) {
+        let y = r.y + (i - top) as f32 * lk.row;
+        let rr = RectF::new(r.x, y, r.w, lk.row);
+        let path = entry::child(dir, &e.name);
+        let is_cur = cursor == Some(i);
+        let active = col == Col::Current;
+        let selected = if active { m.is_selected(i, &path) } else { m.is_selected_path(&path) };
+        if selected {
+            c.fill_round(rr.inset(0.0, 1.0), lk.radius, Paint::Solid(lk.marked.alpha(0.12)));
+        }
+        if is_cur {
+            let fill = if active { &lk.cursor } else { &lk.cursor_inactive };
+            c.fill_round(rr.inset(0.0, 1.0), lk.radius, paint(fill, false));
+            if active && lk.bar_w > 0.0 {
+                c.fill(RectF::new(rr.x, rr.y + rr.h * 0.22, lk.bar_w, rr.h * 0.56), Paint::Solid(lk.bar));
+            }
+        }
+        if selected {
+            c.fill_round(RectF::new(rr.x + lk.bar_w + 2.0 * s, rr.y + rr.h * 0.25, 3.0 * s, rr.h * 0.5), 1.5 * s, Paint::Solid(lk.marked));
+        }
+        let mut x = rr.x + 11.0 * s;
+        if lk.show_icons {
+            let ir = RectF::new(x, rr.y + (rr.h - lk.icon) / 2.0, lk.icon, lk.icon);
+            if is_cur
+                && active
+                && let Some(g) = lk.glow
+            {
+                c.glow(RectF::new(ir.x - lk.icon * 0.8, ir.y - lk.icon * 0.6, lk.icon * 2.6, lk.icon * 2.2), g);
+            }
+            if let Some(img) = icons.get(c.g, &path, e, lk.icon.round() as i32) {
+                c.image(&img, ir, if e.hidden { lk.hidden_alpha } else { 1.0 });
+            }
+            x += lk.icon + 7.0 * s;
+        }
+        let mut right = rr.right() - 8.0 * s;
+        if active {
+            let info = if !e.note.is_empty() {
+                e.note.clone()
+            } else if !e.dir {
+                entry::human_size(e.size)
+            } else {
+                String::new()
+            };
+            if !info.is_empty() {
+                // a little slack: DirectWrite trims text that is a hair wider than the measured box
+                let iw = (c.g.measure(&info, &lk.f_info).0 + 4.0 * s).min(r.w * 0.5);
+                c.text(&info, &lk.f_info, RectF::new(right - iw, rr.y, iw, rr.h), Paint::Solid(if is_cur { lk.dim } else { lk.faint }), Align::Right);
+                right -= iw + 12.0 * s;
+            }
+        }
+        let mut color = match m.yanked(&path) {
+            Some(true) => lk.cut,
+            Some(false) => lk.copied,
+            None if is_cur && active => lk.cursor_text,
+            None => lk.name_color(e.dir, e.link, &e.ext()),
+        };
+        if col == Col::Parent && !is_cur {
+            color = color.alpha(0.7);
+        }
+        if e.hidden {
+            color = color.alpha(lk.hidden_alpha);
+        }
+        let name = if e.link { format!("{}  ⤷", e.name) } else { e.name.clone() };
+        c.text(&name, &lk.f_list, RectF::new(x, rr.y, (right - x).max(0.0), rr.h), Paint::Solid(color), Align::Left);
+        hits.push((
+            rr,
+            match col {
+                Col::Current => Hit::Row(i),
+                Col::Parent => Hit::Parent(e.name.clone(), e.dir),
+                Col::Preview => Hit::Preview(e.name.clone()),
+            },
+        ));
+    }
+    c.pop_clip();
+    if col == Col::Current && list.len() > rows {
+        let th = (r.h * rows as f32 / list.len() as f32).max(18.0 * s);
+        let ty = r.y + (r.h - th) * (top as f32 / (list.len() - rows) as f32).min(1.0);
+        c.fill_round(RectF::new(r.right() - 2.5 * s, ty, 2.5 * s, th), 1.25 * s, Paint::Solid(lk.faint.alpha(0.7)));
+    }
+}
+
+fn draw_file(c: &mut Canvas, lk: &Look, r: RectF, path: &Path, e: &Entry, peek: Option<&Peek>, icons: &mut FileIcons) {
+    let s = lk.s;
+    let big = (32.0 * s).round();
+    let ir = RectF::new(r.x + 8.0 * s, r.y + 6.0 * s, big, big);
+    if let Some(img) = icons.get(c.g, path, e, big as i32) {
+        c.image(&img, ir, 1.0);
+    }
+    let tx = ir.right() + 10.0 * s;
+    let tw = (r.right() - tx - 4.0 * s).max(0.0);
+    c.text(&e.name, &lk.f_list, RectF::new(tx, ir.y - 2.0 * s, tw, 20.0 * s), Paint::Solid(lk.text), Align::Left);
+    let kind = icons.type_name(e);
+    let meta = [kind, entry::human_size(e.size), entry::format_time(e.modified)].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join("  ·  ");
+    c.text(&meta, &lk.f_info, RectF::new(tx, ir.y + 17.0 * s, tw, 17.0 * s), Paint::Solid(lk.dim), Align::Left);
+    let y0 = ir.bottom() + 10.0 * s;
+    c.line(r.x, y0, r.right(), y0, 1.0, lk.sep);
+    let body = RectF::new(r.x, y0 + 6.0 * s, r.w, (r.bottom() - y0 - 6.0 * s).max(0.0));
+    match peek {
+        Some(Peek::Text(lines)) => {
+            let lh = (lk.f_preview.size * 1.55).round();
+            let gutter = c.g.measure(&format!("{}", lines.len().max(10)), &lk.f_preview).0 + 10.0 * s;
+            c.push_clip(body);
+            let mut y = body.y;
+            for (n, l) in lines.iter().enumerate() {
+                if y > body.bottom() {
+                    break;
+                }
+                c.text(&(n + 1).to_string(), &lk.f_preview, RectF::new(body.x, y, gutter - 8.0 * s, lh), Paint::Solid(lk.faint.alpha(0.7)), Align::Right);
+                c.text(l, &lk.f_preview, RectF::new(body.x + gutter, y, body.w - gutter - 4.0 * s, lh), Paint::Solid(lk.text.alpha(0.85)), Align::Left);
+                y += lh;
+            }
+            c.pop_clip();
+        }
+        Some(Peek::Binary) => draw_note(c, lk, body, "binary file", lk.faint),
+        Some(Peek::Error(e)) => draw_note(c, lk, body, e, lk.error),
+        None => {}
+    }
+}
+
+/// Home shortened to "~": ("~\Projects\", "tessel").
+fn path_parts(cwd: &Path, home: Option<&Path>) -> (String, String) {
+    if cwd.as_os_str().is_empty() {
+        return (String::new(), "This PC".into());
+    }
+    let full = cwd.display().to_string();
+    let shown = match home.map(|h| h.display().to_string()) {
+        Some(h) if full.to_lowercase().starts_with(&h.to_lowercase()) && (full.len() == h.len() || full[h.len()..].starts_with('\\')) => {
+            format!("~{}", &full[h.len()..])
+        }
+        _ => full,
+    };
+    if shown.ends_with('\\') {
+        return (String::new(), shown);
+    }
+    match shown.rfind('\\') {
+        Some(i) => (shown[..=i].to_string(), shown[i + 1..].to_string()),
+        None => (String::new(), shown),
+    }
+}
+
+fn short(s: &str, n: usize) -> String {
+    if s.chars().count() <= n { s.to_string() } else { format!("{}…", s.chars().take(n - 1).collect::<String>()) }
+}
+
+fn draw_header(c: &mut Canvas, lk: &Look, lay: &Layout, m: &Model, hits: &mut Vec<(RectF, Hit)>) {
+    let s = lk.s;
+    let r = lay.head;
+    let mut right = r.right() - lk.pad;
+    if m.tabs.len() > 1 {
+        let labels: Vec<String> = m.tabs.iter().enumerate().map(|(i, t)| format!("{}  {}", i + 1, short(&entry::name_of(&t.cwd), 18))).collect();
+        let widths: Vec<f32> = labels.iter().map(|l| c.g.measure(l, &lk.f_tab).0 + 22.0 * s).collect();
+        let total = widths.iter().sum::<f32>() + 4.0 * s * (labels.len() - 1) as f32;
+        let mut x = right - total;
+        for (i, (l, tw)) in labels.iter().zip(&widths).enumerate() {
+            let tr = RectF::new(x, r.y + 5.0 * s, *tw, r.h - 10.0 * s);
+            let on = i == m.cur;
+            if on {
+                c.fill_round(tr, lk.radius, paint(&lk.tab_active, true));
+                c.fill(RectF::new(tr.x + 8.0 * s, tr.bottom() - 2.0 * s, tr.w - 16.0 * s, 1.5 * s), Paint::Solid(lk.tab_underline));
+            }
+            c.text(l, &lk.f_tab, tr, Paint::Solid(if on { lk.tab_text_on } else { lk.tab_text }), Align::Center);
+            hits.push((tr, Hit::Tab(i)));
+            x += tw + 4.0 * s;
+        }
+        right -= total + 14.0 * s;
+    }
+    let (prefix, last) = path_parts(m.cwd(), m.places.get("home").map(PathBuf::as_path));
+    let pr = RectF::new(lk.pad + 4.0 * s, r.y, (right - lk.pad - 4.0 * s).max(0.0), r.h);
+    let pw = c.g.measure(&prefix, &lk.f_path).0;
+    let lw = c.g.measure(&last, &lk.f_path).0;
+    if pw + lw <= pr.w {
+        c.text(&prefix, &lk.f_path, RectF::new(pr.x, pr.y, pw + 1.0, pr.h), Paint::Solid(lk.path), Align::Left);
+        c.text(&last, &lk.f_path, RectF::new(pr.x + pw, pr.y, pr.w - pw, pr.h), Paint::Solid(lk.path_current), Align::Left);
+    } else {
+        // too long: keep the end visible
+        let mut p = prefix.clone();
+        while !p.is_empty() && c.g.measure(&format!("…{p}{last}"), &lk.f_path).0 > pr.w {
+            p.remove(0);
+        }
+        let head = format!("…{p}");
+        let hw = c.g.measure(&head, &lk.f_path).0;
+        c.text(&head, &lk.f_path, RectF::new(pr.x, pr.y, hw + 1.0, pr.h), Paint::Solid(lk.path), Align::Left);
+        c.text(&last, &lk.f_path, RectF::new(pr.x + hw, pr.y, (pr.w - hw).max(0.0), pr.h), Paint::Solid(lk.path_current), Align::Left);
+    }
+}
+
+fn draw_status(c: &mut Canvas, lk: &Look, lay: &Layout, m: &Model, ui: &Ui) {
+    let s = lk.s;
+    let r = lay.status;
+    c.fill(r, paint(&lk.status, true));
+    c.line(0.0, r.y + 0.5, lay.w, r.y + 0.5, 1.0, lk.sep);
+    let label = m.mode_label();
+    let mc = match &m.mode {
+        Mode::Normal if m.tab().visual.is_some() => lk.mode_visual,
+        Mode::Normal => lk.mode_normal,
+        Mode::Input(_) => lk.mode_input,
+        Mode::Confirm(_) => lk.mode_confirm,
+    };
+    let (mw, _) = c.g.measure(label, &lk.f_mode);
+    let pill = RectF::new(lk.pad, r.y + 5.0 * s, mw + 20.0 * s, r.h - 10.0 * s);
+    c.fill_round(pill, lk.radius.max(2.0 * s), Paint::Solid(mc));
+    c.text(label, &lk.f_mode, pill, Paint::Solid(lk.mode_text), Align::Center);
+    let x = pill.right() + 12.0 * s;
+
+    let t = m.tab();
+    let mut segs: Vec<(String, Color)> = vec![];
+    if !m.seq.is_empty() {
+        segs.push((m.seq.join(""), lk.bar));
+    }
+    if ui.busy > 0 {
+        segs.push(("working…".into(), lk.mode_input));
+    }
+    if !t.filter.is_empty() {
+        segs.push((format!("filter: {}", t.filter), lk.mode_input));
+    }
+    if !t.selected.is_empty() {
+        segs.push((format!("{} selected", t.selected.len()), lk.marked));
+    }
+    if let Some(y) = &m.yank {
+        segs.push((format!("{} {}", y.paths.len(), if y.cut { "cut" } else { "copied" }), if y.cut { lk.cut } else { lk.copied }));
+    }
+    if m.sort != Sort::default() {
+        segs.push((format!("sort: {}{}", m.sort.by.label(), if m.sort.reverse { " (rev)" } else { "" }), lk.faint));
+    }
+    if m.show_hidden {
+        segs.push(("hidden shown".into(), lk.faint));
+    }
+    let n = t.shown.len();
+    segs.push((if n == 0 { "0/0".into() } else { format!("{}/{n}", t.cursor + 1) }, lk.dim));
+    let mut rx = r.right() - lk.pad;
+    for (text, col) in segs.iter().rev() {
+        let (tw, _) = c.g.measure(text, &lk.f_status);
+        if rx - tw < x + 120.0 * s {
+            break;
+        }
+        c.text(text, &lk.f_status, RectF::new(rx - tw, r.y, tw + 1.0, r.h), Paint::Solid(*col), Align::Left);
+        rx -= tw + 18.0 * s;
+    }
+    let avail = RectF::new(x, r.y, (rx - x - 8.0 * s).max(0.0), r.h);
+    if let Some((label, inp)) = m.input() {
+        draw_input(c, lk, avail, label, inp, ui.caret);
+    } else if let Some(q) = m.confirm_text() {
+        c.text(&q, &lk.f_status, avail, Paint::Solid(lk.error), Align::Left);
+    } else if let Some(st) = &m.status {
+        c.text(&st.text, &lk.f_status, avail, Paint::Solid(if st.error { lk.error } else { lk.info }), Align::Left);
+    } else if let Some(e) = m.hovered() {
+        let info = if !e.note.is_empty() {
+            e.note.clone()
+        } else {
+            let mut parts = vec![];
+            if !e.dir {
+                parts.push(entry::human_size(e.size));
+            }
+            parts.push(entry::format_time(e.modified));
+            if e.hidden {
+                parts.push("hidden".into());
+            }
+            if e.link {
+                parts.push("link".into());
+            }
+            parts.retain(|p| !p.is_empty());
+            parts.join("  ·  ")
+        };
+        c.text(&info, &lk.f_status, avail, Paint::Solid(lk.faint), Align::Left);
+    }
+}
+
+fn draw_input(c: &mut Canvas, lk: &Look, r: RectF, label: &str, inp: &Input, caret: bool) {
+    let s = lk.s;
+    let lw = c.g.measure(label, &lk.f_input).0;
+    c.text(label, &lk.f_input, RectF::new(r.x, r.y, lw + 2.0, r.h), Paint::Solid(lk.mode_input), Align::Left);
+    let x0 = r.x + lw + 6.0 * s;
+    let text = &inp.text;
+    let upto = |i: usize| text.get(..i).unwrap_or(text);
+    if let Some((a, b)) = inp.edit.selection() {
+        let xa = x0 + c.g.measure(upto(a), &lk.f_input).0;
+        let xb = x0 + c.g.measure(upto(b), &lk.f_input).0;
+        c.fill(RectF::new(xa, r.y + 6.0 * s, xb - xa, r.h - 12.0 * s), Paint::Solid(lk.mode_input.alpha(0.35)));
+    }
+    c.text(text, &lk.f_input, RectF::new(x0, r.y, (r.right() - x0).max(0.0), r.h), Paint::Solid(lk.text), Align::Left);
+    if caret {
+        let cx = x0 + c.g.measure(upto(inp.edit.cur), &lk.f_input).0;
+        c.fill(RectF::new(cx, r.y + 6.0 * s, 1.5 * s, r.h - 12.0 * s), Paint::Solid(lk.mode_input));
+    }
+}
+
+fn draw_help(c: &mut Canvas, lk: &Look, lay: &Layout, m: &Model) {
+    let s = lk.s;
+    let r = lay.body;
+    c.fill(r, Paint::Solid(lk.base));
+    c.fill(r, paint(&lk.background, true));
+    let x0 = r.x + lk.pad * 2.0;
+    let title = RectF::new(x0, r.y + 8.0 * s, r.w - lk.pad * 4.0, 26.0 * s);
+    c.text("KEYS", &lk.f_mode, title, Paint::Solid(lk.mode_normal), Align::Left);
+    c.text("any key closes  ·  [files.keys] in config.toml changes them", &lk.f_info, title, Paint::Solid(lk.faint), Align::Right);
+    let lines = m.keymap.help();
+    let lh = 19.0 * s;
+    let top = title.bottom() + 8.0 * s;
+    let avail_h = (r.bottom() - top - 8.0 * s).max(lh);
+    let per_col_fit = (avail_h / lh).floor().max(1.0) as usize;
+    let ncols = lines.len().div_ceil(per_col_fit).max(((r.w - lk.pad * 4.0) / (360.0 * s)).floor().max(1.0) as usize).max(1);
+    let per = lines.len().div_ceil(ncols).max(1);
+    let col_w = (r.w - lk.pad * 4.0) / ncols as f32;
+    let key_w = (col_w * 0.34).min(120.0 * s);
+    for (i, (k, d)) in lines.iter().enumerate() {
+        let (cx, cy) = (i / per, i % per);
+        let x = x0 + cx as f32 * col_w;
+        let y = top + cy as f32 * lh;
+        c.text(k, &lk.f_info, RectF::new(x, y, key_w - 8.0 * s, lh), Paint::Solid(lk.bar), Align::Left);
+        c.text(d, &lk.f_info, RectF::new(x + key_w, y, col_w - key_w - 10.0 * s, lh), Paint::Solid(lk.text), Align::Left);
+    }
+}
+
+// ---------- startup ----------
+
+fn known_folder(id: &GUID) -> Option<PathBuf> {
+    unsafe {
+        let p = SHGetKnownFolderPath(id, KNOWN_FOLDER_FLAG(0), None).ok()?;
+        let s = p.to_string().ok();
+        CoTaskMemFree(Some(p.0 as _));
+        s.map(PathBuf::from)
+    }
+}
+
+fn places() -> HashMap<String, PathBuf> {
+    let mut m = HashMap::new();
+    let home = std::env::var_os("USERPROFILE").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("C:\\"));
+    m.insert("home".to_string(), home);
+    for (k, id) in [("downloads", &FOLDERID_Downloads), ("desktop", &FOLDERID_Desktop), ("documents", &FOLDERID_Documents), ("pictures", &FOLDERID_Pictures)] {
+        if let Some(p) = known_folder(id) {
+            m.insert(k.to_string(), p);
+        }
+    }
+    if let Some(p) = crate::config::config_path().parent() {
+        m.insert("config".into(), p.to_path_buf());
+    }
+    m.insert("temp".into(), super::model::normalize(&std::env::temp_dir()));
+    m
+}
+
+/// Folder to open and the entry to put the cursor on: the command-line argument (a folder or a file),
+/// then `[files] start`, then home.
+fn start_path(arg: Option<&str>, cfg: &FilesCfg, home: &Path) -> (PathBuf, Option<String>, Option<String>) {
+    let raw = arg.map(str::to_string).filter(|s| !s.trim().is_empty()).or_else(|| (!cfg.start.trim().is_empty()).then(|| cfg.start.clone()));
+    let Some(raw) = raw else { return (home.to_path_buf(), None, None) };
+    let s = crate::shell::launcher_cfg::expand(raw.trim().trim_matches('"'));
+    let s = if s.len() == 2 && s.ends_with(':') { format!("{s}\\") } else { s };
+    let p = super::model::normalize(&std::path::absolute(&s).unwrap_or_else(|_| PathBuf::from(&s)));
+    if p.is_dir() {
+        (p, None, None)
+    } else if p.is_file() {
+        let name = entry::name_of(&p);
+        (p.parent().map(Path::to_path_buf).unwrap_or_default(), Some(name), None)
+    } else {
+        (home.to_path_buf(), None, Some(format!("not found: {s}")))
+    }
+}
+
+#[derive(Serialize, Deserialize, Default)]
+struct State {
+    #[serde(default)]
+    bookmarks: BTreeMap<String, String>,
+}
+
+fn state_path() -> PathBuf {
+    crate::log::data_dir().join("files-state.toml")
+}
+
+fn config_marks(cfg: &FilesCfg, m: &Model) -> BTreeMap<char, PathBuf> {
+    cfg.bookmarks
+        .iter()
+        .filter_map(|(k, v)| {
+            let mut ch = k.chars();
+            match (ch.next(), ch.next()) {
+                (Some(c), None) => Some((c, m.expand_path(v))),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+fn load_marks(cfg: &FilesCfg, m: &Model) -> BTreeMap<char, PathBuf> {
+    let mut out = config_marks(cfg, m);
+    if let Ok(t) = std::fs::read_to_string(state_path())
+        && let Ok(st) = toml::from_str::<State>(&t)
+    {
+        for (k, v) in st.bookmarks {
+            if let Some(c) = k.chars().next() {
+                out.insert(c, PathBuf::from(v));
+            }
+        }
+    }
+    out
+}
+
+/// Bookmarks set at runtime (the ones from the config stay in the config).
+fn save_marks(marks: &BTreeMap<char, PathBuf>, cfg: &FilesCfg) {
+    let fixed: BTreeMap<String, String> = cfg.bookmarks.clone();
+    let st = State {
+        bookmarks: marks
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.display().to_string()))
+            .filter(|(k, v)| fixed.get(k).is_none_or(|f| !f.eq_ignore_ascii_case(v)))
+            .collect(),
+    };
+    if let Ok(t) = toml::to_string(&st) {
+        let _ = std::fs::write(state_path(), t);
+    }
+}
+
+fn create_window() -> Option<HWND> {
+    unsafe {
+        let hinst = windows::Win32::System::LibraryLoader::GetModuleHandleW(PCWSTR::null()).ok()?;
+        let big = shfileinfo("folder", true, SHGFI_ICON | SHGFI_LARGEICON).map(|f| f.hIcon).unwrap_or_default();
+        let small = shfileinfo("folder", true, SHGFI_ICON | SHGFI_SMALLICON).map(|f| f.hIcon).unwrap_or_default();
+        let wc = WNDCLASSEXW {
+            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+            style: CS_DBLCLKS | CS_HREDRAW | CS_VREDRAW,
+            lpfnWndProc: Some(wndproc),
+            hInstance: hinst.into(),
+            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+            hIcon: big,
+            hIconSm: small,
+            lpszClassName: w!("TesselFiles"),
+            ..Default::default()
+        };
+        RegisterClassExW(&wc);
+        let s = GetDpiForSystem() as f32 / 96.0;
+        CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            w!("TesselFiles"),
+            w!("Files"),
+            WS_OVERLAPPEDWINDOW,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            (1180.0 * s) as i32,
+            (720.0 * s) as i32,
+            None,
+            None,
+            Some(hinst.into()),
+            None,
+        )
+        .ok()
+    }
+}
+
+/// Dark title bar in the colors of the theme (Tessel's decor may recolor it too).
+fn dark_frame(hwnd: HWND, lk: &Look) {
+    let cref = |c: Color| COLORREF(((c.0 * 255.0) as u32) | (((c.1 * 255.0) as u32) << 8) | (((c.2 * 255.0) as u32) << 16));
+    unsafe {
+        let on: i32 = 1;
+        let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &on as *const _ as _, 4);
+        let cap = cref(lk.base);
+        let _ = DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR, &cap as *const _ as _, 4);
+        let txt = cref(lk.text);
+        let _ = DwmSetWindowAttribute(hwnd, DWMWA_TEXT_COLOR, &txt as *const _ as _, 4);
+    }
+}
+
+/// tessel-files entry point. Returns the exit code.
+pub fn run() -> i32 {
+    crate::log::init("tessel-files");
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+    }
+    let (cfg, mut warns) = crate::shell::launcher_cfg::read_config();
+    if let Err(e) = crate::theme::apply(&cfg) {
+        warns.push(e);
+    }
+    let fcfg = cfg.file_manager.clone();
+    let places = places();
+    let home = places.get("home").cloned().unwrap_or_default();
+    let arg = std::env::args().nth(1);
+    let (start, select, start_err) = start_path(arg.as_deref(), &fcfg, &home);
+    let (keymap, kw) = Keymap::build(&fcfg.keys);
+    warns.extend(kw);
+    let mut m = Model::new(start, select, keymap);
+    m.places = places;
+    m.show_hidden = fcfg.show_hidden;
+    m.sort = Sort { by: fcfg.sort, reverse: fcfg.sort_reverse };
+    m.preview = fcfg.preview;
+    m.marks = load_marks(&fcfg, &m);
+    for w in &warns {
+        crate::log::warn(format!("tessel-files: {w}"));
+    }
+    if let Some(e) = start_err.or_else(|| warns.first().cloned()) {
+        m.set_status(e, true);
+    }
+    let g = match Gfx::new() {
+        Ok(g) => g,
+        Err(e) => {
+            crate::log::error(format!("tessel-files: graphics: {e}"));
+            return 2;
+        }
+    };
+    let Some(hwnd) = create_window() else {
+        crate::log::error("tessel-files: failed to create the window");
+        return 2;
+    };
+    HWND_V.store(hwnd.0 as isize, Ordering::SeqCst);
+    let s = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
+    {
+        let (st, th) = FilesStyle::current();
+        dark_frame(hwnd, &Look::new(&st, &th, s));
+    }
+    let pool = Pool::new(3, Arc::new(post));
+    let mut app = App {
+        hwnd,
+        g,
+        rt: None,
+        s: if s > 0.0 { s } else { 1.0 },
+        m,
+        cfg: fcfg,
+        pool,
+        undo: vec![],
+        busy: 0,
+        caret: true,
+        hits: vec![],
+        stamps: HashMap::new(),
+        icons: FileIcons::default(),
+        surrogate: None,
+        shown_status: None,
+        title: String::new(),
+    };
+    app.sync_yank();
+    app.update_rows();
+    app.after();
+    APP.with(|a| *a.borrow_mut() = Some(app));
+    unsafe {
+        let _ = windows::Win32::System::DataExchange::AddClipboardFormatListener(hwnd);
+        SetTimer(Some(hwnd), T_POLL, 1000, None);
+        let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
+        let _ = SetForegroundWindow(hwnd);
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            let key = msg.message == WM_KEYDOWN || msg.message == WM_SYSKEYDOWN;
+            // in normal mode keys are commands: no WM_CHAR (so ":" opening the command line is not typed into it)
+            if !key || INPUT.load(Ordering::SeqCst) {
+                let _ = TranslateMessage(&msg);
+            }
+            DispatchMessageW(&msg);
+        }
+    }
+    HWND_V.store(0, Ordering::SeqCst);
+    APP.with(|a| a.borrow_mut().take());
+    0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keys_from_vk() {
+        let k = |vk: VIRTUAL_KEY, shift: bool| press_from_vk(vk.0, false, shift, false).map(|p| super::super::keys::token(&p));
+        assert_eq!(k(VK_J, false).as_deref(), Some("j"));
+        assert_eq!(k(VK_G, true).as_deref(), Some("G"));
+        assert_eq!(k(VK_OEM_1, true).as_deref(), Some(":"));
+        assert_eq!(k(VK_OEM_2, false).as_deref(), Some("/"));
+        assert_eq!(k(VK_OEM_7, false).as_deref(), Some("'"));
+        assert_eq!(k(VK_1, true).as_deref(), Some("!"));
+        assert_eq!(k(VK_SPACE, false).as_deref(), Some("<Space>"));
+        assert_eq!(k(VK_F5, false).as_deref(), Some("<F5>"));
+        assert_eq!(k(VK_SHIFT, true), None);
+        assert_eq!(press_from_vk(VK_D.0, true, false, false).map(|p| super::super::keys::token(&p)).as_deref(), Some("<C-d>"));
+    }
+
+    #[test]
+    fn header_path() {
+        let home = Path::new("C:\\Users\\me");
+        assert_eq!(path_parts(Path::new("C:\\Users\\me\\Downloads"), Some(home)), ("~\\".into(), "Downloads".into()));
+        assert_eq!(path_parts(Path::new("C:\\Users\\me"), Some(home)), (String::new(), "~".into()));
+        assert_eq!(path_parts(Path::new("C:\\Users\\meow"), Some(home)), ("C:\\Users\\".into(), "meow".into()));
+        assert_eq!(path_parts(Path::new("D:\\"), Some(home)), (String::new(), "D:\\".into()));
+        assert_eq!(path_parts(Path::new(""), Some(home)), (String::new(), "This PC".into()));
+    }
+
+    #[test]
+    fn layout_columns() {
+        let st = FilesStyle::default();
+        let lk = Look::new(&st, &crate::theme::Theme::builtin(), 1.0);
+        let l = layout(&lk, 1000.0, 600.0, true);
+        assert!(l.cols[1].w > l.cols[2].w && l.cols[2].w > l.cols[0].w);
+        assert!((l.cols[2].right() - (1000.0 - lk.pad)).abs() < 0.5);
+        let l = layout(&lk, 1000.0, 600.0, false);
+        assert_eq!(l.cols[2].w, 0.0);
+        assert!(l.rows >= 20);
+        assert_eq!(side_top(Some(3), 10, 50), 0);
+        assert_eq!(side_top(Some(30), 10, 50), 26);
+        assert_eq!(side_top(Some(49), 10, 50), 40);
+    }
+}
