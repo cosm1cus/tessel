@@ -640,8 +640,8 @@ pub fn key_by_name(name: &str) -> Option<Key> {
 
 pub fn parse_hotkey(s: &str) -> Result<(Mods, Key), String> {
     let (mods, key) = parse_combo(s)?;
-    if !mods.alt {
-        return Err(format!("\"{s}\": only Alt combinations are supported for now"));
+    if !(mods.alt || mods.ctrl || mods.win) {
+        return Err(format!("\"{s}\": a global key needs Alt, Ctrl or Win"));
     }
     Ok((mods, key))
 }
@@ -940,7 +940,8 @@ mod tests {
         assert!(m.alt && m.ctrl && !m.shift);
         assert_eq!(k, Key { scan: 0x26, extended: false });
         assert_eq!(parse_hotkey("alt+left").unwrap().1, Key { scan: 0x4B, extended: true });
-        assert!(parse_hotkey("ctrl+h").is_err());
+        assert!(parse_hotkey("ctrl+space").is_ok_and(|(m, _)| m.ctrl && !m.alt));
+        assert!(parse_hotkey("shift+h").is_err() && parse_hotkey("h").is_err());
         assert!(parse_hotkey("alt+nope").is_err());
         assert_eq!(key_by_name("f12"), Some(Key { scan: 0x58, extended: false }));
     }

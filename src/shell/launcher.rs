@@ -1,4 +1,4 @@
-//! The launcher (Alt+Space), like rofi/wofi. Tabs (Ctrl+Tab, Ctrl+1…9 or a click):
+//! The launcher (Ctrl+Space), like rofi/wofi. Tabs (Ctrl+Tab, Ctrl+1…9 or a click):
 //! - "Apps": apps, open windows, custom entries, calculator, "> command",
 //!   "? web search", custom prefixes ("yt cats");
 //! - "Folders": folders on all NTFS drives (indexed in the core, src/folders.rs); a leading "/" jumps here;

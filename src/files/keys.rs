@@ -181,6 +181,9 @@ pub enum Action {
     Rename,
     /// Rename many entries at once in a text editor.
     BulkRename,
+    FindAll,
+    FindHere,
+    Reveal,
     /// Unpack archives / copy entries out of an archive.
     Extract,
     /// Pack the targets into a new archive.
@@ -252,6 +255,9 @@ fn simple() -> Vec<(&'static str, Action, &'static str)> {
         ("create", Create, "create (end with \\ for a folder)"),
         ("rename", Rename, "rename (with a selection: all of it in an editor)"),
         ("bulk-rename", BulkRename, "rename the selection in a text editor"),
+        ("find", FindAll, "search files on all drives"),
+        ("find-here", FindHere, "search files in this folder and below"),
+        ("reveal", Reveal, "go to the folder of the hovered entry (search results)"),
         ("extract", Extract, "unpack archives here / copy out of an archive"),
         ("compress", Compress, "pack into a new archive (.zip, .7z, .tar.gz…)"),
         ("undo", Undo, "undo the last operation"),
@@ -374,6 +380,9 @@ pub const DEFAULT_KEYS: &[(&str, &str)] = &[
     ("R", "bulk-rename"),
     ("E", "extract"),
     ("Z", "compress"),
+    ("S", "find"),
+    ("F", "find-here"),
+    ("gf", "reveal"),
     ("<C-o>", "back"),
     ("<C-i>", "forward"),
     ("u", "undo"),

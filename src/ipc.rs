@@ -74,6 +74,9 @@ pub struct State {
 pub struct FolderHit {
     pub path: String,
     pub score: i32,
+    /// A folder (file search returns both).
+    #[serde(default)]
+    pub dir: bool,
 }
 
 /// Core → shell.
@@ -82,8 +85,10 @@ pub struct FolderHit {
 pub enum Event {
     /// Reply to FindFolders. `status` is non-empty while the index is being built or is unavailable.
     Folders { id: u64, hits: Vec<FolderHit>, status: String },
+    /// Reply to FindFiles.
+    Files { id: u64, hits: Vec<FolderHit>, status: String },
     State(State),
-    /// Show / hide the launcher (Alt+Space).
+    /// Show / hide the launcher (Ctrl+Space).
     Launcher,
     /// The core is shutting down; the shell should exit too.
     Quit,
@@ -131,6 +136,19 @@ pub enum Request {
     Focus { hwnd: isize },
     /// Find folders by name (NTFS index in the core).
     FindFolders { id: u64, query: String },
+    /// Find files and folders (tessel-files). Answered with Event::Files to this client only.
+    FindFiles {
+        id: u64,
+        query: String,
+        /// Only under this folder; None: every indexed drive.
+        #[serde(default)]
+        scope: Option<String>,
+        #[serde(default)]
+        limit: usize,
+        /// Who asked; filled in by the server.
+        #[serde(skip)]
+        client: u64,
+    },
     /// Receive hook events (workspace, focus…). An empty list means all of them.
     /// Handled in the IPC thread, never reaches the WM.
     Subscribe {
@@ -208,6 +226,14 @@ impl Conn {
 
     /// Reads lines while the pipe is alive; passes every complete line to `f`.
     pub fn read_lines(&self, mut f: impl FnMut(&str)) {
+        self.read_until(|l| {
+            f(l);
+            false
+        });
+    }
+
+    /// Reads lines until `f` returns true or the pipe closes.
+    pub fn read_until(&self, mut f: impl FnMut(&str) -> bool) {
         let mut acc: Vec<u8> = vec![];
         let mut buf = vec![0u8; 64 * 1024];
         while let Some(n) = self.io(true, &mut buf) {
@@ -216,8 +242,8 @@ impl Conn {
                 let line: Vec<u8> = acc.drain(..=p).collect();
                 if let Ok(s) = std::str::from_utf8(&line[..line.len() - 1]) {
                     let s = s.trim();
-                    if !s.is_empty() {
-                        f(s);
+                    if !s.is_empty() && f(s) {
+                        return;
                     }
                 }
             }
@@ -374,6 +400,9 @@ pub fn start_server(on_request: impl Fn(Request) + Send + Sync + 'static) {
                     conn.read_lines(|line| match serde_json::from_str::<Request>(line) {
                         Ok(Request::Subscribe { events }) => subscribe(id, events),
                         Ok(Request::Call { id: rid, cmd, .. }) => f(Request::Call { id: rid, cmd, client: id }),
+                        Ok(Request::FindFiles { id: rid, query, scope, limit, .. }) => {
+                            f(Request::FindFiles { id: rid, query, scope, limit, client: id })
+                        }
                         Ok(r) => f(r),
                         Err(e) => crate::log::warn(format!("IPC: unrecognized request \"{line}\": {e}")),
                     });

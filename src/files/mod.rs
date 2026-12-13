@@ -17,6 +17,7 @@
 pub mod app;
 pub mod archive;
 pub mod entry;
+pub mod find;
 pub mod keys;
 pub mod model;
 pub mod ops;

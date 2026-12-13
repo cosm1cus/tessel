@@ -142,6 +142,10 @@ pub fn parent(p: &Path) -> Option<PathBuf> {
     if p.as_os_str().is_empty() {
         return None;
     }
+    // search results: the searched folder or This PC
+    if let Some((_, scope)) = super::find::get(p) {
+        return Some(scope.unwrap_or_default());
+    }
     match p.parent() {
         Some(par) if !par.as_os_str().is_empty() => Some(par.to_path_buf()),
         _ => Some(PathBuf::new()),
@@ -158,6 +162,9 @@ pub fn name_of(p: &Path) -> String {
     if p.as_os_str().is_empty() {
         return "This PC".into();
     }
+    if let Some(l) = super::find::label(p) {
+        return l;
+    }
     match p.file_name() {
         Some(n) => n.to_string_lossy().into_owned(),
         None => {
@@ -173,6 +180,9 @@ pub fn stamp(p: &Path) -> u64 {
     if p.as_os_str().is_empty() {
         return unsafe { windows::Win32::Storage::FileSystem::GetLogicalDrives() } as u64;
     }
+    if super::find::is_find(p) {
+        return 0;
+    }
     match std::fs::metadata(p) {
         Ok(m) => m.last_write_time(),
         // a path inside an archive: the archive file's time
@@ -185,6 +195,9 @@ pub fn read_dir(path: &Path) -> Result<Vec<Entry>, String> {
     use std::os::windows::fs::MetadataExt;
     if path.as_os_str().is_empty() {
         return Ok(drives());
+    }
+    if super::find::is_find(path) {
+        return super::find::read_dir(path);
     }
     if !path.is_dir()
         && let Some((archive, inner)) = super::archive::split(path)

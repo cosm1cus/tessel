@@ -227,6 +227,9 @@ calc = "="      # = expression
 exclude = []
 # Index only these drives (["C", "D"]); empty means all NTFS drives. Takes effect after restarting Tessel.
 drives = []
+# Index files too, not only folders: file search in tessel-files (S, F, Alt+Shift+F).
+# About 40 bytes of memory per file (a million files: ~40 MB). Takes effect after restarting Tessel.
+files = true
 
 # Custom entry: name, exec (command / path / URL), args, icon (path or glyph), keywords,
 # admin, tab (the tab; empty means "Apps"), sub (subtitle).
@@ -327,7 +330,8 @@ editor = 'notepad.exe "{file}"' # bulk rename (R): {file} is the list of names
 [files.bookmarks]
 # p = "D:\\04_Projects"
 
-# Keys: the modifier is the LEFT Alt only. They work in any keyboard layout (scan codes).
+# Keys: Alt means the LEFT Alt only; Ctrl and Win combinations work too ("ctrl+space").
+# They work in any keyboard layout (scan codes).
 # Alt+arrows are left alone: in browsers they mean back/forward.
 [keys]
 "alt+h" = "focus left"
@@ -378,12 +382,16 @@ editor = 'notepad.exe "{file}"' # bulk rename (R): {file} is the list of names
 "alt+q" = "close"
 "alt+shift+q" = "close"
 # Alt+Enter is left alone: in Excel it inserts a new line inside a cell.
-"alt+space" = "launcher"
+# Ctrl+Space: Alt+Space stays the Windows window menu. (Editors that use Ctrl+Space for completion
+# lose it while Tessel runs: bind the launcher to another key if you need it.)
+"ctrl+space" = "launcher"
 # Scratchpad (the special workspace in Hyprland): a hidden "bucket" of windows on top of everything.
 "alt+s" = "scratchpad"
 "alt+shift+s" = "move-to-scratchpad"
 "alt+shift+enter" = "exec wt.exe"
 "alt+e" = "exec tessel-files"
+# File search on all drives (the NTFS index of the core): tessel-files opens with the search prompt.
+"alt+shift+f" = "exec tessel-files --find"
 
 "alt+m" = "layout toggle"
 "alt+ctrl+m" = "master-count +1"

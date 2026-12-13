@@ -8,6 +8,7 @@ use std::path::{Component, Path, PathBuf};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 use super::archive;
+use super::find;
 use super::entry::{self, Entry, Sort, SortBy};
 use super::keys::{Action, Key, Keymap, Lookup, Press, token};
 use crate::shell::textedit::{Edit, Outcome};
@@ -72,6 +73,8 @@ pub enum InputKind {
     Command,
     /// The name of a new archive for these entries.
     Compress(Vec<PathBuf>),
+    /// File search: in this folder, or on all drives (None).
+    Find(Option<PathBuf>),
 }
 
 #[derive(Clone, Debug)]
@@ -163,6 +166,13 @@ pub struct Model {
     /// Last hovered name per folder, so coming back restores the cursor.
     memo: HashMap<PathBuf, String>,
     effects: Vec<Effect>,
+}
+
+/// Search results stay in relevance order under the default sort (by name, ascending).
+fn sort_listing(p: &Path, v: &mut [Entry], s: Sort) {
+    if !(find::is_find(p) && s == Sort::default()) {
+        entry::sort(v, s);
+    }
 }
 
 /// Case-insensitive substring match, also in the other keyboard layout and transliterated.
@@ -280,6 +290,24 @@ impl Model {
         archive::split(p).and_then(|(a, _)| entry::parent(&a))
     }
 
+    /// Show the results of a file search (a virtual folder, see `find`).
+    pub fn find_files(&mut self, q: &str, scope: Option<PathBuf>) {
+        if q.trim().is_empty() {
+            return;
+        }
+        let p = find::new(q, scope);
+        self.cd(p, None, true);
+        self.request();
+    }
+
+    /// The folder `F` searches: the searched one in the results, none on This PC.
+    fn find_scope(&self) -> Option<PathBuf> {
+        match find::get(self.cwd()) {
+            Some((_, scope)) => scope,
+            None => Some(self.cwd().to_path_buf()).filter(|p| !p.as_os_str().is_empty()),
+        }
+    }
+
     fn read_only(&mut self) {
         self.set_status("archives are read-only here: y copies out (then p), E extracts", true);
     }
@@ -371,7 +399,7 @@ impl Model {
         }
         let l = match res {
             Ok(mut v) => {
-                entry::sort(&mut v, self.sort);
+                sort_listing(&path, &mut v, self.sort);
                 Listing { entries: v, error: None }
             }
             Err(e) => Listing { entries: vec![], error: Some(e) },
@@ -692,6 +720,14 @@ impl Model {
     pub fn act(&mut self, a: Action) {
         let rows = self.rows as isize;
         let here = !self.cwd().as_os_str().is_empty();
+        if find::is_find(self.cwd())
+            && matches!(
+                a,
+                Action::Paste | Action::PasteForce | Action::Create | Action::BulkRename | Action::Compress | Action::Extract
+            )
+        {
+            return self.set_status("search results: open, copy, cut, rename and delete work here; gf goes to the folder", true);
+        }
         if self.in_archive(self.cwd())
             && matches!(
                 a,
@@ -807,6 +843,21 @@ impl Model {
                 self.start_input(InputKind::Create, String::new(), None);
             }
             Action::Rename if self.tab().selected.len() > 1 || self.tab().visual.is_some() => self.act(Action::BulkRename),
+            Action::FindAll | Action::FindHere => {
+                let scope = if a == Action::FindHere { self.find_scope() } else { None };
+                if scope.as_deref().is_some_and(|p| self.in_archive(p)) {
+                    return self.set_status("search does not look inside archives", true);
+                }
+                let q = find::get(self.cwd()).map(|(q, _)| q).unwrap_or_default();
+                self.start_input(InputKind::Find(scope), q, None);
+            }
+            Action::Reveal => {
+                if let Some(p) = self.hovered_path()
+                    && let Some(dir) = entry::parent(&p)
+                {
+                    self.cd(dir, Some(entry::name_of(&p)), true);
+                }
+            }
             Action::BulkRename => {
                 if !here {
                     return self.set_status("drives cannot be renamed here", true);
@@ -862,8 +913,9 @@ impl Model {
                 }
                 if let Some(e) = self.hovered().cloned() {
                     let path = entry::child(self.cwd(), &e.name);
-                    let stem = entry::stem_len(&e.name, e.dir);
-                    self.start_input(InputKind::Rename(path), e.name.clone(), Some(Edit { cur: stem, anchor: Some(0) }));
+                    let name = entry::name_of(&path);
+                    let stem = entry::stem_len(&name, e.dir);
+                    self.start_input(InputKind::Rename(path), name, Some(Edit { cur: stem, anchor: Some(0) }));
                 }
             }
             Action::Undo => self.effects.push(Effect::Undo),
@@ -1015,8 +1067,8 @@ impl Model {
             }
         }
         self.sort = s;
-        for l in self.cache.values_mut() {
-            entry::sort(&mut l.entries, s);
+        for (p, l) in self.cache.iter_mut() {
+            sort_listing(p, &mut l.entries, s);
         }
         for ti in 0..self.tabs.len() {
             self.refresh_tab(ti);
@@ -1065,6 +1117,8 @@ impl Model {
             InputKind::Create => "create:",
             InputKind::Command => ":",
             InputKind::Compress(_) => "pack into:",
+            InputKind::Find(None) => "search drives:",
+            InputKind::Find(Some(_)) => "search here:",
         };
         Some((label, i))
     }
@@ -1174,6 +1228,7 @@ impl Model {
             InputKind::Create => self.create(&text),
             InputKind::Command => self.command(&text),
             InputKind::Compress(paths) => self.compress(paths, &text),
+            InputKind::Find(scope) => self.find_files(&text, scope),
         }
         self.request();
     }
@@ -1271,6 +1326,13 @@ impl Model {
                 }
             }
             "rename" | "bulk-rename" | "br" => self.act(Action::BulkRename),
+            "find" | "search" | "locate" | "fd" if arg.is_empty() => self.act(Action::FindAll),
+            "find" | "search" | "locate" | "fd" => self.find_files(arg, None),
+            "findhere" | "fh" | "grep" if arg.is_empty() => self.act(Action::FindHere),
+            "findhere" | "fh" | "grep" => {
+                let scope = self.find_scope();
+                self.find_files(arg, scope);
+            }
             _ if crate::shell::launcher_cfg::path_like(text) => {
                 let p = self.expand_path(text);
                 self.cd(p, None, true);
@@ -1346,6 +1408,7 @@ impl Model {
                 InputKind::Create => "CREATE",
                 InputKind::Command => "COMMAND",
                 InputKind::Compress(_) => "PACK",
+                InputKind::Find(_) => "SEARCH",
             },
             Mode::Confirm(Confirm::BulkRename(_)) => "RENAME",
             Mode::Confirm(_) => "CONFIRM",
@@ -1454,6 +1517,41 @@ mod tests {
         keys(&mut m, "Z");
         assert_eq!(m.input().map(|(_, i)| i.text.clone()).as_deref(), Some("pack.zip"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn search_results() {
+        let (k, _) = Keymap::build(&HashMap::new());
+        let home = PathBuf::from("C:\\Users\\me");
+        let mut m = Model::new(home.clone(), None, k);
+        m.act(Action::FindHere);
+        assert!(matches!(m.input(), Some(("search here:", _))));
+        m.cancel_input();
+        m.find_files("b", Some(home.clone()));
+        let f = m.cwd().to_path_buf();
+        assert!(find::is_find(&f));
+        assert!(m.take_effects().iter().any(|e| matches!(e, Effect::List(p) if *p == f)));
+        m.listed(f.clone(), Ok(vec![Entry::file("D:\\a\\zz.txt", 1), Entry::file("D:\\a\\b.txt", 2)]));
+        assert_eq!(hovered(&m), "D:\\a\\zz.txt", "relevance order is kept");
+        assert_eq!(m.hovered_path(), Some(PathBuf::from("D:\\a\\zz.txt")));
+        m.act(Action::Paste);
+        assert!(m.status.as_ref().is_some_and(|s| s.error && s.text.starts_with("search results")));
+        m.act(Action::Rename);
+        assert!(matches!(m.input(), Some(("rename:", i)) if i.text == "zz.txt"));
+        m.cancel_input();
+        // F in the results searches the same folder again, with the query to edit
+        m.act(Action::FindHere);
+        assert!(matches!(m.input(), Some(("search here:", i)) if i.text == "b" && matches!(&i.kind, InputKind::Find(Some(p)) if *p == home)));
+        m.cancel_input();
+        m.act(Action::Reveal);
+        assert_eq!(m.cwd(), Path::new("D:\\a"));
+        assert_eq!(m.tab().want.as_deref(), Some("zz.txt"));
+        m.act(Action::Back);
+        assert_eq!(m.cwd(), f.as_path());
+        m.act(Action::Parent);
+        assert_eq!(m.cwd(), home.as_path(), "the parent of the results is the searched folder");
+        m.command("find report");
+        assert_eq!(find::get(m.cwd()), Some(("report".into(), None)));
     }
 
     #[test]

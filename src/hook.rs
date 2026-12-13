@@ -1,7 +1,7 @@
 //! WH_KEYBOARD_LL keyboard hook (tests 5, 6, 6b).
 //!
 //! Rules confirmed by experiments:
-//! - the modifier is the LEFT Alt only (AltGr = LCtrl+RAlt is left alone);
+//! - Alt means the LEFT Alt (AltGr = LCtrl+RAlt is left alone); Ctrl and Win combinations work too;
 //! - keys are matched by scan code, so the keyboard layout does not matter;
 //! - on a match we immediately send the vkE8 mask (down+up): this suppresses app menus
 //!   and the Alt+Shift language switch; the real Alt release is NEVER swallowed;
@@ -160,7 +160,8 @@ fn decide(key: Key, mods: Mods) -> Option<Command> {
         // in game mode and on pause, submap keys (and Esc) go to the app
         return (!blocked || matches!(cmd, Command::Pause | Command::Quit)).then_some(cmd);
     }
-    if !mods.alt {
+    // AltGr arrives as LCtrl + RAlt: it types characters, it is not Ctrl
+    if !(mods.alt || mods.ctrl || mods.win) || (mods.ctrl && !mods.alt && down(VK_RMENU)) {
         return None;
     }
     let guard = BINDINGS.read().ok()?;

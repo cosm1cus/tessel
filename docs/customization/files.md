@@ -14,12 +14,15 @@ the Tessel core too.
   `y` + `p` copies out, `E` unpacks, `Z` packs;
 - picture previews (the shell's thumbnails: photos, videos, PDFs);
 - bulk rename in your text editor;
+- **file search on all drives** in milliseconds (the core's NTFS index), or in the current folder;
 - its own title bar: the path and tabs are the caption, the window buttons are drawn in the theme
   (Windows 11 snap layouts, Win+arrows, Alt+Space, dragging and double-click still work);
 - bookmarks, a command line, a terminal in the current folder, "Open with" and Properties.
 
-Start it with **Alt+E** (the default config binds `"alt+e" = "exec tessel-files"`), from a terminal
-(`tessel-files D:\Projects`, or a file path to put the cursor on it), or from the launcher (see below).
+Start it with **Alt+E** (the default config binds `"alt+e" = "exec tessel-files"`), with **Alt+Shift+F**
+straight into a file search, from a terminal (`tessel-files D:\Projects`, or a file path to put the cursor
+on it; `tessel-files --find [query]` searches), or from the launcher (see below). It can also replace
+Explorer for folders (see [Default file manager](#default-file-manager)).
 
 ## Contents
 
@@ -30,9 +33,11 @@ Start it with **Alt+E** (the default config binds `"alt+e" = "exec tessel-files"
 5. [Your own keys](#your-own-keys)
 6. [Appearance: `[style.files]`](#appearance-stylefiles)
 7. [Opening folders from the launcher](#opening-folders-from-the-launcher)
-8. [Archives](#archives)
-9. [Bulk rename](#bulk-rename)
-10. [How it works](#how-it-works)
+8. [File search](#file-search)
+9. [Archives](#archives)
+10. [Bulk rename](#bulk-rename)
+11. [Default file manager](#default-file-manager)
+12. [How it works](#how-it-works)
 
 ## Keys
 
@@ -67,7 +72,10 @@ so they work the same with the Ukrainian layout switched on.
 | `E` | unpack the hovered / selected archives into folders named after them; inside an archive: extract next to it |
 | `Z` | pack the selection (or the hovered entry) into a new archive: `.zip`, `.7z`, `.tar.gz`, `.tar.xz`… by the name |
 | `u` / Ctrl+Z | undo the last operation |
-| `/`, `n` `N` | find (jumps while you type), next / previous match |
+| `/`, `n` `N` | find in this folder (jumps while you type), next / previous match |
+| `S` | search files on all drives |
+| `F` | search files in this folder and below (in search results: the same folder again) |
+| `gf` | go to the folder of the hovered entry (in search results) |
 | `f` | filter: show only the matching entries (Esc clears it) |
 | `.` | show / hide hidden files |
 | `,n` `,m` `,s` `,e` | sort by name / date / size / extension (capital letter: reversed) |
@@ -115,6 +123,8 @@ shows the Windows 11 snap layouts.
 | `extract` | as `E` |
 | `zip [name]`, `7z [name]`, `tar [name]` | as `Z`; with a name, pack at once (`7z` / `tar` add `.7z` / `.tar.gz`) |
 | `rename` / `br` | bulk rename |
+| `find <query>` / `search` / `fd` | as `S`, with the query |
+| `findhere <query>` / `fh` | as `F`, with the query |
 | `undo`, `help`, `q` | |
 
 Placeholders in `exec`: `{path}` the hovered entry, `{dir}` the current folder, `{name}` its name,
@@ -221,6 +231,30 @@ ctrl_enter = "open"                  # Explorer stays one key away
 Tessel's own programs (`tessel-files`, `tessel-dmenu`, …) are found next to `tessel.exe`, so no PATH
 changes are needed.
 
+## File search
+
+`S` (or **Alt+Shift+F** from anywhere) asks for a query and lists the files and folders on all drives
+whose names match it; `F` does the same in the current folder and below. Words narrow it down:
+`report 2026 pdf` finds names with "report" whose path also has "2026" and "pdf". The query also works
+typed in the wrong keyboard layout.
+
+The results are a folder of their own: each row shows the name and, dimmed, where it is. Open, copy,
+cut, delete, rename and the preview work as anywhere; `gf` goes to the folder of the hovered result
+with the cursor on it, `h` returns to the searched folder, `H` back to the results. Up to 500 results,
+the best names first (exact, then beginning, then a word inside); sorting by date or size works too.
+
+All-drive search uses the core's index of NTFS drives (the MFT, kept up to date from the USN journal,
+like Everything): it needs Tessel running **as administrator** and `[launcher.folders] files = true`
+(the default). A search takes tens of milliseconds even with millions of files. Without the index `F`
+walks the folder instead (slower, at most 15 seconds); `S` then says why there is no index.
+
+```toml
+[launcher.folders]
+files = true                 # false: index folders only (less memory, no file search)
+drives = []                  # only these drives: ["C", "D"]
+exclude = ["node_modules"]   # hidden from the results (names or paths)
+```
+
 ## Archives
 
 An archive opens like a folder (`l`, →, Enter or a double click; `o` opens it with its own program):
@@ -247,8 +281,27 @@ as `a → b, b → a` work), `u` undoes the whole batch. Esc cancels. Keep one l
 order; if something is wrong (a duplicate, an invalid name, a missing line) nothing is renamed, the status
 line says why, fix the file and press Enter again.
 
+## Default file manager
+
+`tools\set-default-files.ps1` makes Windows open folders in tessel-files: double-clicking a folder on
+the desktop, "Open folder" in apps, `Win+E`, drives in This PC. It only writes under
+`HKCU\Software\Classes` (no admin rights, your account only); `-Undo` puts Explorer back.
+
+```powershell
+.\tools\set-default-files.ps1            # tessel-files opens folders
+.\tools\set-default-files.ps1 -Undo      # Explorer again
+```
+
+tessel-files understands the command lines Windows gives a file manager: a folder or a drive,
+`/select,<file>` (the cursor on the file), `/e,` `/root,`, `shell:Downloads` and This PC. What only
+Explorer can show (Control Panel, the Recycle Bin, libraries, network places) is passed on to Explorer.
+"Show in folder" of some apps (browsers' downloads) asks Explorer directly and still opens Explorer.
+The taskbar, the desktop and the Start menu stay Explorer's.
+
 ## How it works
 
+- Search results are a virtual folder (`find:<n>`) whose entries are named by their full path; the
+  query goes to the core over the IPC pipe and the answer comes back to this window only.
 - Folders are read on background threads, so a slow network share does not freeze the window; every
   second the open folders are checked for changes (also changes made by other programs).
 - Copy / move / delete use `IFileOperation`, the same engine as Explorer. Undo keeps its own list:

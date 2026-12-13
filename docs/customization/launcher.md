@@ -1,6 +1,6 @@
 # Launcher: configuration
 
-The launcher (Alt+Space) is a rofi / wofi equivalent. Everything is configured in
+The launcher (Ctrl+Space) is a rofi / wofi equivalent. Everything is configured in
 `%APPDATA%\tessel\config.toml`:
 
 - **behaviour** — the `[launcher]` section and its subsections (tabs, entries, prefixes, keys, sources);

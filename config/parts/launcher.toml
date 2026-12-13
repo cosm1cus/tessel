@@ -1,4 +1,4 @@
-# ---------- Launcher (Alt+Space) ----------
+# ---------- Launcher (Ctrl+Space) ----------
 # Full reference and examples: docs/customization/launcher.md.
 # Look (sizes, colors, fonts) goes in [style.launcher], behaviour goes here.
 
@@ -39,6 +39,9 @@ calc = "="      # = expression
 exclude = []
 # Index only these drives (["C", "D"]); empty means all NTFS drives. Takes effect after restarting Tessel.
 drives = []
+# Index files too, not only folders: file search in tessel-files (S, F, Alt+Shift+F).
+# About 40 bytes of memory per file (a million files: ~40 MB). Takes effect after restarting Tessel.
+files = true
 
 # Custom entry: name, exec (command / path / URL), args, icon (path or glyph), keywords,
 # admin, tab (the tab; empty means "Apps"), sub (subtitle).

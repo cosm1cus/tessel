@@ -1841,7 +1841,7 @@ impl Wm {
             },
             ipc::Request::Focus { hwnd } => self.cmd_focus_hwnd(hwnd),
             // handled on the IPC thread (src/folders.rs), never gets here
-            ipc::Request::FindFolders { .. } => {}
+            ipc::Request::FindFolders { .. } | ipc::Request::FindFiles { .. } => {}
             ipc::Request::Call { id, cmd, client } => self.on_call(client, id, &cmd),
             // handled on the IPC thread
             ipc::Request::Subscribe { .. } => {}

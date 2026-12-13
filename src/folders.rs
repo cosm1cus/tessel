@@ -1,9 +1,10 @@
-//! Folder index of all NTFS drives (like Everything): the MFT is read once via
+//! Folder and file index of all NTFS drives (like Everything): the MFT is read once via
 //! FSCTL_ENUM_USN_DATA, then changes arrive from the USN journal. The index is saved to disk
 //! (`folders-X.bin`), so the next start only reads the journal from the saved position.
 //! Requires admin rights, which is why the index lives in the core and the launcher queries it over IPC.
 //!
-//! Memory: a 24-byte entry per folder + its name in a shared buffer.
+//! Memory: a 24-byte entry per folder (and file, with `[launcher.folders] files = true`) + its name
+//! in a shared buffer. The launcher searches folders, tessel-files searches both.
 
 use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -23,6 +24,9 @@ use crate::win::wide;
 
 const DELETED: u8 = 1;
 const HIDDEN: u8 = 2;
+const DIR: u8 = 4;
+/// `Vol::resolve` of a drive root.
+const ROOT: u64 = u64::MAX;
 
 #[derive(Clone, Copy)]
 struct Ent {
@@ -35,6 +39,8 @@ struct Ent {
 
 struct Vol {
     drive: char,
+    /// Files are indexed too (not only folders).
+    files: bool,
     h: HANDLE,
     journal: Option<u64>,
     next_usn: i64,
@@ -84,6 +90,36 @@ impl Vol {
         Some(s)
     }
 
+    /// The folder with this lower-case path ("d:\\a\\b"); `ROOT` for the drive itself.
+    fn resolve(&self, low: &str) -> Option<u64> {
+        let rest = low.get(2..)?.trim_matches('\\');
+        if rest.is_empty() {
+            return Some(ROOT);
+        }
+        let last = rest.rsplit('\\').next()?;
+        let hit = |e: &&Ent| {
+            e.flags & (DIR | DELETED) == DIR
+                && self.name(e).to_lowercase() == last
+                && self.path(e).is_some_and(|p| p.to_lowercase() == low)
+        };
+        self.ents.iter().filter(|e| !self.extra.contains_key(&e.frn)).find(hit).or_else(|| self.extra.values().find(hit)).map(|e| e.frn)
+    }
+
+    /// Is `e` somewhere below folder `dir` (`ROOT`: anywhere on the drive)?
+    fn under(&self, e: &Ent, dir: u64) -> bool {
+        let mut p = e.parent;
+        for _ in 0..64 {
+            if p == dir || (dir == ROOT && p & 0x0000_FFFF_FFFF_FFFF == 5) {
+                return true;
+            }
+            match self.get(p) {
+                Some(pe) => p = pe.parent,
+                None => return false,
+            }
+        }
+        false
+    }
+
     fn add_name(&mut self, name: &str) -> (u32, u16) {
         let off = self.names.len() as u32;
         self.names.push_str(name);
@@ -129,7 +165,7 @@ impl Vol {
     /// Snapshot for the cache (after compact). Format: header, 24-byte entries, UTF-8 names.
     fn encode(&self, serial: u32) -> Vec<u8> {
         let mut b = Vec::with_capacity(48 + self.ents.len() * 24 + self.names.len());
-        b.extend_from_slice(CACHE_MAGIC);
+        b.extend_from_slice(magic(self.files));
         b.extend_from_slice(&serial.to_le_bytes());
         b.extend_from_slice(&self.journal.unwrap_or(0).to_le_bytes());
         b.extend_from_slice(&self.next_usn.to_le_bytes());
@@ -140,14 +176,17 @@ impl Vol {
             b.extend_from_slice(&e.parent.to_le_bytes());
             b.extend_from_slice(&e.off.to_le_bytes());
             b.extend_from_slice(&e.len.to_le_bytes());
-            b.extend_from_slice(&[e.flags & HIDDEN, 0]);
+            b.extend_from_slice(&[e.flags & (HIDDEN | DIR), 0]);
         }
         b.extend_from_slice(self.names.as_bytes());
         b
     }
 }
 
-const CACHE_MAGIC: &[u8; 8] = b"TSLFDIR1";
+/// The cache format; folders only or folders and files (a cache of the other kind is rebuilt).
+fn magic(files: bool) -> &'static [u8; 8] {
+    if files { b"TSLFALL2" } else { b"TSLFDIR2" }
+}
 
 struct Cached {
     serial: u32,
@@ -157,9 +196,9 @@ struct Cached {
     names: String,
 }
 
-fn decode(b: &[u8]) -> Option<Cached> {
+fn decode(b: &[u8], files: bool) -> Option<Cached> {
     let u64_at = |i: usize| Some(u64::from_le_bytes(b.get(i..i + 8)?.try_into().ok()?));
-    if b.get(..8)? != CACHE_MAGIC {
+    if b.get(..8)? != magic(files) {
         return None;
     }
     let serial = u32::from_le_bytes(b.get(8..12)?.try_into().ok()?);
@@ -220,18 +259,54 @@ fn save(v: &mut Vol) {
 
 struct Index {
     vols: Vec<Vol>,
+    files: bool,
     status: String,
     /// `[launcher.folders] exclude`, lowercased: these folders are not shown.
     exclude: Vec<String>,
 }
 
-static INDEX: Mutex<Index> = Mutex::new(Index { vols: vec![], status: String::new(), exclude: vec![] });
-static QUERIES: OnceLock<Mutex<Sender<(u64, String)>>> = OnceLock::new();
+static INDEX: Mutex<Index> = Mutex::new(Index { vols: vec![], files: false, status: String::new(), exclude: vec![] });
+static QUERIES: OnceLock<Mutex<Sender<Query>>> = OnceLock::new();
+
+/// What to look for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Kind {
+    Dirs,
+    All,
+}
+
+#[derive(Debug)]
+enum Query {
+    /// The launcher: folders, the reply goes to every client (the shell).
+    Folders { id: u64, q: String },
+    /// tessel-files: files and folders, the reply goes to `client` only.
+    Files { client: u64, id: u64, q: String, scope: Option<String>, limit: usize },
+}
+
+impl Query {
+    /// Requests that replace each other (typing is faster than searching).
+    fn key(&self) -> u64 {
+        match self {
+            Query::Folders { .. } => 0,
+            Query::Files { client, .. } => *client,
+        }
+    }
+}
 
 /// A request from the shell. The reply is Event::Folders over IPC.
 pub fn query(id: u64, q: String) {
     if let Some(tx) = QUERIES.get() {
-        let _ = tx.lock().unwrap().send((id, q));
+        let _ = tx.lock().unwrap().send(Query::Folders { id, q });
+    }
+}
+
+/// A file search from tessel-files. The reply is Event::Files to that client.
+pub fn query_files(client: u64, id: u64, q: String, scope: Option<String>, limit: usize) {
+    match QUERIES.get() {
+        Some(tx) => {
+            let _ = tx.lock().unwrap().send(Query::Files { client, id, q, scope, limit });
+        }
+        None => ipc::send_to(client, &Event::Files { id, hits: vec![], status: "the index is not running".into() }),
     }
 }
 
@@ -246,22 +321,52 @@ pub fn start() {
     std::thread::Builder::new().name("folders-index".into()).spawn(index_loop).ok();
 }
 
-fn query_loop(rx: Receiver<(u64, String)>) {
-    while let Ok(mut req) = rx.recv() {
-        // typing is faster than searching: answer only the latest request
+fn query_loop(rx: Receiver<Query>) {
+    while let Ok(first) = rx.recv() {
+        // typing is faster than searching: answer only the latest request of each asker
+        let mut reqs = vec![first];
         while let Ok(r) = rx.try_recv() {
-            req = r;
+            reqs.retain(|x| x.key() != r.key());
+            reqs.push(r);
         }
-        let (id, q) = req;
-        let t = Instant::now();
-        let (hits, status) = {
+        for req in reqs {
+            let t = Instant::now();
             let idx = INDEX.lock().unwrap();
-            (search(&idx, &q, 40), idx.status.clone())
-        };
-        if t.elapsed() > Duration::from_millis(80) {
-            log::info(format!("folders: \"{q}\": {} in {} ms", hits.len(), t.elapsed().as_millis()));
+            let status = idx.status.clone();
+            match req {
+                Query::Folders { id, q } => {
+                    let hits = search(&idx, &Find { q: &q, kind: Kind::Dirs, scope: None }, 40);
+                    drop(idx);
+                    if t.elapsed() > Duration::from_millis(80) {
+                        log::info(format!("folders: \"{q}\": {} in {} ms", hits.len(), t.elapsed().as_millis()));
+                    }
+                    ipc::broadcast(&Event::Folders { id, hits, status });
+                }
+                Query::Files { client, id, q, scope, limit } => {
+                    let scope = scope.map(|s| s.trim_end_matches('\\').to_lowercase());
+                    let root = scope.as_deref().map(|s| scope_root(&idx, s));
+                    // a non-empty status with no hits tells tessel-files to walk the folder itself
+                    let status = if !idx.files && !idx.vols.is_empty() {
+                        "files are not indexed: set [launcher.folders] files = true".to_string()
+                    } else if root == Some(None) && status.is_empty() {
+                        "this folder is not in the drive index".to_string()
+                    } else {
+                        status
+                    };
+                    let f = Find { q: &q, kind: Kind::All, scope: scope.as_deref() };
+                    let hits = match root {
+                        Some(None) => vec![],
+                        Some(r) => search_in(&idx, &f, r, limit.clamp(1, 2000)),
+                        None => search_in(&idx, &f, None, limit.clamp(1, 2000)),
+                    };
+                    drop(idx);
+                    if t.elapsed() > Duration::from_millis(150) {
+                        log::info(format!("files: \"{q}\": {} in {} ms", hits.len(), t.elapsed().as_millis()));
+                    }
+                    ipc::send_to(client, &Event::Files { id, hits, status });
+                }
+            }
         }
-        ipc::broadcast(&Event::Folders { id, hits, status });
     }
 }
 
@@ -278,12 +383,17 @@ fn index_loop() {
     // [launcher.folders]: drives are read at startup, exclusions also later when the config changes
     let (cfg, _) = crate::config::Config::load();
     let only = cfg.launcher.folders.drive_letters();
-    INDEX.lock().unwrap().exclude = cfg.launcher.folders.exclude_lower();
+    let files = cfg.launcher.folders.files;
+    {
+        let mut idx = INDEX.lock().unwrap();
+        idx.exclude = cfg.launcher.folders.exclude_lower();
+        idx.files = files;
+    }
     let mut cfg_stamp = config_stamp();
     for drive in ntfs_drives().into_iter().filter(|d| only.is_empty() || only.contains(d)) {
         INDEX.lock().unwrap().status = format!("indexing {drive}:…");
         let td = Instant::now();
-        match open(drive) {
+        match open(drive, files) {
             Ok((mut v, how)) => {
                 total += v.ents.len();
                 log::info(format!(
@@ -303,7 +413,7 @@ fn index_loop() {
     {
         let mut idx = INDEX.lock().unwrap();
         idx.status = if idx.vols.is_empty() {
-            "Folder search needs admin rights to read NTFS drives: run Tessel as administrator (run-admin.cmd)".into()
+            "The drive index needs admin rights to read NTFS drives: run Tessel as administrator".into()
         } else {
             String::new()
         };
@@ -333,16 +443,16 @@ fn index_loop() {
 }
 
 /// Open a volume: from the cache if the USN journal still remembers the saved position, otherwise a full MFT scan.
-fn open(drive: char) -> Result<(Vol, &'static str), String> {
+fn open(drive: char, files: bool) -> Result<(Vol, &'static str), String> {
     let (h, journal) = open_volume(drive)?;
     if let (Some(j), Ok(bytes)) = (journal, std::fs::read(cache_path(drive)))
-        && let Some(c) = decode(&bytes)
+        && let Some(c) = decode(&bytes, files)
         && c.serial == volume_serial(drive)
         && c.journal == j.UsnJournalID
         && c.next_usn >= j.LowestValidUsn
         && c.next_usn <= j.NextUsn
     {
-        let mut v = Vol { drive, h, journal: Some(c.journal), next_usn: c.next_usn, ents: c.ents, extra: HashMap::new(), names: c.names };
+        let mut v = Vol { drive, files, h, journal: Some(c.journal), next_usn: c.next_usn, ents: c.ents, extra: HashMap::new(), names: c.names };
         // catch up on everything that changed while Tessel was not running
         let mut prev = i64::MIN;
         while v.journal.is_some() && v.next_usn != prev {
@@ -354,7 +464,7 @@ fn open(drive: char) -> Result<(Vol, &'static str), String> {
         }
         log::warn(format!("folders: {drive}: cache is stale, scanning the MFT"));
     }
-    Ok((scan(drive, h, journal)?, "MFT scan"))
+    Ok((scan(drive, h, journal, files)?, "MFT scan"))
 }
 
 fn config_stamp() -> Option<std::time::SystemTime> {
@@ -403,16 +513,16 @@ fn ioctl<I, O>(h: HANDLE, code: u32, input: &I, out: &mut [O]) -> Option<usize> 
     Some(n as usize)
 }
 
-/// Parse USN_RECORD_V2 folder records in the buffer after the first 8 bytes
-/// (names are decoded for folders only: the MFT holds dozens of times more files).
-fn records(buf: &[u8], n: usize, mut f: impl FnMut(&USN_RECORD_V2, String)) {
+/// Parse USN_RECORD_V2 records in the buffer after the first 8 bytes. Names are decoded for folders
+/// only unless `files` (the MFT holds dozens of times more files).
+fn records(buf: &[u8], n: usize, files: bool, mut f: impl FnMut(&USN_RECORD_V2, String)) {
     let mut pos = 8;
     while pos + std::mem::size_of::<USN_RECORD_V2>() <= n {
         let r = unsafe { &*(buf.as_ptr().add(pos) as *const USN_RECORD_V2) };
         if r.RecordLength == 0 {
             break;
         }
-        if r.MajorVersion == 2 && r.FileAttributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0 {
+        if r.MajorVersion == 2 && (files || r.FileAttributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0) {
             let p = unsafe { buf.as_ptr().add(pos + r.FileNameOffset as usize) as *const u16 };
             let name = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(p, r.FileNameLength as usize / 2) });
             f(r, name);
@@ -422,7 +532,8 @@ fn records(buf: &[u8], n: usize, mut f: impl FnMut(&USN_RECORD_V2, String)) {
 }
 
 fn flags_of(attrs: u32) -> u8 {
-    if attrs & (FILE_ATTRIBUTE_HIDDEN.0 | FILE_ATTRIBUTE_SYSTEM.0) != 0 { HIDDEN } else { 0 }
+    let hidden = if attrs & (FILE_ATTRIBUTE_HIDDEN.0 | FILE_ATTRIBUTE_SYSTEM.0) != 0 { HIDDEN } else { 0 };
+    hidden | if attrs & FILE_ATTRIBUTE_DIRECTORY.0 != 0 { DIR } else { 0 }
 }
 
 fn open_volume(drive: char) -> Result<(HANDLE, Option<USN_JOURNAL_DATA_V0>), String> {
@@ -444,15 +555,16 @@ fn open_volume(drive: char) -> Result<(HANDLE, Option<USN_JOURNAL_DATA_V0>), Str
     Ok((h, journal))
 }
 
-fn scan(drive: char, h: HANDLE, journal: Option<USN_JOURNAL_DATA_V0>) -> Result<Vol, String> {
+fn scan(drive: char, h: HANDLE, journal: Option<USN_JOURNAL_DATA_V0>, files: bool) -> Result<Vol, String> {
     let mut v = Vol {
         drive,
+        files,
         h,
         journal: journal.map(|j| j.UsnJournalID),
         next_usn: journal.map(|j| j.NextUsn).unwrap_or(0),
-        ents: Vec::with_capacity(200_000),
+        ents: Vec::with_capacity(if files { 2_000_000 } else { 200_000 }),
         extra: HashMap::new(),
-        names: String::with_capacity(4 << 20),
+        names: String::with_capacity(if files { 32 << 20 } else { 4 << 20 }),
     };
     let mut med = MFT_ENUM_DATA_V0 { StartFileReferenceNumber: 0, LowUsn: 0, HighUsn: journal.map(|j| j.NextUsn).unwrap_or(i64::MAX) };
     let mut buf = vec![0u8; 1 << 20];
@@ -461,8 +573,9 @@ fn scan(drive: char, h: HANDLE, journal: Option<USN_JOURNAL_DATA_V0>) -> Result<
             break;
         }
         let mut dirs = vec![];
-        records(&buf, n, |r, name| {
-            if r.FileAttributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0 && !name.starts_with('$') {
+        records(&buf, n, files, |r, name| {
+            // NTFS metadata ($MFT, $Extend…) lives at the root
+            if !(name.starts_with('$') && r.ParentFileReferenceNumber & 0x0000_FFFF_FFFF_FFFF == 5) {
                 dirs.push((r.FileReferenceNumber, r.ParentFileReferenceNumber, flags_of(r.FileAttributes), name));
             }
         });
@@ -501,15 +614,13 @@ fn read_journal(v: &mut Vol) {
         }
         let next = i64::from_le_bytes(buf[..8].try_into().unwrap());
         let mut changes = vec![];
-        records(&buf, n, |r, name| {
-            if r.FileAttributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0 {
-                changes.push((r.Reason, r.FileReferenceNumber, r.ParentFileReferenceNumber, flags_of(r.FileAttributes), name));
-            }
+        records(&buf, n, v.files, |r, name| {
+            changes.push((r.Reason, r.FileReferenceNumber, r.ParentFileReferenceNumber, flags_of(r.FileAttributes), name));
         });
         for (reason, frn, parent, flags, name) in changes {
             if reason & USN_REASON_FILE_DELETE != 0 {
                 v.remove(frn);
-            } else if !name.starts_with('$') {
+            } else if !(name.starts_with('$') && parent & 0x0000_FFFF_FFFF_FFFF == 5) {
                 v.upsert(frn, parent, &name, flags);
             }
         }
@@ -571,12 +682,33 @@ const JUNK: &[(&str, i32)] = &[
     ("\\system volume information", 60),
 ];
 
-fn search(idx: &Index, q: &str, limit: usize) -> Vec<FolderHit> {
-    let mut hits = search_one(idx, q, limit);
+struct Find<'a> {
+    q: &'a str,
+    kind: Kind,
+    /// Lower-case folder: only below it.
+    scope: Option<&'a str>,
+}
+
+/// A folder of the index: its volume and entry (None: not indexed).
+fn scope_root(idx: &Index, sc: &str) -> Option<(usize, u64)> {
+    let d = sc.chars().next().map(|c| c.to_ascii_uppercase());
+    let (vi, v) = idx.vols.iter().enumerate().find(|(_, v)| Some(v.drive) == d)?;
+    Some((vi, v.resolve(sc)?))
+}
+
+fn search(idx: &Index, f: &Find, limit: usize) -> Vec<FolderHit> {
+    match f.scope {
+        None => search_in(idx, f, None, limit),
+        Some(sc) => scope_root(idx, sc).map(|r| search_in(idx, f, Some(r), limit)).unwrap_or_default(),
+    }
+}
+
+fn search_in(idx: &Index, f: &Find, root: Option<(usize, u64)>, limit: usize) -> Vec<FolderHit> {
+    let mut hits = search_one(idx, f.q, f, root, limit);
     if hits.len() < 5 {
         // typed in the wrong keyboard layout or in Cyrillic
-        for alt in crate::shell::fuzzy::variants(q) {
-            for h in search_one(idx, &alt, limit) {
+        for alt in crate::shell::fuzzy::variants(f.q) {
+            for h in search_one(idx, &alt, f, root, limit) {
                 if !hits.iter().any(|x| x.path == h.path) {
                     hits.push(FolderHit { score: h.score - 8, ..h });
                 }
@@ -588,15 +720,24 @@ fn search(idx: &Index, q: &str, limit: usize) -> Vec<FolderHit> {
     hits
 }
 
-fn search_one(idx: &Index, q: &str, limit: usize) -> Vec<FolderHit> {
+fn search_one(idx: &Index, q: &str, f: &Find, root: Option<(usize, u64)>, limit: usize) -> Vec<FolderHit> {
     let low = q.to_lowercase();
     let toks: Vec<&str> = low.split(|c: char| c.is_whitespace() || c == '\\' || c == '/').filter(|t| !t.is_empty()).collect();
     let Some(main) = toks.iter().copied().max_by_key(|t| t.len()) else { return vec![] };
-    // candidates by folder name
+    // over files a one-letter query matches millions of names
+    if f.kind == Kind::All && f.scope.is_none() && main.chars().count() < 2 {
+        return vec![];
+    }
+    // candidates by name
     let mut cand: Vec<(i32, usize, Ent)> = vec![];
-    for (vi, v) in idx.vols.iter().enumerate() {
+    for (vi, v) in idx.vols.iter().enumerate().filter(|(vi, _)| root.is_none_or(|(r, _)| r == *vi)) {
         let mut take = |e: &Ent| {
-            if let Some(s) = name_score(v.name(e), main) {
+            if f.kind == Kind::Dirs && e.flags & DIR == 0 {
+                return;
+            }
+            if let Some(s) = name_score(v.name(e), main)
+                && root.is_none_or(|(_, dir)| v.under(e, dir))
+            {
                 cand.push((s - if e.flags & HIDDEN != 0 { 20 } else { 0 }, vi, *e));
             }
         };
@@ -607,8 +748,12 @@ fn search_one(idx: &Index, q: &str, limit: usize) -> Vec<FolderHit> {
             take(e);
         }
     }
+    let keep = 20_000;
+    if cand.len() > keep {
+        cand.select_nth_unstable_by_key(keep, |c| std::cmp::Reverse(c.0));
+        cand.truncate(keep);
+    }
     cand.sort_unstable_by_key(|c| std::cmp::Reverse(c.0));
-    cand.truncate(20_000);
     let mut out: Vec<FolderHit> = vec![];
     for (s, vi, e) in cand {
         let v = &idx.vols[vi];
@@ -619,7 +764,12 @@ fn search_one(idx: &Index, q: &str, limit: usize) -> Vec<FolderHit> {
         }
         let depth = path.matches('\\').count() as i32;
         let junk: i32 = JUNK.iter().filter(|(p, _)| plow.contains(p)).map(|(_, w)| *w).sum();
-        out.push(FolderHit { score: s - depth * 2 - junk, path });
+        // folders a little ahead of files with the same name
+        let dir = e.flags & DIR != 0;
+        out.push(FolderHit { score: s - depth * 2 - junk + if dir { 3 } else { 0 }, path, dir });
+        if out.len() >= limit * 8 && out.len() >= 2000 {
+            break;
+        }
     }
     out.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| a.path.len().cmp(&b.path.len())));
     out.truncate(limit);
@@ -630,9 +780,14 @@ fn search_one(idx: &Index, q: &str, limit: usize) -> Vec<FolderHit> {
 mod tests {
     use super::*;
 
+    fn dirs(q: &str) -> Find<'_> {
+        Find { q, kind: Kind::Dirs, scope: None }
+    }
+
     fn vol() -> Vol {
         let mut v = Vol {
             drive: 'D',
+            files: true,
             h: HANDLE::default(),
             journal: None,
             next_usn: 0,
@@ -643,32 +798,92 @@ mod tests {
         // 5 = volume root; 10 04_Projects → 11 tessel → 12 src; 20 node_modules → 21 src
         for (frn, parent, name) in [(10, 5, "04_Projects"), (11, 10, "tessel"), (12, 11, "src"), (20, 11, "node_modules"), (21, 20, "src")] {
             let (off, len) = v.add_name(name);
+            v.ents.push(Ent { frn, parent, off, len, flags: DIR });
+        }
+        // files: 30 tessel\src\main.rs, 31 tessel\readme.md, 32 node_modules\src (a file named like the folder)
+        for (frn, parent, name) in [(30, 12, "main.rs"), (31, 11, "readme.md"), (32, 20, "srcfile.js")] {
+            let (off, len) = v.add_name(name);
             v.ents.push(Ent { frn, parent, off, len, flags: 0 });
         }
+        v.ents.sort_unstable_by_key(|e| e.frn);
         v
+    }
+
+    fn idx(v: Vol) -> Index {
+        Index { vols: vec![v], files: true, status: String::new(), exclude: vec![] }
+    }
+
+    /// `cargo test --release --lib folders::tests::bench -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn bench() {
+        let mut v = vol();
+        let words = ["report", "invoice", "photo", "main", "index", "lib", "test", "config", "readme", "data"];
+        for i in 0..3_000_000u64 {
+            let name = format!("{}_{}.{}", words[(i % 10) as usize], i, if i % 3 == 0 { "rs" } else { "txt" });
+            let (off, len) = v.add_name(&name);
+            v.ents.push(Ent { frn: 1000 + i, parent: 100 + i % 50_000, off, len, flags: 0 });
+        }
+        for i in 0..50_000u64 {
+            let (off, len) = v.add_name(&format!("dir{i}"));
+            v.ents.push(Ent { frn: 100 + i, parent: 12, off, len, flags: DIR });
+        }
+        v.ents.sort_unstable_by_key(|e| e.frn);
+        println!("names {} MB, entries {} MB", v.names.len() >> 20, (v.ents.len() * std::mem::size_of::<Ent>()) >> 20);
+        let idx = idx(v);
+        for q in ["invoice_12345", "report", "photo 77", "zzz", "dir49999"] {
+            let t = Instant::now();
+            let h = search(&idx, &Find { q, kind: Kind::All, scope: None }, 300);
+            println!("{q:>14}: {:>4} hits in {:>4} ms", h.len(), t.elapsed().as_millis());
+        }
+        let t = Instant::now();
+        let h = search(&idx, &Find { q: "report", kind: Kind::All, scope: Some("d:\\04_projects\\tessel\\src\\dir7") }, 300);
+        println!("scoped report: {} hits in {} ms", h.len(), t.elapsed().as_millis());
+        let t = Instant::now();
+        let h = search(&idx, &Find { q: "report", kind: Kind::All, scope: Some("d:\\04_projects\\tessel\\src") }, 300);
+        println!("scoped report: {} hits in {} ms", h.len(), t.elapsed().as_millis());
+    }
+
+    #[test]
+    fn files_and_scope() {
+        let idx = idx(vol());
+        let all = |q, scope| search(&idx, &Find { q, kind: Kind::All, scope }, 10);
+        let h = all("main", None);
+        assert_eq!(h.len(), 1);
+        assert_eq!(h[0].path, "D:\\04_Projects\\tessel\\src\\main.rs");
+        assert!(!h[0].dir);
+        assert!(search(&idx, &dirs("main"), 10).is_empty(), "the launcher sees folders only");
+        let h = all("src", None);
+        assert!(h[0].dir && h[0].path.ends_with("tessel\\src"), "folders first: {h:?}");
+        assert!(h.iter().any(|x| x.path.ends_with("srcfile.js")));
+        assert_eq!(all("readme", Some("d:\\04_projects\\tessel")).len(), 1);
+        assert!(all("readme", Some("d:\\04_projects\\tessel\\src")).is_empty(), "outside the scope");
+        assert!(all("src", Some("d:\\04_projects\\tes")).is_empty(), "a scope is a folder, not a prefix");
+        assert!(all("r", None).is_empty(), "one letter over the whole index: nothing");
+        assert_eq!(all("m", Some("d:\\04_projects\\tessel\\src")).len(), 1, "one letter inside a folder is fine");
     }
 
     #[test]
     fn paths_and_ranking() {
-        let idx = Index { vols: vec![vol()], status: String::new(), exclude: vec![] };
-        let h = search(&idx, "src", 10);
+        let idx = idx(vol());
+        let h = search(&idx, &dirs("src"), 10);
         assert_eq!(h[0].path, "D:\\04_Projects\\tessel\\src");
         assert_eq!(h.len(), 2);
-        let h = search(&idx, "tessel src", 10);
+        let h = search(&idx, &dirs("tessel src"), 10);
         assert!(h.iter().all(|x| x.path.contains("tessel")));
-        let h = search(&idx, "ЕУЫЫУД", 10); // "tessel" typed in the Cyrillic keyboard layout
+        let h = search(&idx, &dirs("ЕУЫЫУД"), 10); // "tessel" typed in the Cyrillic keyboard layout
         assert_eq!(h[0].path, "D:\\04_Projects\\tessel");
     }
 
     #[test]
     fn exclusions() {
-        let mut idx = Index { vols: vec![vol()], status: String::new(), exclude: vec!["node_modules".into()] };
-        let h = search(&idx, "src", 10);
+        let mut idx = Index { exclude: vec!["node_modules".into()], ..idx(vol()) };
+        let h = search(&idx, &dirs("src"), 10);
         assert_eq!(h.len(), 1);
         assert_eq!(h[0].path, "D:\\04_Projects\\tessel\\src");
         idx.exclude = vec!["d:\\04_projects\\tessel".into()];
-        assert!(search(&idx, "src", 10).is_empty());
-        assert_eq!(search(&idx, "04_projects", 10).len(), 1);
+        assert!(search(&idx, &dirs("src"), 10).is_empty());
+        assert_eq!(search(&idx, &dirs("04_projects"), 10).len(), 1);
     }
 
     #[test]
@@ -676,30 +891,32 @@ mod tests {
         let mut v = vol();
         v.journal = Some(77);
         v.next_usn = 123_456;
-        v.upsert(12, 11, "джерело", HIDDEN);
+        v.upsert(12, 11, "джерело", HIDDEN | DIR);
         v.remove(21);
         v.compact();
-        let c = decode(&v.encode(42)).expect("decode");
-        assert_eq!((c.serial, c.journal, c.next_usn, c.ents.len()), (42, 77, 123_456, 4));
-        let w = Vol { drive: 'D', h: HANDLE::default(), journal: Some(c.journal), next_usn: c.next_usn, ents: c.ents, extra: HashMap::new(), names: c.names };
-        let idx = Index { vols: vec![w], status: String::new(), exclude: vec![] };
-        assert_eq!(search(&idx, "джерело", 10)[0].path, "D:\\04_Projects\\tessel\\джерело");
-        assert!(search(&idx, "src", 10).is_empty());
+        assert!(decode(&v.encode(42), false).is_none(), "a cache with files is not a folders-only one");
+        let c = decode(&v.encode(42), true).expect("decode");
+        assert_eq!((c.serial, c.journal, c.next_usn, c.ents.len()), (42, 77, 123_456, 7));
+        let w = Vol { drive: 'D', files: true, h: HANDLE::default(), journal: Some(c.journal), next_usn: c.next_usn, ents: c.ents, extra: HashMap::new(), names: c.names };
+        let idx = idx(w);
+        assert_eq!(search(&idx, &dirs("джерело"), 10)[0].path, "D:\\04_Projects\\tessel\\джерело");
+        assert_eq!(search(&idx, &Find { q: "main.rs", kind: Kind::All, scope: None }, 10)[0].path, "D:\\04_Projects\\tessel\\джерело\\main.rs");
+        assert!(search(&idx, &dirs("src"), 10).is_empty());
         // a corrupted file is rejected
         let mut b = v.encode(42);
         b.truncate(b.len() - 1);
-        assert!(decode(&b).is_none());
+        assert!(decode(&b, true).is_none());
     }
 
     #[test]
     fn journal_updates() {
         let mut v = vol();
-        v.upsert(12, 11, "source", 0); // rename
+        v.upsert(12, 11, "source", DIR); // rename
         v.remove(20);
-        v.upsert(30, 11, "docs", 0);
-        let idx = Index { vols: vec![v], status: String::new(), exclude: vec![] };
-        assert!(search(&idx, "src", 10).is_empty()); // node_modules deleted → its src is orphaned and not shown
-        assert_eq!(search(&idx, "source", 10)[0].path, "D:\\04_Projects\\tessel\\source");
-        assert_eq!(search(&idx, "docs", 10)[0].path, "D:\\04_Projects\\tessel\\docs");
+        v.upsert(40, 11, "docs", DIR);
+        let idx = idx(v);
+        assert!(search(&idx, &dirs("src"), 10).is_empty()); // node_modules deleted → its src is orphaned and not shown
+        assert_eq!(search(&idx, &dirs("source"), 10)[0].path, "D:\\04_Projects\\tessel\\source");
+        assert_eq!(search(&idx, &dirs("docs"), 10)[0].path, "D:\\04_Projects\\tessel\\docs");
     }
 }

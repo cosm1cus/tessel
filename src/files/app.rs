@@ -26,6 +26,7 @@ use windows::core::{GUID, PCWSTR, w};
 
 use super::FilesCfg;
 use super::archive;
+use super::find;
 use super::entry::{self, Entry, Sort};
 use super::keys::{Action, Key, Keymap, Press};
 use super::model::{Confirm, Input, Mode, Model, Peek};
@@ -805,6 +806,11 @@ impl App {
                         self.thumbs.retain(|k, _| k.parent() != Some(t.as_path()));
                         self.m.reload(t);
                     }
+                    // search results show files of many folders: run the search again
+                    let finds: Vec<PathBuf> = self.m.tabs.iter().map(|t| t.cwd.clone()).filter(|p| find::is_find(p)).collect();
+                    for p in finds {
+                        self.m.reload(&p);
+                    }
                     if r.moved_cut {
                         ops::clear_clipboard_files();
                         self.m.yank_done();
@@ -1123,8 +1129,20 @@ fn draw_list(c: &mut Canvas, lk: &Look, r: RectF, list: &[&Entry], dir: &Path, c
         if e.hidden {
             color = color.alpha(lk.hidden_alpha);
         }
-        let name = if e.link { format!("{}  ⤷", e.name) } else { e.name.clone() };
-        c.text(&name, &lk.f_list, RectF::new(x, rr.y, (right - x).max(0.0), rr.h), Paint::Solid(color), Align::Left);
+        if find::is_find(dir) {
+            // a search result: its name, then the folder it is in
+            let (name, folder) = find::split_name(&e.name);
+            let nw = (c.g.measure(&name, &lk.f_list).0 + 2.0 * s).min((right - x).max(0.0));
+            c.text(&name, &lk.f_list, RectF::new(x, rr.y, nw, rr.h), Paint::Solid(color), Align::Left);
+            let fx = x + nw + 10.0 * s;
+            if right > fx {
+                let fc = if is_cur && active { lk.dim } else { lk.faint };
+                c.text(&folder, &lk.f_info, RectF::new(fx, rr.y, right - fx, rr.h), Paint::Solid(fc), Align::Left);
+            }
+        } else {
+            let name = if e.link { format!("{}  ⤷", e.name) } else { e.name.clone() };
+            c.text(&name, &lk.f_list, RectF::new(x, rr.y, (right - x).max(0.0), rr.h), Paint::Solid(color), Align::Left);
+        }
         hits.push((
             rr,
             match col {
@@ -1152,7 +1170,7 @@ fn draw_file(c: &mut Canvas, lk: &Look, r: RectF, path: &Path, e: &Entry, peek: 
     }
     let tx = ir.right() + 10.0 * s;
     let tw = (r.right() - tx - 4.0 * s).max(0.0);
-    c.text(&e.name, &lk.f_list, RectF::new(tx, ir.y - 2.0 * s, tw, 20.0 * s), Paint::Solid(lk.text), Align::Left);
+    c.text(&entry::name_of(Path::new(&e.name)), &lk.f_list, RectF::new(tx, ir.y - 2.0 * s, tw, 20.0 * s), Paint::Solid(lk.text), Align::Left);
     let kind = icons.type_name(e);
     let meta = [kind, entry::human_size(e.size), entry::format_time(e.modified)].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join("  ·  ");
     c.text(&meta, &lk.f_info, RectF::new(tx, ir.y + 17.0 * s, tw, 17.0 * s), Paint::Solid(lk.dim), Align::Left);
@@ -1200,6 +1218,9 @@ fn draw_file(c: &mut Canvas, lk: &Look, r: RectF, path: &Path, e: &Entry, peek: 
 fn path_parts(cwd: &Path, home: Option<&Path>) -> (String, String) {
     if cwd.as_os_str().is_empty() {
         return (String::new(), "This PC".into());
+    }
+    if let Some(l) = find::label(cwd) {
+        return ("search ".into(), l);
     }
     let full = cwd.display().to_string();
     let shown = match home.map(|h| h.display().to_string()) {
@@ -1462,6 +1483,68 @@ fn places() -> HashMap<String, PathBuf> {
     m
 }
 
+/// What the command line asks for.
+#[derive(Debug, PartialEq)]
+enum Launch {
+    /// A folder or a file (None: `[files] start`, then home).
+    Open(Option<String>),
+    ThisPc,
+    /// `--find [query]`: the search prompt, or the results of the query on all drives.
+    Find(String),
+    /// What only Explorer shows (Control Panel, Recycle Bin, libraries…): handed to explorer.exe.
+    Explorer,
+}
+
+const THIS_PC: &str = "::{20d04fe0-3aea-1069-a2d8-08002b30309d}";
+
+/// The command line, also as Windows passes it to a file manager: Explorer's switches
+/// (`/select,<path>`, `/e,`, `/n`, `/root,<path>`), `::{CLSID}` and `shell:` places.
+fn parse_args(args: &[String], places: &HashMap<String, PathBuf>) -> Launch {
+    if args.first().is_some_and(|a| a == "--find") {
+        return Launch::Find(args[1..].join(" ").trim().to_string());
+    }
+    let mut path: Option<String> = None;
+    for a in args {
+        let mut rest = a.trim();
+        // "/e,/root,C:\x" or "/select," then the path in the next argument
+        while let Some(r) = rest.strip_prefix('/') {
+            rest = r.split_once(',').map(|(_, t)| t.trim()).unwrap_or("");
+        }
+        let rest = rest.trim_matches('"');
+        if !rest.is_empty() {
+            path = Some(rest.to_string());
+        }
+    }
+    let Some(p) = path else { return Launch::Open(None) };
+    let low = p.to_lowercase();
+    if low.starts_with(THIS_PC) || low == "shell:mycomputerfolder" {
+        return Launch::ThisPc;
+    }
+    if let Some(name) = low.strip_prefix("shell:") {
+        let key = match name.trim_end_matches('\\') {
+            "downloads" => "downloads",
+            "desktop" => "desktop",
+            "personal" | "documents" | "my documents" => "documents",
+            "my pictures" | "pictures" => "pictures",
+            "profile" | "userprofile" => "home",
+            _ => "",
+        };
+        return match places.get(key) {
+            Some(d) => Launch::Open(Some(d.display().to_string())),
+            None => Launch::Explorer,
+        };
+    }
+    if low.starts_with("::") {
+        return Launch::Explorer;
+    }
+    Launch::Open(Some(p))
+}
+
+/// Our arguments again, for explorer.exe (they are `::{CLSID}` and `shell:` names, so simple quoting does).
+fn raw_args(args: &[String]) -> String {
+    args.iter().map(|a| if a.contains(' ') { format!("\"{a}\"") } else { a.clone() }).collect::<Vec<_>>().join(" ")
+}
+
 /// Folder to open and the entry to put the cursor on: the command-line argument (a folder or a file),
 /// then `[files] start`, then home.
 fn start_path(arg: Option<&str>, cfg: &FilesCfg, home: &Path) -> (PathBuf, Option<String>, Option<String>) {
@@ -1535,8 +1618,13 @@ fn save_marks(marks: &BTreeMap<char, PathBuf>, cfg: &FilesCfg) {
 fn create_window() -> Option<HWND> {
     unsafe {
         let hinst = windows::Win32::System::LibraryLoader::GetModuleHandleW(PCWSTR::null()).ok()?;
-        let big = shfileinfo("folder", true, SHGFI_ICON | SHGFI_LARGEICON).map(|f| f.hIcon).unwrap_or_default();
-        let small = shfileinfo("folder", true, SHGFI_ICON | SHGFI_SMALLICON).map(|f| f.hIcon).unwrap_or_default();
+        // the exe's own icon (build.rs), else the shell's folder icon
+        let own = |cx: i32| {
+            LoadImageW(Some(hinst.into()), PCWSTR(1 as _), IMAGE_ICON, cx, cx, LR_DEFAULTCOLOR).ok().map(|h| HICON(h.0))
+        };
+        let (cx, sx) = (GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CXSMICON));
+        let big = own(cx).or_else(|| shfileinfo("folder", true, SHGFI_ICON | SHGFI_LARGEICON).map(|f| f.hIcon)).unwrap_or_default();
+        let small = own(sx).or_else(|| shfileinfo("folder", true, SHGFI_ICON | SHGFI_SMALLICON).map(|f| f.hIcon)).unwrap_or_default();
         let wc = WNDCLASSEXW {
             cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
             style: CS_DBLCLKS | CS_HREDRAW | CS_VREDRAW,
@@ -1595,8 +1683,20 @@ pub fn run() -> i32 {
     let fcfg = cfg.file_manager.clone();
     let places = places();
     let home = places.get("home").cloned().unwrap_or_default();
-    let arg = std::env::args().nth(1);
-    let (start, select, start_err) = start_path(arg.as_deref(), &fcfg, &home);
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let launch = parse_args(&args, &places);
+    if launch == Launch::Explorer {
+        use std::os::windows::process::CommandExt;
+        let raw = raw_args(&args);
+        crate::log::info(format!("tessel-files: handing \"{raw}\" to Explorer"));
+        let _ = std::process::Command::new("explorer.exe").raw_arg(&raw).spawn();
+        return 0;
+    }
+    let (start, select, start_err) = match &launch {
+        Launch::ThisPc => (PathBuf::new(), None, None),
+        Launch::Open(arg) => start_path(arg.as_deref(), &fcfg, &home),
+        _ => start_path(None, &fcfg, &home),
+    };
     let (keymap, kw) = Keymap::build(&fcfg.keys);
     warns.extend(kw);
     let mut m = Model::new(start, select, keymap);
@@ -1605,6 +1705,13 @@ pub fn run() -> i32 {
     m.sort = Sort { by: fcfg.sort, reverse: fcfg.sort_reverse };
     m.preview = fcfg.preview;
     m.marks = load_marks(&fcfg, &m);
+    if let Launch::Find(q) = &launch {
+        if q.is_empty() {
+            m.act(Action::FindAll);
+        } else {
+            m.find_files(q, None);
+        }
+    }
     for w in &warns {
         crate::log::warn(format!("tessel-files: {w}"));
     }
@@ -1700,6 +1807,26 @@ mod tests {
         assert_eq!(k(VK_F5, false).as_deref(), Some("<F5>"));
         assert_eq!(k(VK_SHIFT, true), None);
         assert_eq!(press_from_vk(VK_D.0, true, false, false).map(|p| super::super::keys::token(&p)).as_deref(), Some("<C-d>"));
+    }
+
+    #[test]
+    fn launch_args() {
+        let places: HashMap<String, PathBuf> = [("downloads".to_string(), PathBuf::from("C:\\Users\\me\\Downloads"))].into();
+        let p = |a: &[&str]| parse_args(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>(), &places);
+        assert_eq!(p(&[]), Launch::Open(None));
+        assert_eq!(p(&["D:\\x y"]), Launch::Open(Some("D:\\x y".into())));
+        // "C:\" quoted by the shell verb arrives as C:" (the backslash escapes the quote)
+        assert_eq!(p(&["C:\""]), Launch::Open(Some("C:".into())));
+        assert_eq!(p(&["/select,D:\\a\\b.txt"]), Launch::Open(Some("D:\\a\\b.txt".into())));
+        assert_eq!(p(&["/select,", "D:\\a b\\c.txt"]), Launch::Open(Some("D:\\a b\\c.txt".into())));
+        assert_eq!(p(&["/e,/root,D:\\x"]), Launch::Open(Some("D:\\x".into())));
+        assert_eq!(p(&["/n"]), Launch::Open(None));
+        assert_eq!(p(&["::{20D04FE0-3AEA-1069-A2D8-08002B30309D}"]), Launch::ThisPc);
+        assert_eq!(p(&["shell:Downloads"]), Launch::Open(Some("C:\\Users\\me\\Downloads".into())));
+        assert_eq!(p(&["shell:RecycleBinFolder"]), Launch::Explorer);
+        assert_eq!(p(&["::{645FF040-5081-101B-9F08-00AA002F954E}"]), Launch::Explorer);
+        assert_eq!(p(&["--find"]), Launch::Find(String::new()));
+        assert_eq!(p(&["--find", "big", "report"]), Launch::Find("big report".into()));
     }
 
     #[test]

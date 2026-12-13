@@ -294,7 +294,7 @@ fn launcher_window() -> Option<isize> {
     win::top_level_windows().into_iter().find(|h| win::class(*h) == "TesselLauncher" && win::visible(*h))
 }
 
-/// Close the launcher if it was left open (so Alt+Space opens it instead of hiding it).
+/// Close the launcher if it was left open (so Ctrl+Space opens it instead of hiding it).
 fn launcher_closed() {
     if launcher_window().is_some() {
         tap_vk(0x1B);
@@ -542,6 +542,7 @@ fn main() {
     }
 
     let mut child = std::process::Command::new(&exe)
+        .arg("--no-elevate")
         .env("TESSEL_CONFIG", root.join("config").join("default.toml"))
         .env("TESSEL_STATE_DUMP", &dump)
         .spawn()
@@ -858,6 +859,7 @@ fn shell_test(root: &Path, exe: &Path) {
     };
     let before: Vec<Rect> = t.mons.iter().map(|m| m.work).collect();
     let mut child = std::process::Command::new(exe)
+        .arg("--no-elevate")
         .env("TESSEL_CONFIG", root.join("config").join("default.toml"))
         .env("TESSEL_STATE_DUMP", out.join("state.json"))
         .spawn()
@@ -943,7 +945,7 @@ fn shell_test(root: &Path, exe: &Path) {
     // ---- launcher ----
     win::focus(a);
     std::thread::sleep(Duration::from_millis(400));
-    chord(&[LALT], ' ');
+    chord(&[LCTRL], ' ');
     std::thread::sleep(Duration::from_millis(900));
     let lw = launcher_window();
     // strip on the right of launcher rows where nothing is drawn: must be opaque
@@ -960,10 +962,10 @@ fn shell_test(root: &Path, exe: &Path) {
         t.check(sb < 8.0 || sf < sb * 0.15, &format!("launcher is opaque (background σ {sb:.1} → {sf:.1})"));
         win::focus(a);
         std::thread::sleep(Duration::from_millis(300));
-        chord(&[LALT], ' ');
+        chord(&[LCTRL], ' ');
         std::thread::sleep(Duration::from_millis(900));
     }
-    t.check(lw.is_some(), "Alt+Space opens the launcher");
+    t.check(lw.is_some(), "Ctrl+Space opens the launcher");
     t.check(lw.is_some() && win::foreground() == lw.unwrap(), "launcher got input focus");
     std::thread::sleep(Duration::from_millis(1500)); // app catalog
     type_text("note");
@@ -980,7 +982,7 @@ fn shell_test(root: &Path, exe: &Path) {
     t.check(launcher_window().is_none(), "Esc closes the launcher");
     t.check(win::foreground() == a, "focus returned to A");
 
-    chord(&[LALT], ' ');
+    chord(&[LCTRL], ' ');
     std::thread::sleep(Duration::from_millis(800));
     // Ctrl+A + typing replaces the whole query
     type_text("1+1");
@@ -995,7 +997,7 @@ fn shell_test(root: &Path, exe: &Path) {
     t.check(clip == "42.5", &format!("Ctrl+A replaced the query; result in the clipboard (`{clip}`)"));
 
     // line editing: Home + insert, Ctrl+Shift+← + Ctrl+C, Ctrl+A + Ctrl+X
-    chord(&[LALT], ' ');
+    chord(&[LCTRL], ' ');
     std::thread::sleep(Duration::from_millis(800));
     type_text("7*8");
     tap_vk(0x24); // Home
@@ -1005,7 +1007,7 @@ fn shell_test(root: &Path, exe: &Path) {
     std::thread::sleep(Duration::from_millis(500));
     let clip = clipboard_text();
     t.check(clip == "136", &format!("Home + `1` before `7*8` → 17*8 = 136 (`{clip}`)"));
-    chord(&[LALT], ' ');
+    chord(&[LCTRL], ' ');
     std::thread::sleep(Duration::from_millis(800));
     type_text("abc def");
     chord_vk(&[LCTRL, LSHIFT], 0x25); // Ctrl+Shift+← — select a word
@@ -1026,12 +1028,12 @@ fn shell_test(root: &Path, exe: &Path) {
     let res = clipboard_text();
     t.check(clip == "abc def" && res == "6", &format!("Ctrl+A, Ctrl+X cut the whole query (`{clip}`), then `2*3` → `{res}`"));
 
-    chord(&[LALT], ' ');
+    chord(&[LCTRL], ' ');
     std::thread::sleep(Duration::from_millis(800));
     shot(&mut t, "launcher_empty.png", "Launcher with no query (history)");
-    chord(&[LALT], ' ');
+    chord(&[LCTRL], ' ');
     std::thread::sleep(Duration::from_millis(500));
-    t.check(launcher_window().is_none(), "a second Alt+Space hides the launcher");
+    t.check(launcher_window().is_none(), "a second Ctrl+Space hides the launcher");
 
     // ---- launcher tabs: folders and Start ----
     let lshot = |t: &mut T, name: &str, caption: &str| {
@@ -1040,7 +1042,7 @@ fn shell_test(root: &Path, exe: &Path) {
             let _ = writeln!(t.report, "\n{caption}:\n\n![]({name})");
         }
     };
-    chord(&[LALT], ' ');
+    chord(&[LCTRL], ' ');
     std::thread::sleep(Duration::from_millis(700));
     chord(&[LCTRL], '\t');
     std::thread::sleep(Duration::from_millis(500));
@@ -1066,7 +1068,7 @@ fn shell_test(root: &Path, exe: &Path) {
             }
             // not ready yet — reopen and retry
             launcher_closed();
-            chord(&[LALT], ' ');
+            chord(&[LCTRL], ' ');
             std::thread::sleep(Duration::from_millis(600));
             chord(&[LCTRL], '\t');
             std::thread::sleep(Duration::from_millis(300));
@@ -1079,7 +1081,7 @@ fn shell_test(root: &Path, exe: &Path) {
         }
         // several words: `tessel src`
         launcher_closed();
-        chord(&[LALT], ' ');
+        chord(&[LCTRL], ' ');
         std::thread::sleep(Duration::from_millis(600));
         type_text("/tessel src");
         std::thread::sleep(Duration::from_millis(1200));
@@ -1097,7 +1099,7 @@ fn shell_test(root: &Path, exe: &Path) {
         t.check(launcher_window().is_some(), "folders without admin rights: launcher is open and shows the reason");
     }
     launcher_closed();
-    chord(&[LALT], ' ');
+    chord(&[LCTRL], ' ');
     std::thread::sleep(Duration::from_millis(600));
     chord(&[LCTRL, LSHIFT], '\t'); // backwards around the cycle — straight to Start
     std::thread::sleep(Duration::from_millis(3500)); // the first Export-StartLayout takes ~2 s
@@ -1733,6 +1735,7 @@ fn custom_test(root: &Path, exe: &Path) {
     };
 
     let mut child = std::process::Command::new(exe)
+        .arg("--no-elevate")
         .env("TESSEL_CONFIG", &fx.cfg)
         .env("TESSEL_STATE_DUMP", &dump)
         .spawn()
@@ -2208,12 +2211,12 @@ fn custom_test(root: &Path, exe: &Path) {
     std::thread::sleep(Duration::from_millis(400));
     let open_launcher = || {
         launcher_closed();
-        chord(&[LALT], ' ');
+        chord(&[LCTRL], ' ');
         let ok = poll(2000, || launcher_window().is_some());
         std::thread::sleep(Duration::from_millis(500));
         ok
     };
-    t.check(open_launcher(), "Alt+Space opens the launcher");
+    t.check(open_launcher(), "Ctrl+Space opens the launcher");
     std::thread::sleep(Duration::from_millis(1000)); // app catalog
     type_text("tesselzapys");
     std::thread::sleep(Duration::from_millis(700));
@@ -2485,7 +2488,7 @@ fn look_test(root: &Path, exe: &Path, theme: &str) {
         mons: monitors::enumerate(),
         names: HashMap::new(),
     };
-    let mut child = std::process::Command::new(exe).env("TESSEL_CONFIG", &cfg).spawn().expect("tessel.exe");
+    let mut child = std::process::Command::new(exe).arg("--no-elevate").env("TESSEL_CONFIG", &cfg).spawn().expect("tessel.exe");
     let up = poll(8000, || find_tessel_events().is_some()) && poll(8000, || !bar_windows().is_empty());
     t.check(up, "tessel started, bar is present");
     let a = spawn_victim_titled(0, "TESSEL-E2E A");
@@ -2500,7 +2503,7 @@ fn look_test(root: &Path, exe: &Path, theme: &str) {
         t.shot_rect(&format!("bar_m{}.png", i + 1), Rect::new(m.rect.x, m.rect.y, m.rect.w, bh), "Bar on another monitor");
     }
     launcher_closed();
-    chord(&[LALT], ' ');
+    chord(&[LCTRL], ' ');
     poll(2000, || launcher_window().is_some());
     std::thread::sleep(Duration::from_millis(1500));
     type_text("no");
@@ -2811,6 +2814,35 @@ fn files_test(root: &Path, exe: &Path) {
     vim("u");
     t.check(poll(5000, || tree.join("docs").join("guide.md").is_file() && tree.join("docs").join("notes.txt").is_file()), "u renames them back");
     vim("h");
+
+    t.section("File search");
+    // F searches this folder: the core's index when it runs, otherwise a walk of the folder
+    vim("F");
+    std::thread::sleep(Duration::from_millis(300));
+    type_text("guide");
+    tap_vk(0x0D);
+    t.check(
+        poll(15000, || win::title(h).starts_with("\"guide\" in")),
+        &format!("F + query lists the results as a folder ({})", win::title(h)),
+    );
+    std::thread::sleep(Duration::from_millis(1500));
+    shot(&mut t, "find.png", "F guide: the results, each with its folder dimmed");
+    vim("gg");
+    vim("cc");
+    std::thread::sleep(Duration::from_millis(300));
+    let found = clipboard_text();
+    t.check(found.ends_with("guide.md") && std::path::Path::new(&found).is_file(), &format!("a result is the real file ({found})"));
+    vim("gf");
+    std::thread::sleep(Duration::from_millis(600));
+    vim("cf");
+    std::thread::sleep(Duration::from_millis(300));
+    t.check(clipboard_text() == "guide.md" && !win::title(h).starts_with('"'), &format!("gf goes to its folder, the cursor on it ({})", win::title(h)));
+    vim("H");
+    std::thread::sleep(Duration::from_millis(600));
+    t.check(win::title(h).starts_with("\"guide\" in"), "H comes back to the results");
+    vim("h");
+    std::thread::sleep(Duration::from_millis(600));
+    t.check(win::title(h).starts_with("tree"), &format!("h goes to the searched folder ({})", win::title(h)));
 
     t.section("Create, rename");
     vim("a");

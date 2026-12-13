@@ -6,6 +6,7 @@ pub mod cloak;
 pub mod config;
 pub mod ctl;
 pub mod decor;
+pub mod elevate;
 pub mod events;
 pub mod files;
 pub mod folders;

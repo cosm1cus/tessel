@@ -7,6 +7,25 @@ Two processes:
 
 Architecture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
+## Installing (autostart with admin rights)
+
+```powershell
+cargo build --release
+.\tools\install.ps1             # one UAC prompt
+```
+
+`install.ps1` copies the programs to `C:\Program Files\Tessel`, adds Start menu shortcuts and registers
+the scheduled task **Tessel** that starts it at logon **with admin rights and no UAC prompt** (normal
+priority, no time limit). Afterwards:
+
+- `update.cmd`: build and install the new version, restart Tessel (cargo can build while it runs, since
+  the running copy lives in Program Files);
+- `.\tools\install.ps1 -Uninstall`: remove the task, the shortcuts and the folder (the config stays);
+- `.\tools\set-default-files.ps1` (`-Undo`): open folders and Win+E in tessel-files instead of Explorer.
+
+`tessel.exe` started without admin rights restarts itself with them: through the task when it is the
+installed copy (no prompt), otherwise through a UAC prompt. `--no-elevate` (as in `run.cmd`) keeps it as it is.
+
 ## Starting and stopping
 
 | File | What it does |
@@ -14,6 +33,7 @@ Architecture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 | `list.cmd` | **Changes nothing.** Shows the monitors and which windows Tessel would manage |
 | `run.cmd` | Start without admin rights: hotkeys do not work over Task Manager and other elevated windows |
 | `run-admin.cmd` | Start with admin rights (a UAC prompt appears) |
+| `update.cmd` | Build and install into Program Files, restart (see above) |
 | `stop.cmd` or **Alt+Shift+E** | Clean shutdown: all windows and the taskbar come back |
 | `restart.cmd` | After code changes: stop, build (`cargo build --release`) and start with admin rights |
 | `zz-restore.cmd` | **Emergency:** kill Tessel and show everything it has hidden |
@@ -46,11 +66,12 @@ The core (rules, keys, window decoration, OSD) reloads on Alt+Shift+R. To valida
 | Alt + F | fullscreen on the monitor / back |
 | Alt + Shift + Space | floating / tiled |
 | Alt + Q | close the window |
-| Alt + Space | launcher (press again to hide) |
+| Ctrl + Space | launcher (press again to hide) |
 | Alt + S | show / hide the scratchpad (windows on top of everything, centred on the monitor) |
 | Alt + Shift + S | send the window to the scratchpad; inside the scratchpad, bring it back to the current workspace |
 | Alt + Shift + Enter | Windows Terminal |
 | Alt + E | file manager `tessel-files` |
+| Alt + Shift + F | file search on all drives (`tessel-files --find`) |
 | Alt + M | workspace layout: dwindle ↔ master (Alt+Ctrl+M / Alt+Ctrl+Shift+M: more / fewer master windows) |
 | Alt + R | resize mode: H/J/K/L without Alt (Shift moves), Esc or Enter exits |
 | Alt + Shift + R | reload config |
@@ -103,7 +124,7 @@ separator, the remaining open apps grouped by program.
 - Under the icon: a bar means focused, dots show how many windows (dim ones are on hidden workspaces).
 - `autohide = true`: the dock hides and slides out when the mouse is near the bottom edge (no space is reserved).
 
-## Launcher (Alt+Space)
+## Launcher (Ctrl+Space)
 
 Three tabs: **Apps / Folders / Start**. Switch with Ctrl+Tab (back with Ctrl+Shift+Tab) or a click.
 The launcher always opens on "Apps".
@@ -143,7 +164,8 @@ vim keys (`hjkl`, `gg`/`G`, `/` search, `f` filter, visual mode), tabs, **a clip
 (`y` / `x` / `p` here, Ctrl+V there and back), copying with the usual Windows progress window, the Recycle Bin
 and `u` to undo (including restoring from the Recycle Bin), **archives as folders** (zip / 7z / rar / tar…,
 `E` unpacks, `Z` packs; 7-Zip if installed, else Windows' tar), picture previews, bulk rename in your editor,
-its own theme-drawn title bar, bookmarks and a command line.
+its own theme-drawn title bar, bookmarks and a command line, and **file search on all drives** (`S`,
+`F` in the current folder, **Alt+Shift+F** from anywhere; the core's NTFS index, milliseconds).
 `?` inside lists every key. It is a normal window, so it is tiled like any app. Reference:
 [files.md](docs/customization/files.md).
 

@@ -90,6 +90,23 @@ fn main() {
         return;
     }
 
+    // Already running? (the mutex of an elevated core is not visible from here; its pipe is)
+    if tessel::ipc::Conn::connect().is_some() {
+        log::warn("tessel is already running, exiting");
+        return;
+    }
+    // Admin rights: the hook must see elevated windows, the drive index must read the MFT.
+    // Test runs (TESSEL_CONFIG) and --no-elevate stay as they are.
+    if !win::self_elevated() && !args.iter().any(|a| a == "--no-elevate") && std::env::var_os("TESSEL_CONFIG").is_none() {
+        match tessel::elevate::relaunch(&args) {
+            Ok(how) => {
+                log::info(format!("starting again with admin rights {how}"));
+                return;
+            }
+            Err(e) => log::warn(format!("no admin rights ({e}): going on without them")),
+        }
+    }
+
     // Single instance.
     unsafe {
         let _m = CreateMutexW(None, true, w!("Local\\tessel-core"));
@@ -155,6 +172,7 @@ fn main() {
     tessel::folders::start();
     tessel::ipc::start_server(|r| match r {
         tessel::ipc::Request::FindFolders { id, query } => tessel::folders::query(id, query),
+        tessel::ipc::Request::FindFiles { id, query, scope, limit, client } => tessel::folders::query_files(client, id, query, scope, limit),
         r => msg::send(Msg::Ipc(r)),
     });
     if wm.cfg.general.shell {

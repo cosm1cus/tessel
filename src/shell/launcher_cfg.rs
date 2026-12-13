@@ -278,13 +278,21 @@ impl TabCfg {
 }
 
 /// Folder index (read by the core).
-#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct FoldersCfg {
     /// Don't show: folder names ("node_modules", "*.tmp") or paths ("D:\\Games").
     pub exclude: Vec<String>,
     /// Only these drives ("C", "D"); empty — all NTFS drives.
     pub drives: Vec<String>,
+    /// Index files too, not only folders (file search in tessel-files): about 40 bytes of memory per file.
+    pub files: bool,
+}
+
+impl Default for FoldersCfg {
+    fn default() -> Self {
+        FoldersCfg { exclude: vec![], drives: vec![], files: true }
+    }
 }
 
 impl FoldersCfg {
@@ -850,7 +858,7 @@ mod tests {
         assert!(glob_any("", "anything"));
         assert!(glob_any("*.ps1; *.cmd", "x.cmd"));
         assert!(!glob_any("*.ps1;*.cmd", "x.bat"));
-        let f = FoldersCfg { exclude: vec!["node_modules".into(), "D:\\Games\\".into(), "*.tmp".into()], drives: vec![] };
+        let f = FoldersCfg { exclude: vec!["node_modules".into(), "D:\\Games\\".into(), "*.tmp".into()], drives: vec![], files: true };
         let ex = f.exclude_lower();
         assert!(excluded("C:\\x\\node_modules\\y", &ex));
         assert!(excluded("D:\\Games", &ex));
