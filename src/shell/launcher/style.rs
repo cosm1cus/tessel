@@ -456,12 +456,9 @@ pub struct Chrome<'a> {
     pub footer_status: bool,
 }
 
-/// Panel, input line, tabs, footer hint. `panel_h` is the height of the list area (logical px).
-/// Returns the tab rectangles (for clicks).
-pub fn draw_chrome(c: &mut Canvas, lk: &Look, wf: f32, panel_h: f32, ch: &Chrome) -> Vec<RectF> {
+/// The launcher's panel: fill, border, corners and the theme's ornaments (also used by the cheatsheet).
+pub fn draw_panel(c: &mut Canvas, lk: &Look, panel: RectF) {
     let px = |v: f32| lk.px(v);
-    let body_y = lk.body_y();
-    let panel = RectF::new(0.0, 0.0, wf, px(body_y + panel_h + 6.0 + lk.foot));
     let border = (lk.border_w > 0.0).then_some((px(lk.border_w), lk.border));
     if lk.radius > 0.0 {
         let r = panel.inset(1.0, 1.0);
@@ -482,6 +479,15 @@ pub fn draw_chrome(c: &mut Canvas, lk: &Look, wf: f32, panel_h: f32, ch: &Chrome
     if let Some(f) = &lk.frame {
         ornament::frame(c, f, panel, lk.s);
     }
+}
+
+/// Panel, input line, tabs, footer hint. `panel_h` is the height of the list area (logical px).
+/// Returns the tab rectangles (for clicks).
+pub fn draw_chrome(c: &mut Canvas, lk: &Look, wf: f32, panel_h: f32, ch: &Chrome) -> Vec<RectF> {
+    let px = |v: f32| lk.px(v);
+    let body_y = lk.body_y();
+    let panel = RectF::new(0.0, 0.0, wf, px(body_y + panel_h + 6.0 + lk.foot));
+    draw_panel(c, lk, panel);
     // input line
     let (pw, _) = if ch.prompt.chars().count() > 1 { c.g.measure(ch.prompt, &lk.f_prompt) } else { (0.0, 0.0) };
     let pr = RectF::new(px(18.0), px(8.0), px(24.0).max(pw + px(4.0)), px(lk.head - 16.0));

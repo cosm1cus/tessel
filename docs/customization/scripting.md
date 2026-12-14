@@ -107,7 +107,7 @@ tessel-msg subscribe [event…]
 ```
 
 Prints events as JSON lines (one object per line) until you stop it (Ctrl+C) or the core
-exits. Without arguments: all events from section 2.1 except `state` and `launcher`.
+exits. Without arguments: all events from section 2.1 except `state`, `launcher` and `cheatsheet`.
 You can list the ones you need: `tessel-msg subscribe workspace focus`; `all` means everything, including
 the state after every change.
 
@@ -152,6 +152,7 @@ Every event is an object with a `"t"` (type) field:
 | `submap` | `{"t":"submap","name":"resize"}`, `{"t":"submap","name":null}` | entered a submap / left it |
 | `quit` | `{"t":"quit"}` | the core is shutting down |
 | `launcher` | `{"t":"launcher"}` | Ctrl+Space (only when explicitly requested) |
+| `cheatsheet` | `{"t":"cheatsheet"}` | Alt+/ (only when explicitly requested) |
 | `state` | `{"t":"state", …state…}` | the state changed (only when explicitly requested) |
 
 ### 2.2. Command reply

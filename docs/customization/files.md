@@ -9,6 +9,8 @@ the Tessel core too.
 - tabs with their own folder, history and selection;
 - **the clipboard is the system one**: `y` / `x` here and Ctrl+V in Explorer, Telegram, Teams, a browser
   or a chat window work, and files copied in Explorer paste here;
+- **drag and drop out**: drag a file (or the selection it belongs to) with the mouse into Explorer,
+  Telegram, a browser or a mail; the target decides whether it copies, moves or links;
 - copying and moving go through the Windows shell: the usual progress window, conflict questions, long paths;
 - deleting goes to the Recycle Bin; `u` / Ctrl+Z undoes the last operation (also restores from the Recycle Bin);
 - **archives are folders**: zip, 7z, rar, tar(.gz/.xz/.zst), iso, cab… open with `l`, previews work inside,
@@ -317,3 +319,7 @@ The taskbar, the desktop and the Start menu stay Explorer's.
   (Shell IDList Array, `CF_HDROP`, FileNameW…) plus "Preferred DropEffect" for cut; if the shell refuses,
   a plain `CF_HDROP` is written. The window
   follows clipboard changes: files copied in Explorer show up as copied here.
+- Drag and drop hands the same data object to `SHDoDragDrop`: the shell draws the drag image and the
+  target picks the effect (Shift moves, Ctrl copies, Alt links, the default is the target's own rule).
+  A drag starts once the mouse leaves the system drag rectangle (`DragDetect`), so a plain click still
+  just moves the cursor. Files inside an archive cannot be dragged out: `y`, then `p` extracts them.

@@ -5,6 +5,7 @@
 pub mod apps;
 pub mod bar;
 pub mod bar_cfg;
+pub mod cheatsheet;
 pub mod dmenu;
 pub mod dock;
 pub mod fuzzy;
@@ -135,6 +136,7 @@ pub struct App {
     mru: Vec<isize>,
     tray_cache: std::collections::HashMap<tray::Key, (u64, Option<windows::Win32::Graphics::Imaging::IWICBitmapSource>)>,
     launcher: Option<launcher::Launcher>,
+    cheatsheet: Option<cheatsheet::Cheatsheet>,
     connected: bool,
     quitting: bool,
 }
@@ -271,6 +273,11 @@ pub(crate) fn launcher_message(_h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> Opti
     .flatten()
 }
 
+/// Messages of the cheatsheet window.
+pub(crate) fn cheatsheet_message(_h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
+    with_app(|a| a.cheatsheet.as_mut().and_then(|c| c.on_message(m, wp, lp))).flatten()
+}
+
 unsafe extern "system" fn win_event(_: HWINEVENTHOOK, ev: u32, h: HWND, obj: i32, child: i32, _: u32, _: u32) {
     if obj != OBJID_WINDOW.0 || child != 0 {
         return;
@@ -305,6 +312,7 @@ impl App {
             mru: vec![],
             tray_cache: Default::default(),
             launcher: launcher::Launcher::new(),
+            cheatsheet: cheatsheet::Cheatsheet::new(),
             connected: false,
             quitting: false,
         };
@@ -450,6 +458,11 @@ impl App {
                 self.dock_dirty = true;
                 self.update_visibility();
                 self.render(false);
+            }
+            Inbox::Event(Event::Cheatsheet) => {
+                if let Some(c) = self.cheatsheet.as_mut() {
+                    c.toggle(&self.g, &self.cfg, &self.state);
+                }
             }
             Inbox::Event(Event::Launcher) => {
                 if let Some(l) = self.launcher.as_mut() {

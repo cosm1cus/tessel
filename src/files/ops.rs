@@ -86,12 +86,11 @@ pub fn set_clipboard_files(owner: HWND, paths: &[PathBuf], cut: bool) -> bool {
     raw_clipboard(owner, paths, cut)
 }
 
-fn shell_clipboard(paths: &[PathBuf], cut: bool) -> windows::core::Result<()> {
-    use windows::Win32::System::Ole::{OleFlushClipboard, OleInitialize, OleSetClipboard};
+/// The shell's own data object for these files: the same one Explorer hands out for
+/// Ctrl+C and drag and drop (Shell IDList Array, CF_HDROP, FileNameW…).
+fn shell_data_object(paths: &[PathBuf]) -> windows::core::Result<IDataObject> {
     use windows::Win32::UI::Shell::Common::ITEMIDLIST;
     unsafe {
-        // OLE clipboard needs OLE on this (window, STA) thread; a second call is harmless
-        let _ = OleInitialize(None);
         let mut pidls: Vec<*const ITEMIDLIST> = Vec::with_capacity(paths.len());
         for p in paths {
             let w = wide(&p.to_string_lossy());
@@ -108,7 +107,22 @@ fn shell_clipboard(paths: &[PathBuf], cut: bool) -> windows::core::Result<()> {
         for id in &pidls {
             ILFree(Some(*id));
         }
-        let obj: IDataObject = items?.BindToHandler(None, &BHID_DataObject)?;
+        items?.BindToHandler(None, &BHID_DataObject)
+    }
+}
+
+/// OLE (clipboard, drag and drop) on this thread; a second call is harmless.
+fn ole_init() {
+    unsafe {
+        let _ = windows::Win32::System::Ole::OleInitialize(None);
+    }
+}
+
+fn shell_clipboard(paths: &[PathBuf], cut: bool) -> windows::core::Result<()> {
+    use windows::Win32::System::Ole::{OleFlushClipboard, OleSetClipboard};
+    ole_init();
+    let obj = shell_data_object(paths)?;
+    unsafe {
         let effect = if cut { DROPEFFECT_MOVE } else { DROPEFFECT_COPY | DROPEFFECT_LINK };
         if let Some(mem) = global_bytes(&effect.to_le_bytes()) {
             let fmt = FORMATETC {
@@ -130,6 +144,34 @@ fn shell_clipboard(paths: &[PathBuf], cut: bool) -> windows::core::Result<()> {
         // render everything now: the clipboard keeps working after this window closes
         OleFlushClipboard()
     }
+}
+
+/// How a drag and drop ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Dropped {
+    /// Nothing was dropped (Esc, or released over nothing that takes files).
+    Nothing,
+    Copied,
+    /// The target moved the files away (e.g. Explorer on the same drive).
+    Moved,
+    Linked,
+}
+
+/// Drag files out of the window, the way Explorer does: the shell draws the drag image and
+/// lets the target (Explorer, Telegram, a browser, a mail app…) copy, move or link them.
+/// Blocks until the drop, running the modal drag loop on this (window) thread.
+pub fn drag_files(owner: HWND, paths: &[PathBuf]) -> windows::core::Result<Dropped> {
+    use windows::Win32::System::Ole::DROPEFFECT;
+    ole_init();
+    let obj = shell_data_object(paths)?;
+    let allowed = DROPEFFECT(DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK);
+    let done = unsafe { SHDoDragDrop(Some(owner), &obj, None, allowed)? };
+    Ok(match done.0 {
+        e if e & DROPEFFECT_MOVE != 0 => Dropped::Moved,
+        e if e & DROPEFFECT_COPY != 0 => Dropped::Copied,
+        e if e & DROPEFFECT_LINK != 0 => Dropped::Linked,
+        _ => Dropped::Nothing,
+    })
 }
 
 fn raw_clipboard(owner: HWND, paths: &[PathBuf], cut: bool) -> bool {

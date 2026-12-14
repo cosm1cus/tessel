@@ -2,6 +2,7 @@
 //! Architecture: docs/ARCHITECTURE.md. Rationale behind the decisions: probes/RESULTS.md.
 
 pub mod anim;
+pub mod cheatsheet;
 pub mod cloak;
 pub mod config;
 pub mod ctl;

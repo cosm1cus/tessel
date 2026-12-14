@@ -90,6 +90,8 @@ pub enum Event {
     State(State),
     /// Show / hide the launcher (Ctrl+Space).
     Launcher,
+    /// Show / hide the key cheatsheet (Alt+/).
+    Cheatsheet,
     /// The core is shutting down; the shell should exit too.
     Quit,
     // ---- hook events: only for clients that sent Request::Subscribe ----

@@ -1280,6 +1280,13 @@ impl Wm {
                 self.allow_shell_foreground();
                 ipc::broadcast(&ipc::Event::Launcher);
             }
+            Command::Cheatsheet => {
+                if ipc::clients() == 0 {
+                    log::warn("cheatsheet: the shell is not running");
+                }
+                self.allow_shell_foreground();
+                ipc::broadcast(&ipc::Event::Cheatsheet);
+            }
             Command::Reload => self.reload(),
             Command::Pause => {
                 let p = !hook::PAUSED.load(Ordering::SeqCst);

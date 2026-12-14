@@ -410,6 +410,8 @@ pub enum Command {
     Exec(String),
     /// Show / hide the launcher.
     Launcher,
+    /// Show / hide the key cheatsheet.
+    Cheatsheet,
     /// Show / hide the scratchpad (special workspace in Hyprland).
     Scratchpad,
     /// Move the focused window to the scratchpad.
@@ -503,6 +505,7 @@ pub fn parse_command(s: &str) -> Result<Command, String> {
         "close" => Command::Close,
         "exec" if !arg.is_empty() => Command::Exec(arg.to_string()),
         "launcher" => Command::Launcher,
+        "cheatsheet" => Command::Cheatsheet,
         "scratchpad" => Command::Scratchpad,
         "move-to-scratchpad" => Command::MoveToScratchpad,
         "reload" => Command::Reload,
@@ -635,6 +638,98 @@ pub fn key_by_name(name: &str) -> Option<Key> {
             }
         }
         _ => None,
+    }
+}
+
+/// The name of a key as the cheatsheet shows it: "H", "1", "Space", "F5", "/".
+pub fn key_label(k: Key) -> String {
+    const NAMED: [(&str, &str); 17] = [
+        ("space", "Space"),
+        ("enter", "Enter"),
+        ("tab", "Tab"),
+        ("esc", "Esc"),
+        ("backspace", "Backspace"),
+        ("left", "←"),
+        ("right", "→"),
+        ("up", "↑"),
+        ("down", "↓"),
+        ("home", "Home"),
+        ("end", "End"),
+        ("pageup", "PgUp"),
+        ("pagedown", "PgDn"),
+        ("delete", "Del"),
+        ("minus", "-"),
+        ("equal", "="),
+        ("f11", "F11"),
+    ];
+    for (name, label) in NAMED {
+        if key_by_name(name) == Some(k) {
+            return label.to_string();
+        }
+    }
+    for c in "abcdefghijklmnopqrstuvwxyz0123456789[];'`\\,./".chars() {
+        if key_by_name(&c.to_string()) == Some(k) {
+            return c.to_ascii_uppercase().to_string();
+        }
+    }
+    for n in 1..=12 {
+        if key_by_name(&format!("f{n}")) == Some(k) {
+            return format!("F{n}");
+        }
+    }
+    format!("scan {:#x}", k.scan)
+}
+
+/// "Alt + Shift + H" (modifiers in a fixed order, then the key).
+pub fn combo_label(m: Mods, k: Key) -> String {
+    let mut v: Vec<String> = [(m.win, "Win"), (m.ctrl, "Ctrl"), (m.alt, "Alt"), (m.shift, "Shift")]
+        .iter()
+        .filter(|(on, _)| *on)
+        .map(|(_, n)| n.to_string())
+        .collect();
+    v.push(key_label(k));
+    v.join(" + ")
+}
+
+impl Command {
+    /// What the command does, in a few words (the cheatsheet).
+    pub fn describe(&self) -> String {
+        let dir = |d: &Dir| format!("{d:?}").to_lowercase();
+        match self {
+            Command::Focus(d) => format!("focus {}", dir(d)),
+            Command::Move(d) => format!("move window {}", dir(d)),
+            Command::Resize(d) => format!("resize {}", dir(d)),
+            Command::Workspace(n) => format!("workspace {n}"),
+            Command::WorkspacePrev => "previous workspace".into(),
+            Command::WorkspaceNext => "next workspace".into(),
+            Command::MoveToWorkspace(n) => format!("move window to workspace {n}"),
+            Command::MoveWorkspaceToMonitor(d) => format!("move workspace to monitor {}", dir(d)),
+            Command::ToggleSplit => "toggle split direction".into(),
+            Command::ToggleFloat => "toggle floating".into(),
+            Command::Fullscreen => "fullscreen".into(),
+            Command::Close => "close window".into(),
+            Command::Exec(c) | Command::ExecShell(c) => format!("run {c}"),
+            Command::Launcher => "launcher".into(),
+            Command::Cheatsheet => "this cheatsheet".into(),
+            Command::Scratchpad => "show / hide scratchpad".into(),
+            Command::MoveToScratchpad => "move window to scratchpad".into(),
+            Command::Reload => "reload config".into(),
+            Command::Pause => "pause / resume Tessel".into(),
+            Command::Quit => "quit Tessel".into(),
+            Command::Layout(None) => "toggle layout dwindle / master".into(),
+            Command::Layout(Some(k)) => format!("layout {}", k.name()),
+            Command::MasterRatio { value, relative: true } => format!("master size {value:+}"),
+            Command::MasterRatio { value, relative: false } => format!("master size {value}"),
+            Command::MasterCount { value, relative: true } => format!("master windows {value:+}"),
+            Command::MasterCount { value, relative: false } => format!("master windows {value}"),
+            Command::Submap(Some(n)) => format!("{n} mode"),
+            Command::Submap(None) => "leave the mode".into(),
+            Command::FocusWindow(WinTarget::Exe(e)) => format!("focus {e}"),
+            Command::FocusWindow(WinTarget::Hwnd(h)) => format!("focus window {h:#x}"),
+            Command::MoveToMonitor(MonTarget::Index(n)) => format!("move window to monitor {n}"),
+            Command::MoveToMonitor(MonTarget::Dir(d)) => format!("move window to monitor {}", dir(d)),
+            Command::Notify(t) => format!("notify \"{t}\""),
+        }
     }
 }
 

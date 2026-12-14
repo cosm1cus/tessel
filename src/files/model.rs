@@ -618,6 +618,20 @@ impl Model {
         self.hovered_path().into_iter().collect()
     }
 
+    /// What a mouse drag that starts on row `idx` carries: the selection if the row is part
+    /// of it, otherwise that row alone. Places that are not real files (This PC) are left out.
+    pub fn drag_paths(&mut self, idx: usize) -> Vec<PathBuf> {
+        self.commit_visual();
+        let t = self.tab();
+        let Some(e) = self.cache.get(&t.cwd).and_then(|l| t.shown.get(idx).and_then(|&i| l.entries.get(i))) else {
+            return vec![];
+        };
+        let row = entry::child(self.cwd(), &e.name);
+        let t = self.tab();
+        let paths: Vec<PathBuf> = if t.selected.contains(&row) { t.selected.iter().cloned().collect() } else { vec![row] };
+        paths.into_iter().filter(|p| entry::parent(p).is_some_and(|x| !x.as_os_str().is_empty())).collect()
+    }
+
     fn clear_selection(&mut self) {
         let t = &mut self.tabs[self.cur];
         t.selected.clear();
@@ -1621,6 +1635,20 @@ mod tests {
         // an unknown second key drops the sequence
         keys(&mut m, "gzj");
         assert!(m.seq.is_empty());
+    }
+
+    #[test]
+    fn drag_carries_the_row_or_its_selection() {
+        let mut m = model();
+        // rows: docs, src, a.md, …; select docs and src
+        keys(&mut m, "  ");
+        assert_eq!(m.tab().selected.len(), 2);
+        let mut sel = m.drag_paths(1);
+        sel.sort();
+        assert_eq!(sel, vec![p("C:\\w\\docs"), p("C:\\w\\src")], "a selected row drags the whole selection");
+        assert_eq!(m.drag_paths(2), vec![p("C:\\w\\a.md")], "a row outside the selection drags alone");
+        assert!(m.drag_paths(99).is_empty(), "nothing below the last row");
+        assert_eq!(m.tab().selected.len(), 2, "dragging keeps the selection");
     }
 
     #[test]

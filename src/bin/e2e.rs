@@ -178,6 +178,7 @@ fn k(c: char) -> (u16, u16) {
         'v' => (0x56, 0x2F),
         'f' => (0x46, 0x21),
         'e' => (0x45, 0x12),
+        '/' => (0xBF, 0x35),
         ' ' => (0x20, 0x39),
         '\t' => (0x09, 0x0F),
         '\r' => (0x0D, 0x1C),
@@ -288,6 +289,10 @@ fn luma_std(b: &[u8]) -> f64 {
     let v: Vec<f64> = b.chunks(4).map(|p| 0.11 * p[0] as f64 + 0.59 * p[1] as f64 + 0.3 * p[2] as f64).collect();
     let m = v.iter().sum::<f64>() / v.len() as f64;
     (v.iter().map(|x| (x - m) * (x - m)).sum::<f64>() / v.len() as f64).sqrt()
+}
+
+fn cheatsheet_window() -> Option<isize> {
+    win::top_level_windows().into_iter().find(|h| win::class(*h) == "TesselCheatsheet" && win::visible(*h))
 }
 
 fn launcher_window() -> Option<isize> {
@@ -498,9 +503,8 @@ fn main() {
     }
     let root =
         std::env::current_exe().unwrap().ancestors().find(|a| a.join("Cargo.toml").exists()).unwrap().to_path_buf();
+    // every mode clears only its own folder: running the suites one after another keeps all reports
     let out = root.join("out").join("e2e");
-    let _ = std::fs::remove_dir_all(&out);
-    std::fs::create_dir_all(&out).unwrap();
     let dump = out.join("state.json");
     let exe = root.join("target").join("release").join("tessel.exe");
 
@@ -525,6 +529,8 @@ fn main() {
         look_test(&root, &exe, &theme);
         return;
     }
+    let _ = std::fs::remove_dir_all(&out);
+    std::fs::create_dir_all(&out).unwrap();
     println!("Tessel e2e test: ~1.5 min. DO NOT touch the keyboard or mouse.");
     std::thread::sleep(Duration::from_secs(3));
 
@@ -1116,6 +1122,33 @@ fn shell_test(root: &Path, exe: &Path) {
     std::thread::sleep(Duration::from_millis(400));
     t.check(launcher_window().is_none(), "Esc closes Start");
 
+    // ---- key cheatsheet (Alt+/) ----
+    win::focus(a);
+    std::thread::sleep(Duration::from_millis(400));
+    chord(&[LALT], '/');
+    std::thread::sleep(Duration::from_millis(800));
+    let cs = cheatsheet_window();
+    t.check(cs.is_some(), "Alt+/ opens the key cheatsheet");
+    t.check(cs.is_some_and(|h| win::foreground() == h), "the cheatsheet has input focus");
+    if let Some(r) = cs.and_then(win::frame_rect) {
+        let m = t.mons.iter().find(|m| m.rect.contains(r.center().0, r.center().1)).cloned();
+        t.check(
+            m.as_ref().is_some_and(|m| r.x >= m.rect.x && r.y >= m.rect.y && r.right() <= m.rect.right() && r.bottom() <= m.rect.bottom()),
+            &format!("the cheatsheet fits on its monitor ({}x{})", r.w, r.h),
+        );
+        screenshot_region(&t.out.join("cheatsheet.png"), r.x, r.y, r.w, r.h, 1);
+        let _ = writeln!(t.report, "\nKey cheatsheet (Alt+/):\n\n![](cheatsheet.png)");
+    }
+    tap_vk(0x4A); // J: any key closes it
+    std::thread::sleep(Duration::from_millis(500));
+    t.check(cheatsheet_window().is_none(), "a key closes the cheatsheet");
+    t.check(win::foreground() == a, "focus went back to A");
+    chord(&[LALT], '/');
+    std::thread::sleep(Duration::from_millis(700));
+    chord(&[LALT], '/');
+    std::thread::sleep(Duration::from_millis(500));
+    t.check(cheatsheet_window().is_none(), "a second Alt+/ hides the cheatsheet");
+
     // ---- TaskbarCreated does not loop ----
     let tb0 = TB_CREATED.load(std::sync::atomic::Ordering::Relaxed);
     std::thread::sleep(Duration::from_secs(4));
@@ -1405,6 +1438,21 @@ fn mouse(flags: MOUSE_EVENT_FLAGS) {
     send(INPUT {
         r#type: INPUT_MOUSE,
         Anonymous: INPUT_0 { mi: MOUSEINPUT { dx: 0, dy: 0, mouseData: 0, dwFlags: flags, time: 0, dwExtraInfo: 0 } },
+    });
+}
+
+/// Move the mouse with real input (so drag loops see it), absolute screen coordinates.
+fn mouse_to(x: i32, y: i32) {
+    let (vx, vy, vw, vh) = unsafe {
+        (GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN), GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN))
+    };
+    let dx = ((x - vx) as i64 * 65535 / (vw - 1).max(1) as i64) as i32;
+    let dy = ((y - vy) as i64 * 65535 / (vh - 1).max(1) as i64) as i32;
+    send(INPUT {
+        r#type: INPUT_MOUSE,
+        Anonymous: INPUT_0 {
+            mi: MOUSEINPUT { dx, dy, mouseData: 0, dwFlags: MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK, time: 0, dwExtraInfo: 0 },
+        },
     });
 }
 
@@ -2578,6 +2626,14 @@ fn vim(keys: &str) {
     std::thread::sleep(Duration::from_millis(250));
 }
 
+/// An Explorer window showing a folder with this name (its title is "name" or "name - File Explorer").
+fn explorer_on(name: &str) -> Option<isize> {
+    win::top_level_windows().into_iter().find(|h| {
+        let t = win::title(*h);
+        win::class(*h) == "CabinetWClass" && win::visible(*h) && (t == name || t.starts_with(&format!("{name} - ")))
+    })
+}
+
 fn clipboard_has_files() -> bool {
     unsafe { windows::Win32::System::DataExchange::IsClipboardFormatAvailable(15).is_ok() }
 }
@@ -2911,6 +2967,85 @@ fn files_test(root: &Path, exe: &Path) {
     tap_vk(0x0D);
     std::thread::sleep(Duration::from_millis(400));
     shot(&mut t, "sorted.png", ":sort size rev");
+
+    t.section("Drag and drop into Explorer");
+    let src = out.join("drag-src");
+    let drop = out.join("drop");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::create_dir_all(&drop).unwrap();
+    std::fs::write(src.join("a-stays.txt"), "stays\n").unwrap();
+    std::fs::write(src.join("drag-me.txt"), "dragged\n").unwrap();
+    vim(":");
+    type_text(&format!("cd {}", src.display()));
+    tap_vk(0x0D);
+    std::thread::sleep(Duration::from_millis(600));
+    // the selection made earlier (in another folder) would be what `cf` copies: clear it
+    tap_vk(0x1B);
+    tap_vk(0x1B);
+    std::thread::sleep(Duration::from_millis(200));
+    let _ = std::process::Command::new("explorer.exe").arg(&drop).spawn();
+    let explorer = poll(10_000, || explorer_on("drop").is_some()).then(|| explorer_on("drop")).flatten();
+    t.check(explorer.is_some(), "Explorer opened the drop folder");
+    if let (Some(ex), Some(fr)) = (explorer, win::frame_rect(h)) {
+        // Explorer to the right of tessel-files, on the same monitor
+        let ex_x = fr.right() + (30.0 * s) as i32;
+        let ex_w = (pm.rect.right() - ex_x - (20.0 * s) as i32).min((800.0 * s) as i32);
+        unsafe {
+            let _ = SetWindowPos(win::hwnd(ex), None, ex_x, fr.y, ex_w, fr.h, SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        std::thread::sleep(Duration::from_millis(800));
+        win::focus(h);
+        std::thread::sleep(Duration::from_millis(400));
+        // find drag-me.txt on screen: click down the current column until `cf` copies its name
+        let x = fr.x + (fr.w as f32 * 0.3) as i32;
+        let mut row_y = None;
+        let mut seen: Vec<String> = vec![];
+        let mut y = fr.y + (40.0 * s) as i32;
+        while y < fr.y + (300.0 * s) as i32 && row_y.is_none() {
+            click(x, y);
+            std::thread::sleep(Duration::from_millis(120));
+            vim("cf");
+            let got = clipboard_text();
+            if got == "drag-me.txt" {
+                row_y = Some(y);
+            }
+            if seen.last() != Some(&got) {
+                seen.push(got);
+            }
+            y += (8.0 * s) as i32;
+        }
+        t.check(row_y.is_some(), &format!("found the drag-me.txt row on screen (the cursor went over {seen:?})"));
+        if row_y.is_none() {
+            screenshot_region(&out.join("drag-probe.png"), fr.x, fr.y, fr.w, fr.h, 1);
+            let _ = writeln!(t.report, "\nWhere the rows were looked for:\n\n![](drag-probe.png)");
+        }
+        if let (Some(y), Some(er)) = (row_y, win::frame_rect(ex)) {
+            mouse_to(x, y);
+            std::thread::sleep(Duration::from_millis(150));
+            mouse(MOUSEEVENTF_LEFTDOWN);
+            std::thread::sleep(Duration::from_millis(80));
+            // past the system drag threshold, then across to Explorer's file list
+            let (tx, ty) = (er.x + er.w / 2, er.y + er.h / 2);
+            for i in 1..=24 {
+                mouse_to(x + (tx - x) * i / 24, y + (ty - y) * i / 24);
+                std::thread::sleep(Duration::from_millis(40));
+            }
+            std::thread::sleep(Duration::from_millis(600));
+            let png = "drag.png";
+            screenshot_region(&out.join(png), fr.x, fr.y, er.right() - fr.x, fr.h, 1);
+            let _ = writeln!(t.report, "\nDragging drag-me.txt over Explorer:\n\n![]({png})");
+            mouse(MOUSEEVENTF_LEFTUP);
+            t.check(poll(6000, || drop.join("drag-me.txt").is_file()), "a file dragged out of tessel-files lands in Explorer");
+            t.check(src.join("a-stays.txt").is_file(), "only the dragged file went");
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        unsafe {
+            let _ = PostMessageW(Some(win::hwnd(ex)), WM_CLOSE, WPARAM(0), LPARAM(0));
+        }
+        std::thread::sleep(Duration::from_millis(500));
+        win::focus(h);
+        std::thread::sleep(Duration::from_millis(300));
+    }
 
     vim("Q");
     t.check(poll(4000, || child.try_wait().ok().flatten().is_some()), "Q quits");

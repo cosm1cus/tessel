@@ -83,6 +83,6 @@ They work in `[keys]`, in submaps, in `tessel-msg <command>` and over IPC.
 
 - `tessel-msg state` → the `"submap"` field: the name of the active submap or `null`;
 - events for subscribers (`tessel-msg subscribe`): `startup`, `workspace`, `focus`, `open`, `close`,
-  `monitors`, `game`, `pause`, `submap`, `quit` (+ `state`, `launcher` on request).
+  `monitors`, `game`, `pause`, `submap`, `quit` (+ `state`, `launcher`, `cheatsheet` on request).
 
 Formats are in [scripting.md](scripting.md#2-json-formats).

@@ -70,6 +70,7 @@ The core (rules, keys, window decoration, OSD) reloads on Alt+Shift+R. To valida
 | Alt + Shift + Space | floating / tiled |
 | Alt + Q | close the window |
 | Ctrl + Space | launcher (press again to hide) |
+| Alt + / | key cheatsheet: every key of your config on one screen, grouped; any key closes it |
 | Alt + S | show / hide the scratchpad (windows on top of everything, centred on the monitor) |
 | Alt + Shift + S | send the window to the scratchpad; inside the scratchpad, bring it back to the current workspace |
 | Alt + Shift + Enter | Windows Terminal |
@@ -211,6 +212,17 @@ cargo build --release
 cargo test --release
 ```
 
+All live-desktop suites in one go (~8 min; do not touch the keyboard or mouse). The script asks a running
+Tessel to quit, runs the core, shell, customization and tessel-files suites, starts Tessel again and writes
+a summary to `out\e2e-summary.md` (the failed checks are listed there too):
+
+```
+.\tools\e2e-all.ps1            # -Suites shell,files for a subset, -Build to build first
+```
+
+Keep windows of elevated apps (an admin console) out of the foreground meanwhile: they swallow the keys the
+test sends. The suites one by one:
+
 Live-desktop autotest (~1.5 min; do not touch the keyboard or mouse; Tessel must be stopped):
 
 ```
@@ -232,4 +244,11 @@ bar modules, launcher entries and tabs, `tessel-dmenu`. Report: `out\e2e-custom\
 
 ```
 .\target\release\tessel-e2e.exe --custom
+```
+
+tessel-files test (~1 min; works with Tessel running too): keys, clipboard, archives, search, bulk rename,
+drag and drop into Explorer. The theme is optional. Report: `out\files\report.md`.
+
+```
+.\target\release\tessel-e2e.exe --files nocturne
 ```

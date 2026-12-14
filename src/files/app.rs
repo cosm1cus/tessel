@@ -472,7 +472,11 @@ impl App {
                     self.m.help = false;
                 } else if let Some(hit) = self.hit(x, y) {
                     match hit {
-                        Hit::Row(i) => self.m.click_row(i),
+                        Hit::Row(i) => {
+                            self.m.click_row(i);
+                            self.after();
+                            self.maybe_drag(i, lp);
+                        }
                         Hit::Parent(n, d) => self.m.click_parent(&n, d),
                         Hit::Preview(n) => self.m.click_preview(&n),
                         Hit::Tab(i) => self.m.switch_tab(i),
@@ -539,6 +543,45 @@ impl App {
                 None
             }
             _ => None,
+        }
+    }
+
+    /// The button went down on row `i`: if the mouse moves past the system drag threshold
+    /// before it is released, drag the row (or the selection it belongs to) out of the window.
+    fn maybe_drag(&mut self, i: usize, lp: LPARAM) {
+        let (x, y) = lparam_xy(lp);
+        let mut pt = POINT { x: x as i32, y: y as i32 };
+        unsafe {
+            let _ = ClientToScreen(self.hwnd, &mut pt);
+            // DragDetect runs its own little loop: true once the mouse leaves the drag rectangle
+            if !DragDetect(self.hwnd, pt).as_bool() {
+                return;
+            }
+        }
+        let paths = self.m.drag_paths(i);
+        if paths.is_empty() {
+            return;
+        }
+        if paths.iter().any(|p| archive::is_virtual(p)) {
+            self.m.set_status("files inside an archive cannot be dragged out: y, then p extracts them", true);
+            return;
+        }
+        let n = paths.len();
+        match ops::drag_files(self.hwnd, &paths) {
+            Ok(ops::Dropped::Nothing) => {}
+            Ok(d) => {
+                let what = match d {
+                    ops::Dropped::Moved => "moved",
+                    ops::Dropped::Linked => "linked",
+                    _ => "copied",
+                };
+                self.m.set_status(format!("{} {what} by drag and drop", if n == 1 { "1 item".to_string() } else { format!("{n} items") }), false);
+                if d == ops::Dropped::Moved {
+                    let cwd = self.m.cwd().to_path_buf();
+                    self.m.reload(&cwd);
+                }
+            }
+            Err(e) => self.m.set_status(format!("drag and drop failed: {}", e.message()), true),
         }
     }
 

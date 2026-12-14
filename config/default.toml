@@ -385,6 +385,8 @@ editor = 'notepad.exe "{file}"' # bulk rename (R): {file} is the list of names
 # Ctrl+Space: Alt+Space stays the Windows window menu. (Editors that use Ctrl+Space for completion
 # lose it while Tessel runs: bind the launcher to another key if you need it.)
 "ctrl+space" = "launcher"
+# All the keys above on one screen (any key closes it).
+"alt+/" = "cheatsheet"
 # Scratchpad (the special workspace in Hyprland): a hidden "bucket" of windows on top of everything.
 "alt+s" = "scratchpad"
 "alt+shift+s" = "move-to-scratchpad"
