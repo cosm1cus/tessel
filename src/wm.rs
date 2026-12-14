@@ -67,6 +67,11 @@ pub struct Wm {
     elevated: bool,
     /// Minimum sizes of windows that do not shrink to their cell.
     mins: layout::Mins,
+    /// A window seen too big once: (the cell it was given, its size then). A minimum is only
+    /// believed when a second check finds the same thing, not on a window caught mid-resize.
+    min_suspects: HashMap<isize, (Rect, (i32, i32))>,
+    /// Checks run for the current layout (bounded: a window that never settles stops them).
+    verify_rounds: u8,
     /// Where we put each tiled window in the last layout.
     targets: HashMap<isize, Rect>,
     layout_gen: u64,
@@ -123,6 +128,8 @@ impl Wm {
             elevated: win::self_elevated(),
             targets: HashMap::new(),
             mins: layout::Mins::new(),
+            min_suspects: HashMap::new(),
+            verify_rounds: 0,
             layout_gen: 0,
             pending: HashMap::new(),
             mon_memory: HashMap::new(),
@@ -707,6 +714,7 @@ impl Wm {
         self.detach(h);
         self.wins.remove(&h);
         self.mins.remove(&h);
+        self.min_suspects.remove(&h);
         self.forget_decor(h);
         hooks::emit(&self.cfg.hooks, HookEvent::Close { hwnd: h });
         if self.journal.data.cloaked.contains(&h) {
@@ -828,6 +836,7 @@ impl Wm {
         }
         if !verify {
             self.layout_gen += 1;
+            self.verify_rounds = 0;
             msg::send_later(Duration::from_millis(400), Msg::VerifyLayout(self.layout_gen));
         }
     }
@@ -852,24 +861,48 @@ impl Wm {
 
     /// Windows with a minimum size (Claude, Telegram…) do not shrink to their cell
     /// and overlap their neighbours. We move the tree border so they get enough room.
-    fn learn_min_sizes(&mut self, ws: usize) -> bool {
-        let mut changed = false;
+    /// Returns (a minimum changed, check again later: a window is still moving or not confirmed).
+    fn learn_min_sizes(&mut self, ws: usize) -> (bool, bool) {
+        let (mut changed, mut again) = (false, false);
         if self.ws[ws].fullscreen.is_some() {
-            return false;
+            return (false, false);
         }
         for h in self.ws[ws].tree.leaves() {
             let (Some(target), Some(actual)) = (self.targets.get(&h).copied(), win::frame_rect(h)) else { continue };
             if win::minimized(h) {
                 continue;
             }
+            // mid-animation (opening, moving) a window is any size: that is not its minimum
+            if anim::active(h) {
+                again = true;
+                continue;
+            }
             let old = self.mins.get(&h).copied().unwrap_or((0, 0));
             let mut new = old;
-            if actual.w > target.w + 4 {
+            let (wide, tall) = (actual.w > target.w + 4, actual.h > target.h + 4);
+            if wide || tall {
+                // believe it only when a second look finds the same size in the same cell
+                // (Electron and others resize a beat later than they are told)
+                let same = |a: (i32, i32)| (a.0 - actual.w).abs() <= 4 && (a.1 - actual.h).abs() <= 4;
+                match self.min_suspects.get(&h) {
+                    Some((t, seen)) if *t == target && same(*seen) => {
+                        self.min_suspects.remove(&h);
+                    }
+                    _ => {
+                        self.min_suspects.insert(h, (target, (actual.w, actual.h)));
+                        again = true;
+                        continue;
+                    }
+                }
+            } else {
+                self.min_suspects.remove(&h);
+            }
+            if wide {
                 new.0 = new.0.max(actual.w);
             } else if actual.w + 4 >= target.w && target.w < old.0 {
                 new.0 = target.w; // shrank less than we thought
             }
-            if actual.h > target.h + 4 {
+            if tall {
                 new.1 = new.1.max(actual.h);
             } else if actual.h + 4 >= target.h && target.h < old.1 {
                 new.1 = target.h;
@@ -885,7 +918,7 @@ impl Wm {
                 changed = true;
             }
         }
-        changed
+        (changed, again)
     }
 
     fn flush(&mut self) {
@@ -1593,14 +1626,17 @@ impl Wm {
             Msg::TaskbarCreated => self.on_taskbar_created(),
             Msg::VerifyLayout(g) => {
                 if g == self.layout_gen {
+                    self.verify_rounds = self.verify_rounds.saturating_add(1);
+                    let mut again = false;
                     for i in 0..self.mons.len() {
                         let ws = self.mons[i].ws;
                         // windows that did not shrink to their cell have a minimum size
-                        let learned = self.learn_min_sizes(ws);
+                        let (learned, later) = self.learn_min_sizes(ws);
                         self.apply_layout(ws, true);
-                        if learned {
-                            msg::send_later(Duration::from_millis(400), Msg::VerifyLayout(self.layout_gen));
-                        }
+                        again |= learned || later;
+                    }
+                    if again && self.verify_rounds < 8 {
+                        msg::send_later(Duration::from_millis(400), Msg::VerifyLayout(self.layout_gen));
                     }
                 }
             }

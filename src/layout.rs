@@ -422,9 +422,14 @@ fn split_rect_min(r: Rect, split: Split, ratio: f32, gap: i32, min_a: i32, min_b
     if min_a + min_b <= total {
         a = a.clamp(min_a, total - min_b);
     } else {
-        // does not fit at all: split proportionally to the minimums
-        a = ((total as i64 * min_a as i64) / (min_a + min_b).max(1) as i64) as i32;
+        // does not fit at all: the side whose minimum is smaller gets it, the other overlaps
+        // its neighbour a little (sharing by the minimums squeezed a small window to a line)
+        a = if min_a > min_b { total - min_b } else { min_a };
     }
+    // no side ever gets thinner than a manual resize allows (10%, Hyprland: 5%),
+    // whatever the minimums say
+    let floor = total / 10;
+    a = a.clamp(floor, total - floor);
     let ratio = a as f32 / total as f32;
     split_rect(r, split, ratio, gap)
 }
@@ -705,16 +710,33 @@ mod tests {
         mins.insert(3, (600, 0));
         let l = t.layout_with(AREA, 0, &mins);
         assert_eq!((l[0].1.w, l[2].1.w, l[3].1.w), (700, 600, 700));
-        // does not fit at all (1500 + 1300 > 2000): proportionally to the minimums
+        // does not fit at all (1500 + 1300 > 2000): the right side keeps what it needs, window 1
+        // gets the rest and overlaps a little
         mins.insert(1, (1500, 0));
         let l = t.layout_with(AREA, 0, &mins);
         assert_eq!(l[0].1.w + l[2].1.w + l[3].1.w, 2000);
-        assert!(l[0].1.w > 1000);
+        assert_eq!(l[0].1.w, 700);
         // the left window's (1) minimum shifts the main border
         let mut mins = Mins::new();
         mins.insert(1, (1400, 0));
         let l = t.layout_with(AREA, 0, &mins);
         assert_eq!(l[0].1.w, 1400);
+    }
+
+    #[test]
+    fn a_huge_minimum_does_not_squeeze_the_neighbour_to_a_line() {
+        // a window claims nearly the whole height (as when caught mid-animation)
+        // a tall area: the second window splits it top to bottom
+        let area = Rect::new(0, 0, 1000, 1400);
+        let mut t = Tree::new();
+        t.insert(1, None, area, 0.5);
+        t.insert(2, Some(1), area, 0.5);
+        let mut mins = Mins::new();
+        mins.insert(1, (0, 1375));
+        mins.insert(2, (0, 14));
+        let l = t.layout_with(area, 0, &mins);
+        assert!(l[1].1.h >= 1400 / 10, "{:?}", l);
+        assert!(l[0].1.h + l[1].1.h <= 1400);
     }
 
     #[test]
