@@ -49,9 +49,11 @@ pub fn class(h: isize) -> String {
     String::from_utf16_lossy(&buf[..n.max(0) as usize])
 }
 
+/// Window title. InternalGetWindowText reads it without sending WM_GETTEXT, so a busy or
+/// hung app cannot block the caller (GetWindowText would wait for the app's thread).
 pub fn title(h: isize) -> String {
     let mut buf = [0u16; 512];
-    let n = unsafe { GetWindowTextW(hwnd(h), &mut buf) };
+    let n = unsafe { InternalGetWindowText(hwnd(h), &mut buf) };
     String::from_utf16_lossy(&buf[..n.max(0) as usize])
 }
 
@@ -264,8 +266,9 @@ fn place_ex(h: isize, target: Rect, split: bool) -> bool {
         return false;
     }
     if maximized(h) {
+        // async: ShowWindow on another app's window waits for that app's thread
         unsafe {
-            let _ = ShowWindow(hwnd(h), SW_SHOWNOACTIVATE);
+            let _ = ShowWindowAsync(hwnd(h), SW_SHOWNOACTIVATE);
         }
     }
     let (Some(win), Some(frame)) = (window_rect(h), frame_rect(h)) else { return false };
@@ -338,7 +341,7 @@ pub fn focus(h: isize) -> bool {
         };
         SendInput(&[input], std::mem::size_of::<INPUT>() as i32);
         if minimized(h) {
-            let _ = ShowWindow(hwnd(h), SW_RESTORE);
+            let _ = ShowWindowAsync(hwnd(h), SW_RESTORE);
         }
         SetForegroundWindow(hwnd(h)).as_bool()
     }
@@ -348,9 +351,22 @@ pub fn focus(h: isize) -> bool {
 /// Restore a minimized window.
 pub fn restore(h: isize) {
     unsafe {
-        let _ = ShowWindow(hwnd(h), SW_RESTORE);
+        let _ = ShowWindowAsync(hwnd(h), SW_RESTORE);
     }
 }
+
+/// The window's thread answers within `ms` (a style change sends it messages and waits for
+/// them, so a busy app would block the core; such a window is simply left for later).
+pub fn responsive(h: isize, ms: u32) -> bool {
+    let mut res = 0usize;
+    let r = unsafe {
+        SendMessageTimeoutW(hwnd(h), WM_NULL, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG | SMTO_BLOCK, ms, Some(&mut res))
+    };
+    r.0 != 0
+}
+
+/// How long `fade` / `unfade` wait for a window before leaving it alone.
+const STYLE_WAIT_MS: u32 = 100;
 
 pub fn focus_desktop() {
     unsafe {
@@ -495,6 +511,9 @@ pub fn fade(h: isize, alpha: u8) -> Option<Opacity> {
             GetLayeredWindowAttributes(hwnd(h), Some(&mut key), Some(&mut a), Some(&mut flags)).ok()?;
             Opacity { added: false, key: key.0, alpha: if flags.0 & LWA_ALPHA.0 != 0 { a } else { 255 }, flags: flags.0 }
         } else {
+            if !responsive(h, STYLE_WAIT_MS) {
+                return None;
+            }
             SetWindowLongPtrW(hwnd(h), GWL_EXSTYLE, ex | WS_EX_LAYERED.0 as isize);
             Opacity { added: true, key: 0, alpha: 255, flags: 0 }
         };
@@ -517,7 +536,10 @@ pub fn set_alpha(h: isize, orig: &Opacity, alpha: u8) -> bool {
 /// Restore the window's transparency to what it was before `fade`.
 pub fn unfade(h: isize, orig: &Opacity) {
     unsafe {
-        if orig.added {
+        if orig.added && !responsive(h, STYLE_WAIT_MS) {
+            // busy app: make it opaque without touching its style (needs no answer from it)
+            let _ = SetLayeredWindowAttributes(hwnd(h), COLORREF(0), 255, LWA_ALPHA);
+        } else if orig.added {
             let ex = GetWindowLongPtrW(hwnd(h), GWL_EXSTYLE);
             SetWindowLongPtrW(hwnd(h), GWL_EXSTYLE, ex & !(WS_EX_LAYERED.0 as isize));
             // without the layered style the window has to be redrawn
