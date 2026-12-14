@@ -164,10 +164,13 @@ label_color = "ink_dim"
 meter_fill = "grad:silver"
 meter_track = "white@0.08"
 [bar.module.gpu]
+font = { family = "mono", size = 10.5 }
 label_font = { family = "display", size = 6.5 }
 label_color = "ink_dim"
 meter_fill = "grad:silver"
 meter_track = "white@0.08"
+[bar.module.gpu.state.warning]
+color = "accent3"
 [bar.module.battery]
 label_font = { family = "display", size = 6.5 }
 label_color = "ink_dim"

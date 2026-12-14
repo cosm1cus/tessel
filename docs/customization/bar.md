@@ -36,7 +36,7 @@ tray_max = 8            # how many icons are visible; the rest go under "⌃"
 monitors = "all"        # see "Monitors"
 left   = ["logo", "workspaces", "scratchpad"]
 center = ["title"]
-right  = ["tray", "cpu", "mem", "battery", "net", "volume", "kbd", "clock", "barcode"]
+right  = ["tray", "cpu", "mem", "gpu", "battery", "net", "volume", "kbd", "clock", "barcode"]
 ```
 
 | Key | Type | Default | Description |
@@ -145,7 +145,7 @@ and default actions.
 | `battery` | `{capacity}` | `charging` / `discharging`; thresholds are **"at most"** (default `critical = 15`) | Hidden when there is no battery. `meter = true`. |
 | `clock` | strftime (see below) | — | `format` (`"%H:%M"`), `format_date` (`"%a, %-d %b"`, second line; empty — none), `lang` (`"en"` by default, `"uk"` for Ukrainian names), `tooltip` is strftime too. Click — [calendar](#popups), right click — notification center (Win+N). |
 | `disk` | `{free}`, `{total}`, `{used}`, `{used_pct}`, `{free_pct}`, `{path}` | by `states` on used % (default `warning = 90`) | `path` (default `"C:\\"`), `interval` 30 s. Polled in the background — a sleeping network drive does not stall the bar. |
-| `gpu` | `{util}`, `{mem_util}`, `{temp}`, `{mem_used}`, `{mem_total}`, `{mem_pct}`, `{name}` | by `states` on `{util}` (default `warning = 85`) | NVIDIA only (nvml.dll from the driver); otherwise the module is hidden. `device` (0…), `interval` 2 s. |
+| `gpu` | `{util}`, `{mem_util}`, `{temp}`, `{mem_used}`, `{mem_total}`, `{mem_pct}`, `{name}` | by `states` on `{util}` (default `warning = 85`) | NVIDIA only (nvml.dll from the driver); otherwise the module is hidden, so it is in the default `right` list. Click — Task Manager; the tooltip shows the name, temperature and VRAM. `device` (0…), `interval` 2 s. |
 | `media` | `{title}`, `{artist}`, `{album}`, `{app}`, `{song}` ("artist — title"), `{status}` | `playing`, `paused` | What's playing (Windows SMTC: browsers, Spotify, players). Click — play/pause, right — next, scroll — previous/next. `hide_paused`, `max_width` (default 260), `interval` 2 s. |
 | `text` | — | — | Plain text: `format`, `label`, `icon`; actions are whatever you set. |
 | `spacer` | — | — | Empty space of `min_width` (default 12 px). |

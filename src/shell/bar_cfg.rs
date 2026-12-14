@@ -15,7 +15,7 @@ use crate::theme::{ColorRef, Fill, FontSpec};
 /// Default layout (as it was before modules).
 pub const LEFT: &[&str] = &["logo", "workspaces", "scratchpad"];
 pub const CENTER: &[&str] = &["title"];
-pub const RIGHT: &[&str] = &["tray", "cpu", "mem", "battery", "net", "volume", "kbd", "clock", "barcode"];
+pub const RIGHT: &[&str] = &["tray", "cpu", "mem", "gpu", "battery", "net", "volume", "kbd", "clock", "barcode"];
 
 /// The shell bar (tessel-shell).
 #[derive(Debug, Clone)]

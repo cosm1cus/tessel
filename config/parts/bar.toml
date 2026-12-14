@@ -12,7 +12,7 @@ tray_max = 8
 # Modules on the left, centre and right (the right ones are listed left to right as well).
 # left = ["logo", "workspaces", "scratchpad"]
 # center = ["title"]
-# right = ["tray", "cpu", "mem", "battery", "net", "volume", "kbd", "clock", "barcode"]
+# right = ["tray", "cpu", "mem", "gpu", "battery", "net", "volume", "kbd", "clock", "barcode"]
 
 # A different module set on a specific monitor (number, "primary", "secondary" or name):
 # [bar.monitor."2"]

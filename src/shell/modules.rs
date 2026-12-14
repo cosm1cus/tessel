@@ -386,8 +386,10 @@ format = "{util}%"
 meter = true
 interval = 2
 device = 0
-priority = 6
+priority = 4
 states = { warning = 85 }
+tooltip = "{name}: {util}%, {temp} °C, VRAM {mem_used} of {mem_total}"
+on_click = "task-manager"
 "##;
 
 const BASE_MEDIA: &str = r##"
