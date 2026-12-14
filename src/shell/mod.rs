@@ -46,6 +46,10 @@ const T_FAST: usize = 1; // 250 ms: keyboard layout, volume, clock
 const T_SLOW: usize = 2; // 2 s: CPU, memory, network
 const T_DISPLAY: usize = 3; // delay after a monitor change
 const T_ORPHAN: usize = 4; // the core is gone: wait, then exit
+const T_LANG: usize = 5; // a modifier was released: look at the keyboard layout a few times
+/// How often T_LANG looks before giving up (40 ms apart: the switch lands within ~0.3 s).
+const LANG_TRIES: u32 = 8;
+static LANG_LEFT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 enum Inbox {
     Wake,
@@ -175,6 +179,15 @@ unsafe extern "system" fn hidden_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -
             with_app(|a| a.on_timer(wp.0));
             LRESULT(0)
         }
+        WM_INPUT => {
+            // a layout switch (Alt+Shift, Ctrl+Shift, Win+Space) happens when its keys are released:
+            // look at the layout right then instead of waiting for the 250 ms poll
+            if layout_key_released(lp) {
+                LANG_LEFT.store(LANG_TRIES, Ordering::Relaxed);
+                unsafe { SetTimer(Some(h), T_LANG, 40, None) };
+            }
+            unsafe { DefWindowProcW(h, m, wp, lp) }
+        }
         WM_DISPLAYCHANGE | WM_DPICHANGED => {
             unsafe { SetTimer(Some(h), T_DISPLAY, 700, None) };
             LRESULT(0)
@@ -194,6 +207,34 @@ unsafe extern "system" fn hidden_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -
             LRESULT(0)
         }
         _ => unsafe { DefWindowProcW(h, m, wp, lp) },
+    }
+}
+
+/// WM_INPUT: was this the release of Shift, Ctrl, Alt, Win or Space?
+fn layout_key_released(lp: LPARAM) -> bool {
+    use windows::Win32::UI::Input::*;
+    let mut raw = RAWINPUT::default();
+    let mut size = std::mem::size_of::<RAWINPUT>() as u32;
+    let got = unsafe {
+        GetRawInputData(HRAWINPUT(lp.0 as _), RID_INPUT, Some(&mut raw as *mut _ as *mut _), &mut size, std::mem::size_of::<RAWINPUTHEADER>() as u32)
+    };
+    if got == u32::MAX || raw.header.dwType != RIM_TYPEKEYBOARD.0 {
+        return false;
+    }
+    let k = unsafe { raw.data.keyboard };
+    let up = k.Flags as u32 & RI_KEY_BREAK != 0;
+    up && matches!(
+        VIRTUAL_KEY(k.VKey),
+        VK_SHIFT | VK_LSHIFT | VK_RSHIFT | VK_CONTROL | VK_LCONTROL | VK_RCONTROL | VK_MENU | VK_LMENU | VK_RMENU | VK_LWIN | VK_RWIN | VK_SPACE
+    )
+}
+
+/// Keyboard Raw Input for the hidden window, also in the background (for the layout indicator).
+fn watch_keys(h: HWND) {
+    use windows::Win32::UI::Input::*;
+    let dev = RAWINPUTDEVICE { usUsagePage: 1, usUsage: 6, dwFlags: RIDEV_INPUTSINK, hwndTarget: h };
+    if let Err(e) = unsafe { RegisterRawInputDevices(&[dev], std::mem::size_of::<RAWINPUTDEVICE>() as u32) } {
+        log::warn(format!("layout indicator: no raw keyboard input ({e}); it follows the 250 ms poll only"));
     }
 }
 
@@ -499,6 +540,21 @@ impl App {
             T_FAST => {
                 self.sys.poll_fast();
                 self.render(false);
+            }
+            T_LANG => {
+                let left = LANG_LEFT.load(Ordering::Relaxed).saturating_sub(1);
+                LANG_LEFT.store(left, Ordering::Relaxed);
+                let changed = self.sys.poll_lang();
+                if changed || left == 0 {
+                    unsafe {
+                        let _ = KillTimer(Some(hidden()), T_LANG);
+                    }
+                }
+                if changed {
+                    for i in 0..self.bars.len() {
+                        self.render_bar(i);
+                    }
+                }
             }
             T_SLOW => {
                 self.sys.poll_slow();
@@ -921,6 +977,7 @@ pub fn main() {
 
     unsafe {
         SetTimer(Some(hidden()), T_FAST, 250, None);
+        watch_keys(hidden());
         SetTimer(Some(hidden()), T_SLOW, 2000, None);
         // if the core never shows up, do not hang forever
         SetTimer(Some(hidden()), T_ORPHAN, 20_000, None);

@@ -136,6 +136,13 @@ impl SysInfo {
 
     /// Every 250 ms: keyboard layout and volume (they change from keys and must update immediately).
     pub fn poll_fast(&mut self) {
+        self.poll_lang();
+        self.poll_volume();
+    }
+
+    /// The keyboard layout of the foreground window; true if it changed.
+    pub fn poll_lang(&mut self) -> bool {
+        let before = std::mem::take(&mut self.snap.lang);
         unsafe {
             let fg = GetForegroundWindow();
             let tid = GetWindowThreadProcessId(fg, None);
@@ -149,7 +156,10 @@ impl SysInfo {
                 self.snap.lang = if lang == "UK" { "UA".into() } else { lang };
             }
         }
-        self.poll_volume();
+        if self.snap.lang.is_empty() {
+            self.snap.lang = before.clone();
+        }
+        self.snap.lang != before
     }
 
     fn endpoint(&mut self) -> Option<IAudioEndpointVolume> {

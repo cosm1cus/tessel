@@ -50,8 +50,42 @@ struct Tray {
     pub changed: u64,
 }
 
+/// Icon rectangles on screen, plus the "⌃" button.
+type IconRects = (Vec<(Key, RECT)>, Option<RECT>);
+
 thread_local! {
     static TRAY: RefCell<Tray> = RefCell::new(Tray::default());
+    /// Where the bar drew the icons (screen pixels), and its "⌃" button for the folded ones.
+    static RECTS: RefCell<IconRects> = const { RefCell::new((Vec::new(), None)) };
+}
+
+/// The bar drew the tray: remember where every icon is (apps ask for it, see `icon_rect_reply`).
+pub fn set_rects(icons: Vec<(Key, RECT)>, more: Option<RECT>) {
+    RECTS.with(|r| *r.borrow_mut() = (icons, more));
+}
+
+/// Shell_NotifyIconGetRect: an app asks the tray where its icon is (WM_COPYDATA, dwData = 3),
+/// to place a flyout or a menu next to it (Teams, OneDrive, Windows Security…). Explorer's
+/// own tray is hidden, so the answer must come from the bar. None: not ours to answer.
+fn icon_rect_reply(d: &[u8]) -> Option<LRESULT> {
+    if d.len() < 40 || u32_at(d, 0) != 0x3475_3423 {
+        return None;
+    }
+    let corner = u32_at(d, 4);
+    let owner = u32_at(d, 16) as i32 as isize;
+    let uid = u32_at(d, 20);
+    let guid = u128::from_le_bytes(d[24..40].try_into().ok()?);
+    let key = if guid != 0 { Key::Guid(guid) } else { Key::Id(owner, uid) };
+    let r = RECTS.with(|r| {
+        let r = r.borrow();
+        r.0.iter().find(|(k, _)| *k == key).map(|(_, r)| *r).or(r.1)
+    })?;
+    let pack = |x: i32, y: i32| LRESULT(((x as u16 as u32) | ((y as u16 as u32) << 16)) as i32 as isize);
+    match corner {
+        1 => Some(pack(r.left, r.top)),
+        2 => Some(pack(r.right, r.bottom)),
+        _ => None,
+    }
 }
 
 /// Message to the shell's hidden window: the tray changed.
@@ -232,6 +266,12 @@ unsafe extern "system" fn tray_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
                 if cds.dwData == 1 && !cds.lpData.is_null() {
                     let bytes = std::slice::from_raw_parts(cds.lpData as *const u8, cds.cbData as usize);
                     on_tray_data(bytes);
+                }
+                if cds.dwData == 3 && !cds.lpData.is_null() {
+                    let bytes = std::slice::from_raw_parts(cds.lpData as *const u8, cds.cbData as usize);
+                    if let Some(r) = icon_rect_reply(bytes) {
+                        return r;
+                    }
                 }
                 forward(h, msg, wp, lp)
             }
@@ -464,6 +504,25 @@ pub fn click(key: Key, b: Button, anchor: (i32, i32)) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn answers_where_an_icon_is() {
+        let r = RECT { left: 2000, top: 4, right: 2032, bottom: 36 };
+        set_rects(vec![(Key::Id(0x1234, 7), r)], Some(RECT { left: 1900, top: 4, right: 1930, bottom: 36 }));
+        let ask = |corner: u32, owner: u32, uid: u32| {
+            let mut d = vec![0u8; 40];
+            d[0..4].copy_from_slice(&0x3475_3423u32.to_le_bytes());
+            d[4..8].copy_from_slice(&corner.to_le_bytes());
+            d[16..20].copy_from_slice(&owner.to_le_bytes());
+            d[20..24].copy_from_slice(&uid.to_le_bytes());
+            icon_rect_reply(&d).map(|l| (l.0 as u32 & 0xffff, (l.0 as u32 >> 16) & 0xffff))
+        };
+        assert_eq!(ask(1, 0x1234, 7), Some((2000, 4)), "top-left");
+        assert_eq!(ask(2, 0x1234, 7), Some((2032, 36)), "bottom-right");
+        assert_eq!(ask(1, 0x9999, 1), Some((1900, 4)), "a folded icon: the ⌃ button");
+        set_rects(vec![], None);
+        assert_eq!(ask(1, 0x1234, 7), None, "nothing drawn: Explorer answers");
+    }
 
     fn data(nim: u32, owner: u32, uid: u32, flags: u32, tip: &str) -> Vec<u8> {
         let mut d = vec![0u8; 964];

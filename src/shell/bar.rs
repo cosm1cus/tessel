@@ -774,6 +774,21 @@ impl Bar {
             draw(c, &f, &mut hits);
         });
         self.surf = Some(surf);
+        if !tray.is_empty() {
+            let (ox, oy) = (self.mon.rect.x, self.top());
+            let screen = |r: &RectF| RECT {
+                left: ox + r.x.round() as i32,
+                top: oy + r.y.round() as i32,
+                right: ox + (r.x + r.w).round() as i32,
+                bottom: oy + (r.y + r.h).round() as i32,
+            };
+            let icons = hits.iter().filter_map(|(r, h)| match h {
+                Hit::Tray(i) => tray.get(*i).map(|t| (t.key, screen(r))),
+                _ => None,
+            });
+            let more = hits.iter().find(|(_, h)| matches!(h, Hit::TrayMore)).map(|(r, _)| screen(r));
+            super::tray::set_rects(icons.collect(), more);
+        }
         self.hits = hits;
         self.last = Some(m);
     }
