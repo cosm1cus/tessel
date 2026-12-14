@@ -46,6 +46,7 @@ fn place(c: &Command) -> (usize, u32) {
         Command::Submap(_) => (2, 4),
         Command::Launcher => (3, 0),
         Command::Cheatsheet => (3, 1),
+        Command::Popup(_) => (3, 2),
         Command::Exec(_) => (3, 2),
         Command::ExecShell(_) => (3, 3),
         Command::Notify(_) => (3, 4),

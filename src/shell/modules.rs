@@ -289,7 +289,8 @@ brackets_size = 5
 padding = [8, 8]
 margin = [14, 0]
 inset = 2
-on_click = "notifications"
+on_click = "popup"
+on_right_click = "notifications"
 "##;
 
 const BASE_CPU: &str = r##"
@@ -298,7 +299,8 @@ format = "{usage}%"
 meter = true
 priority = 3
 states = { warning = 85 }
-on_click = "exec taskmgr.exe"
+on_click = "popup"
+on_right_click = "task-manager"
 "##;
 
 const BASE_MEM: &str = r##"
@@ -307,13 +309,15 @@ format = "{percentage}%"
 meter = true
 priority = 4
 states = { warning = 85 }
-on_click = "exec taskmgr.exe"
+on_click = "popup"
+on_right_click = "task-manager"
 "##;
 
 const BASE_NET: &str = r##"
 format = "↓{down} ↑{up}"
 priority = 5
-on_click = "quick-settings"
+on_click = "popup"
+on_right_click = "quick-settings"
 [state.wifi]
 icon = "\uE701"
 [state.wired]
@@ -330,7 +334,7 @@ format = "{volume}"
 priority = 1
 format_icons = ["\uE992", "\uE993", "\uE994", "\uE995"]
 step = 2
-on_click = "quick-settings"
+on_click = "popup"
 on_right_click = "volume-mute"
 on_middle_click = "volume-mute"
 on_scroll_up = "volume-up"
@@ -474,6 +478,8 @@ pub enum Action {
     Media(MediaCmd),
     Tray(super::tray::Key, super::tray::Button),
     TrayToggle,
+    /// The module's own popup (calendar, sound, network, CPU, memory).
+    Popup,
 }
 
 /// Parse an action string: built-in names, "exec …", "shell …", "keys win+a", otherwise a core command.
@@ -499,6 +505,7 @@ pub fn action(s: &str, step: i32) -> Action {
         "media-next" => Action::Media(MediaCmd::Next),
         "media-prev" | "media-previous" => Action::Media(MediaCmd::Prev),
         "tray-toggle" => Action::TrayToggle,
+        "popup" => Action::Popup,
         "keys" => match keys(arg) {
             Some(k) => Action::Keys(k),
             None => {
@@ -804,10 +811,10 @@ impl Tm {
     }
 }
 
-const DAYS_UK: [&str; 7] = ["НД", "ПН", "ВТ", "СР", "ЧТ", "ПТ", "СБ"];
-const DAYS_UK_LONG: [&str; 7] = ["неділя", "понеділок", "вівторок", "середа", "четвер", "пʼятниця", "субота"];
-const MONTHS_UK: [&str; 12] = ["СІЧ", "ЛЮТ", "БЕР", "КВІ", "ТРА", "ЧЕР", "ЛИП", "СЕР", "ВЕР", "ЖОВ", "ЛИС", "ГРУ"];
-const MONTHS_UK_LONG: [&str; 12] = [
+pub(crate) const DAYS_UK: [&str; 7] = ["НД", "ПН", "ВТ", "СР", "ЧТ", "ПТ", "СБ"];
+pub(crate) const DAYS_UK_LONG: [&str; 7] = ["неділя", "понеділок", "вівторок", "середа", "четвер", "пʼятниця", "субота"];
+pub(crate) const MONTHS_UK: [&str; 12] = ["СІЧ", "ЛЮТ", "БЕР", "КВІ", "ТРА", "ЧЕР", "ЛИП", "СЕР", "ВЕР", "ЖОВ", "ЛИС", "ГРУ"];
+pub(crate) const MONTHS_UK_LONG: [&str; 12] = [
     "січень",
     "лютий",
     "березень",
@@ -821,7 +828,7 @@ const MONTHS_UK_LONG: [&str; 12] = [
     "листопад",
     "грудень",
 ];
-const MONTHS_UK_GEN: [&str; 12] = [
+pub(crate) const MONTHS_UK_GEN: [&str; 12] = [
     "січня",
     "лютого",
     "березня",
@@ -836,10 +843,10 @@ const MONTHS_UK_GEN: [&str; 12] = [
     "грудня",
 ];
 // short names are upper-case like the Ukrainian ones (the bar's date line is all caps)
-const DAYS_EN: [&str; 7] = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
-const DAYS_EN_LONG: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-const MONTHS_EN: [&str; 12] = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
-const MONTHS_EN_LONG: [&str; 12] = [
+pub(crate) const DAYS_EN: [&str; 7] = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
+pub(crate) const DAYS_EN_LONG: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+pub(crate) const MONTHS_EN: [&str; 12] = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
+pub(crate) const MONTHS_EN_LONG: [&str; 12] = [
     "January",
     "February",
     "March",

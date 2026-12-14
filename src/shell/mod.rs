@@ -6,6 +6,7 @@ pub mod apps;
 pub mod bar;
 pub mod bar_cfg;
 pub mod cheatsheet;
+pub mod popup;
 pub mod dmenu;
 pub mod dock;
 pub mod fuzzy;
@@ -141,6 +142,7 @@ pub struct App {
     tray_cache: std::collections::HashMap<tray::Key, (u64, Option<windows::Win32::Graphics::Imaging::IWICBitmapSource>)>,
     launcher: Option<launcher::Launcher>,
     cheatsheet: Option<cheatsheet::Cheatsheet>,
+    popup: Option<popup::Popup>,
     connected: bool,
     quitting: bool,
 }
@@ -314,6 +316,15 @@ pub(crate) fn launcher_message(_h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> Opti
     .flatten()
 }
 
+/// Messages of the module popup window.
+pub(crate) fn popup_message(_h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
+    with_app(|a| {
+        let App { popup, g, sys, .. } = a;
+        popup.as_mut().and_then(|p| p.on_message(g, sys, m, wp, lp))
+    })
+    .flatten()
+}
+
 /// Messages of the cheatsheet window.
 pub(crate) fn cheatsheet_message(_h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
     with_app(|a| a.cheatsheet.as_mut().and_then(|c| c.on_message(m, wp, lp))).flatten()
@@ -354,6 +365,7 @@ impl App {
             tray_cache: Default::default(),
             launcher: launcher::Launcher::new(),
             cheatsheet: cheatsheet::Cheatsheet::new(),
+            popup: popup::Popup::new(),
             connected: false,
             quitting: false,
         };
@@ -500,6 +512,7 @@ impl App {
                 self.update_visibility();
                 self.render(false);
             }
+            Inbox::Event(Event::Popup { name }) => self.popup_by_name(&name),
             Inbox::Event(Event::Cheatsheet) => {
                 if let Some(c) = self.cheatsheet.as_mut() {
                     c.toggle(&self.g, &self.cfg, &self.state);
@@ -708,6 +721,36 @@ impl App {
                 self.bars[i].tray_open = !self.bars[i].tray_open;
                 self.render_bar(i);
             }
+            Action::Popup => {
+                let (x, y) = win::cursor_pos();
+                let Some((anchor, kind, lang)) = self.bars[i].popup_anchor(x, y) else { return };
+                let Some(k) = popup::Kind::of_module(kind) else {
+                    log::warn(format!("bar: the {kind:?} module has no popup"));
+                    return;
+                };
+                if let Some(p) = self.popup.as_mut() {
+                    p.toggle(&self.g, &mut self.sys, k, anchor, lang.as_deref());
+                }
+            }
+        }
+    }
+
+    /// `popup calendar` from a key or tessel-msg: under that module on the focused monitor's
+    /// bar (or any bar that has it), else at the top of the focused monitor.
+    fn popup_by_name(&mut self, name: &str) {
+        let Some(kind) = popup::Kind::parse(name) else { return };
+        let focused = self.state.monitors.iter().find(|m| m.focused).map(|m| m.device.clone());
+        let mut order: Vec<usize> = (0..self.bars.len()).collect();
+        order.sort_by_key(|i| Some(&self.bars[*i].mon.device) != focused.as_ref());
+        let found = order.iter().find_map(|i| self.bars[*i].module_anchor(kind.module()));
+        let (anchor, lang) = found.unwrap_or_else(|| {
+            let all = monitors::enumerate();
+            let m = all.iter().find(|m| Some(&m.device) == focused.as_ref()).or(all.first());
+            let r = m.map(|m| m.work).unwrap_or_default();
+            (RECT { left: r.x + r.w / 2, top: r.y, right: r.x + r.w / 2, bottom: r.y }, None)
+        });
+        if let Some(p) = self.popup.as_mut() {
+            p.toggle(&self.g, &mut self.sys, kind, anchor, lang.as_deref());
         }
     }
 

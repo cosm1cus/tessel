@@ -137,13 +137,13 @@ and default actions.
 | `scratchpad` | `{count}` | `shown` | Visible only when there are hidden windows; click — `scratchpad`. Default `"S·{count}"`. |
 | `title` | `{title}`, `{app}` (exe without `.exe`) | — | `max_width` ≤ 1 is a fraction of the panel width (default `0.42`); `icon_size = 0` — no window icon. |
 | `tray` | — | — | Tray icons: `icon_size`, `spacing`, `border` (line on the left), `icon_color` (color of "⌃"). Primary monitor only. |
-| `cpu` | `{usage}` | by `states` (default `warning = 85`) | `meter = true`, click — Task Manager. |
-| `mem` | `{percentage}`, `{used}`, `{total}`, `{avail}` | by `states` (default `warning = 85`) | `meter = true`, click — Task Manager. |
-| `net` | `{down}`, `{up}` | `wifi`, `wired`, `disconnected` | Icon by state; offline — `OFF`. Click — Quick Settings (Win+A). |
-| `volume` | `{volume}` | `silent` (0%), `muted`, `unavailable` | Icon by level from `format_icons`; click — Win+A; right/middle — mute; scroll — ±`step` % (default 2). |
+| `cpu` | `{usage}` | by `states` (default `warning = 85`) | `meter = true`, click — [popup](#popups), right click — Task Manager. |
+| `mem` | `{percentage}`, `{used}`, `{total}`, `{avail}` | by `states` (default `warning = 85`) | `meter = true`, click — [popup](#popups), right click — Task Manager. |
+| `net` | `{down}`, `{up}` | `wifi`, `wired`, `disconnected` | Icon by state; offline — `OFF`. Click — [popup](#popups), right click — Quick Settings (Win+A). |
+| `volume` | `{volume}` | `silent` (0%), `muted`, `unavailable` | Icon by level from `format_icons`; click — [popup](#popups); right/middle — mute; scroll — ±`step` % (default 2). |
 | `kbd` | `{lang}` | — | Keyboard layout language; click — switch (Win+Space). |
 | `battery` | `{capacity}` | `charging` / `discharging`; thresholds are **"at most"** (default `critical = 15`) | Hidden when there is no battery. `meter = true`. |
-| `clock` | strftime (see below) | — | `format` (`"%H:%M"`), `format_date` (`"%a, %-d %b"`, second line; empty — none), `lang` (`"en"` by default, `"uk"` for Ukrainian names), `tooltip` is strftime too. Click — notification center (Win+N). |
+| `clock` | strftime (see below) | — | `format` (`"%H:%M"`), `format_date` (`"%a, %-d %b"`, second line; empty — none), `lang` (`"en"` by default, `"uk"` for Ukrainian names), `tooltip` is strftime too. Click — [calendar](#popups), right click — notification center (Win+N). |
 | `disk` | `{free}`, `{total}`, `{used}`, `{used_pct}`, `{free_pct}`, `{path}` | by `states` on used % (default `warning = 90`) | `path` (default `"C:\\"`), `interval` 30 s. Polled in the background — a sleeping network drive does not stall the bar. |
 | `gpu` | `{util}`, `{mem_util}`, `{temp}`, `{mem_used}`, `{mem_total}`, `{mem_pct}`, `{name}` | by `states` on `{util}` (default `warning = 85`) | NVIDIA only (nvml.dll from the driver); otherwise the module is hidden. `device` (0…), `interval` 2 s. |
 | `media` | `{title}`, `{artist}`, `{album}`, `{app}`, `{song}` ("artist — title"), `{status}` | `playing`, `paused` | What's playing (Windows SMTC: browsers, Spotify, players). Click — play/pause, right — next, scroll — previous/next. `hide_paused`, `max_width` (default 260), `interval` 2 s. |
@@ -340,6 +340,7 @@ The action string in `on_click`, `on_right_click`, `on_middle_click`, `on_scroll
 | `"volume-mute"` | Mute / unmute. |
 | `"media-toggle"`, `"media-next"`, `"media-prev"` | Control what's playing (SMTC). |
 | `"tray-toggle"` | Show / hide overflow tray icons. |
+| `"popup"` | The module's own [popup](#popups) (clock, volume, net, cpu, mem). |
 | `"keys win+shift+s"` | Press a key combination: `win`, `ctrl`, `shift`, `alt`, letters, digits, `f1`–`f24`, `space`, `tab`, `enter`, `esc`, `backspace`, `delete`, arrows, `home`, `end`, `pageup`, `pagedown`, `print`, `mute`, `play`. |
 | `"exec <program> [arguments]"` | Launch a program, file, shortcut or URL (visible, without administrator rights). |
 | `"shell <command>"` | Run a command in a hidden console (`cmd.exe`), output is ignored; killed after 10 min. Programs it starts (`start …`) keep running. |
@@ -348,6 +349,33 @@ The action string in `on_click`, `on_right_click`, `on_middle_click`, `on_scroll
 
 Launch programs with `exec`: a string without a known keyword is treated as a Tessel command, and if no
 such command exists the action is ignored with a warning in the log.
+
+## Popups
+
+A click on the clock, volume, network, CPU or memory module opens its popup under the module (over it
+when the bar is at the bottom). It is drawn with the launcher's look (`[style.launcher]` of the theme).
+Esc, a click elsewhere or a second click on the module closes it.
+
+| Popup | Module | What is in it |
+|---|---|---|
+| Calendar | `clock` | The month with today marked, ISO week numbers; the wheel, ← → or PgUp/PgDn turn months, Home returns. The first day of the week comes from the Windows region settings; names follow the module's `lang`. |
+| Sound | `volume` | The master volume (drag or scroll), mute, the output devices (a click makes one the default), the volume of every app that plays sound. |
+| Network | `net` | Download/upload over 2 min, every connected adapter (IPv4, IPv6, gateway, link speed), Wi-Fi networks: a click on a known one connects, an unknown one opens the Wi-Fi settings. |
+| CPU | `cpu` | Usage over 2 min, the model, processes and threads, uptime, the busiest apps (processes of one exe summed). |
+| Memory | `mem` | Usage over 2 min, in use / available / committed / cached, the largest apps (private working set). |
+
+The popup is an action like any other: `on_click = "popup"` is the default of those five modules, and
+you can move it to another button (`on_right_click = "popup"`) or replace it (`on_click = "task-manager"`).
+From a key or a script: the `popup calendar|sound|network|cpu|memory` command (e.g.
+`"alt+c" = "popup calendar"`, or `tessel-msg popup sound`) opens it under that module on the focused
+monitor's bar.
+
+Processes are only looked at while the CPU or memory popup is open (once a second); the graphs use the
+bar's own 2 s polling, so they cost nothing when no popup is open.
+
+Wi-Fi names: since Windows 11 24H2 desktop apps see them only when *Settings → Privacy & security →
+Location → Let desktop apps access your location* is on. Without it the popup says so and still shows
+the adapters.
 
 ## Format strings
 

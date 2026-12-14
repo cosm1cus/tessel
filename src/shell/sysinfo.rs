@@ -45,7 +45,30 @@ pub enum Net {
     Wifi,
 }
 
+/// The last `HISTORY` slow samples (2 s apart): the popups draw them as graphs.
+pub const HISTORY: usize = 60;
+
+#[derive(Default)]
+pub struct History {
+    pub cpu: std::collections::VecDeque<f32>,
+    pub mem: std::collections::VecDeque<f32>,
+    pub down: std::collections::VecDeque<f32>,
+    pub up: std::collections::VecDeque<f32>,
+}
+
+impl History {
+    fn push(&mut self, s: &Snapshot) {
+        for (q, v) in [(&mut self.cpu, s.cpu as f32), (&mut self.mem, s.mem as f32), (&mut self.down, s.down as f32), (&mut self.up, s.up as f32)] {
+            if q.len() == HISTORY {
+                q.pop_front();
+            }
+            q.push_back(v);
+        }
+    }
+}
+
 pub struct SysInfo {
+    pub hist: History,
     cpu_prev: Option<(u64, u64)>,
     net_prev: Option<(Instant, u64, u64)>,
     vol: Option<IAudioEndpointVolume>,
@@ -59,7 +82,7 @@ fn ft(f: FILETIME) -> u64 {
 
 impl SysInfo {
     pub fn new() -> SysInfo {
-        let mut s = SysInfo { cpu_prev: None, net_prev: None, vol: None, vol_age: None, snap: Snapshot::default() };
+        let mut s = SysInfo { hist: History::default(), cpu_prev: None, net_prev: None, vol: None, vol_age: None, snap: Snapshot::default() };
         s.poll_slow();
         s.poll_fast();
         s
@@ -95,6 +118,10 @@ impl SysInfo {
             } else {
                 None
             };
+        }
+        // the first sample has no rates yet
+        if self.cpu_prev.is_some() && self.net_prev.is_some() {
+            self.hist.push(&self.snap);
         }
     }
 
@@ -207,6 +234,25 @@ impl SysInfo {
                 }
             }
         }
+        self.poll_volume();
+    }
+
+    /// Master volume, 0…1 (unmutes when above zero).
+    pub fn set_volume(&mut self, frac: f32) {
+        if let Some(v) = self.endpoint() {
+            unsafe {
+                let _ = v.SetMasterVolumeLevelScalar(frac.clamp(0.0, 1.0), std::ptr::null());
+                if frac > 0.0 {
+                    let _ = v.SetMute(false, std::ptr::null());
+                }
+            }
+        }
+        self.poll_volume();
+    }
+
+    /// The default output device changed: talk to the new one.
+    pub fn reconnect_audio(&mut self) {
+        self.vol = None;
         self.poll_volume();
     }
 

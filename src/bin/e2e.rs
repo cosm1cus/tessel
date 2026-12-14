@@ -295,6 +295,10 @@ fn cheatsheet_window() -> Option<isize> {
     win::top_level_windows().into_iter().find(|h| win::class(*h) == "TesselCheatsheet" && win::visible(*h))
 }
 
+fn popup_window() -> Option<isize> {
+    win::top_level_windows().into_iter().find(|h| win::class(*h) == "TesselPopup" && win::visible(*h))
+}
+
 fn launcher_window() -> Option<isize> {
     win::top_level_windows().into_iter().find(|h| win::class(*h) == "TesselLauncher" && win::visible(*h))
 }
@@ -852,7 +856,8 @@ fn shell_test(root: &Path, exe: &Path) {
     let out = root.join("out").join("shell");
     let _ = std::fs::remove_dir_all(&out);
     std::fs::create_dir_all(&out).unwrap();
-    println!("Shell test: ~40 s. DO NOT touch the keyboard or mouse.");
+    let _ = MSG_EXE.set(exe.parent().unwrap().join("tessel-msg.exe"));
+    println!("Shell test: ~1 min. DO NOT touch the keyboard or mouse.");
     std::thread::sleep(Duration::from_secs(2));
     let mut t = T {
         out: out.clone(),
@@ -1148,6 +1153,57 @@ fn shell_test(root: &Path, exe: &Path) {
     chord(&[LALT], '/');
     std::thread::sleep(Duration::from_millis(500));
     t.check(cheatsheet_window().is_none(), "a second Alt+/ hides the cheatsheet");
+
+    // ---- bar popups: calendar, sound, network, CPU, memory ----
+    let mut popup_shots = String::new();
+    for name in ["calendar", "sound", "network", "cpu", "memory"] {
+        win::focus(a);
+        std::thread::sleep(Duration::from_millis(300));
+        let o = tmsg(&["popup", name]);
+        let p = poll(3000, || popup_window().is_some()).then(popup_window).flatten();
+        t.check(o.code == Some(0) && p.is_some(), &format!("tessel-msg popup {name} opens it"));
+        let Some(p) = p else { continue };
+        t.check(win::foreground() == p, &format!("the {name} popup has input focus"));
+        // two ticks: live data (processes, Wi-Fi, apps) arrives after the first second
+        std::thread::sleep(Duration::from_millis(2200));
+        if let Some(r) = win::frame_rect(p) {
+            let m = t.mons.iter().find(|m| m.rect.contains(r.center().0, r.center().1)).cloned();
+            t.check(
+                m.as_ref().is_some_and(|m| r.x >= m.rect.x && r.y >= m.rect.y && r.right() <= m.rect.right() && r.bottom() <= m.rect.bottom()),
+                &format!("the {name} popup fits on its monitor ({}x{} at {},{})", r.w, r.h, r.x, r.y),
+            );
+            let bar = bar_windows().into_iter().filter_map(win::frame_rect).find(|b| b.contains(r.center().0, b.center().1));
+            t.check(
+                bar.is_some_and(|b| r.y >= b.bottom() - 2 || r.bottom() <= b.y + 2),
+                &format!("the {name} popup sits next to the bar, not over it"),
+            );
+            screenshot_region(&t.out.join(format!("popup-{name}.png")), r.x, r.y, r.w, r.h, 1);
+            popup_shots.push_str(&format!("\n`popup {name}`:\n\n![](popup-{name}.png)\n"));
+            // a click on the module under it closes it, a second click opens it again
+            if let Some(b) = bar {
+                // the popup sets where its module is (it may be pushed off-center at the edge)
+                let ax = unsafe { GetPropW(HWND(p as _), w!("TesselAnchor")) }.0 as isize as i32;
+                let (mx, my) = (if ax != 0 { ax } else { r.center().0 }, b.center().1);
+                click(mx, my);
+                std::thread::sleep(Duration::from_millis(500));
+                t.check(popup_window().is_none(), &format!("a click on the {name} module closes its popup"));
+                click(mx, my);
+                let again = poll(2000, || popup_window().is_some());
+                t.check(again, &format!("a click on the {name} module opens its popup"));
+            }
+        }
+        tap_vk(0x1B);
+        std::thread::sleep(Duration::from_millis(400));
+        t.check(popup_window().is_none(), &format!("Esc closes the {name} popup"));
+    }
+    let _ = write!(t.report, "\nBar popups:\n{popup_shots}");
+    win::focus(a);
+    std::thread::sleep(Duration::from_millis(300));
+    let o = tmsg(&["popup", "calendar"]);
+    let opened = o.code == Some(0) && poll(3000, || popup_window().is_some());
+    win::focus(a);
+    std::thread::sleep(Duration::from_millis(600));
+    t.check(opened && popup_window().is_none(), "the popup closes when another window takes the focus");
 
     // ---- TaskbarCreated does not loop ----
     let tb0 = TB_CREATED.load(std::sync::atomic::Ordering::Relaxed);

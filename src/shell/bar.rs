@@ -356,6 +356,31 @@ impl Bar {
         }
     }
 
+    /// The module under a screen point, for its popup: where it is on screen (the bar's full
+    /// height), its type and its `lang`.
+    pub fn popup_anchor(&self, sx: i32, sy: i32) -> Option<(RECT, Kind, Option<String>)> {
+        let top = self.top();
+        let (x, y) = ((sx - self.mon.rect.x) as f32, (sy - top) as f32);
+        let (r, i) = self.hits.iter().find_map(|(r, h)| match h {
+            Hit::Module(i) | Hit::Cell(i, _) if r.contains(x, y) => Some((*r, *i)),
+            _ => None,
+        })?;
+        let it = self.items.get(i)?;
+        let left = self.mon.rect.x + r.x.round() as i32;
+        let rect = RECT { left, top, right: left + r.w.round() as i32, bottom: top + self.h };
+        Some((rect, it.kind, it.cfg.lang.clone()))
+    }
+
+    /// The first module of a type on this bar, for `popup <name>`.
+    pub fn module_anchor(&self, kind: Kind) -> Option<(RECT, Option<String>)> {
+        let (r, it) = self.hits.iter().find_map(|(r, h)| match h {
+            Hit::Module(i) => self.items.get(*i).filter(|it| it.kind == kind).map(|it| (*r, it)),
+            _ => None,
+        })?;
+        let (top, left) = (self.top(), self.mon.rect.x + r.x.round() as i32);
+        Some((RECT { left, top, right: left + r.w.round() as i32, bottom: top + self.h }, it.cfg.lang.clone()))
+    }
+
     pub fn hit(&self, x: i32, y: i32) -> Option<Hit> {
         let (x, y) = (x as f32, y as f32);
         self.hits.iter().find(|(r, _)| r.contains(x, y)).map(|(_, h)| *h)

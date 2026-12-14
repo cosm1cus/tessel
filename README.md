@@ -110,10 +110,13 @@ At the top of every monitor; the space under it is reserved (AppBar), so tiles n
   workspaces 01–09 (the current one in brackets, blue means visible on another monitor, a dot means it has windows;
   click to switch, scroll for the neighbouring one), `S·n`: windows in the scratchpad.
 - Centre: the focused window. Hovering a tray icon shows its tooltip here.
-- Right: tray (primary monitor only; icons beyond `tray_max` go under an arrow), CPU and memory
-  (click opens Task Manager), network (click: Win+A), volume (scroll ±2, right click mutes),
-  keyboard layout (click: Win+Space), clock (click: Win+N; English day and month names by default,
-  `lang = "uk"` in `[bar.module.clock]` for Ukrainian).
+- Right: tray (primary monitor only; icons beyond `tray_max` go under an arrow), CPU and memory,
+  network, volume (scroll ±2, right click mutes), keyboard layout (click: Win+Space), clock (English day
+  and month names by default, `lang = "uk"` in `[bar.module.clock]` for Ukrainian).
+- A click on the clock, volume, network, CPU or memory opens its popup: a calendar, the sound mixer with
+  output devices, the adapters and Wi-Fi networks, CPU / memory graphs with the busiest apps
+  ([details](docs/customization/bar.md#popups)). The right click keeps the old action (Win+N, mute,
+  Win+A, Task Manager).
 - Hides when a fullscreen game is running on the monitor.
 
 ## Dock

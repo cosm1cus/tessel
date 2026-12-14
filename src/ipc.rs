@@ -92,6 +92,8 @@ pub enum Event {
     Launcher,
     /// Show / hide the key cheatsheet (Alt+/).
     Cheatsheet,
+    /// Show / hide a bar popup ("calendar", "sound", "network", "cpu", "memory").
+    Popup { name: String },
     /// The core is shutting down; the shell should exit too.
     Quit,
     // ---- hook events: only for clients that sent Request::Subscribe ----

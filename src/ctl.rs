@@ -39,7 +39,7 @@ State queries (JSON, indented by default; --compact: one line):
 Events:
   tessel-msg subscribe [event…]     print events as JSON lines until stopped (Ctrl+C)
     Events: startup workspace focus open close monitors game pause submap quit
-           (no arguments: all of these), plus state, launcher and cheatsheet on request only;
+           (no arguments: all of these), plus state, launcher, cheatsheet and popup on request only;
            all: everything.
 
 Other:
@@ -55,7 +55,7 @@ Non-Latin characters in JSON are escaped (\\uXXXX), so the output is safe to rea
 pub const DEFAULT_EVENTS: &[&str] =
     &["startup", "workspace", "focus", "open", "close", "monitors", "game", "pause", "submap", "quit"];
 /// Events that can be named explicitly (besides all the default ones).
-const EXTRA_EVENTS: &[&str] = &["state", "launcher", "cheatsheet"];
+const EXTRA_EVENTS: &[&str] = &["state", "launcher", "cheatsheet", "popup"];
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Mode {
