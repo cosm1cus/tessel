@@ -52,6 +52,8 @@ pub struct Monitor {
 
 /// How long after a launch new windows still open on the monitor it started from.
 const LAUNCH_WINDOW: Duration = Duration::from_secs(10);
+/// How long the layout waits for a window to tell its minimum size (a busy app is skipped).
+const MIN_ASK_MS: u32 = 50;
 
 pub struct Wm {
     pub cfg: Config,
@@ -67,9 +69,6 @@ pub struct Wm {
     elevated: bool,
     /// Minimum sizes of windows that do not shrink to their cell.
     mins: layout::Mins,
-    /// A window seen too big once: (the cell it was given, its size then). A minimum is only
-    /// believed when a second check finds the same thing, not on a window caught mid-resize.
-    min_suspects: HashMap<isize, (Rect, (i32, i32))>,
     /// Checks run for the current layout (bounded: a window that never settles stops them).
     verify_rounds: u8,
     /// Where we put each tiled window in the last layout.
@@ -128,7 +127,6 @@ impl Wm {
             elevated: win::self_elevated(),
             targets: HashMap::new(),
             mins: layout::Mins::new(),
-            min_suspects: HashMap::new(),
             verify_rounds: 0,
             layout_gen: 0,
             pending: HashMap::new(),
@@ -714,7 +712,6 @@ impl Wm {
         self.detach(h);
         self.wins.remove(&h);
         self.mins.remove(&h);
-        self.min_suspects.remove(&h);
         self.forget_decor(h);
         hooks::emit(&self.cfg.hooks, HookEvent::Close { hwnd: h });
         if self.journal.data.cloaked.contains(&h) {
@@ -861,7 +858,11 @@ impl Wm {
 
     /// Windows with a minimum size (Claude, Telegram…) do not shrink to their cell
     /// and overlap their neighbours. We move the tree border so they get enough room.
-    /// Returns (a minimum changed, check again later: a window is still moving or not confirmed).
+    /// The minimum is the one the window itself gives Windows (WM_GETMINMAXINFO), asked when it
+    /// did not fit its cell or already has one: guessing it from the window's size took windows
+    /// that resize a beat late (Electron, mid-animation) for huge ones. A window that does not
+    /// answer has none and overlaps its neighbour, as tiled windows do in i3 / Hyprland.
+    /// Returns (a minimum changed, check again later: a window is still moving).
     fn learn_min_sizes(&mut self, ws: usize) -> (bool, bool) {
         let (mut changed, mut again) = (false, false);
         if self.ws[ws].fullscreen.is_some() {
@@ -872,49 +873,28 @@ impl Wm {
             if win::minimized(h) {
                 continue;
             }
-            // mid-animation (opening, moving) a window is any size: that is not its minimum
+            // mid-animation (opening, moving) a window is any size: check it once it has landed
             if anim::active(h) {
                 again = true;
                 continue;
             }
-            let old = self.mins.get(&h).copied().unwrap_or((0, 0));
-            let mut new = old;
-            let (wide, tall) = (actual.w > target.w + 4, actual.h > target.h + 4);
-            if wide || tall {
-                // believe it only when a second look finds the same size in the same cell
-                // (Electron and others resize a beat later than they are told)
-                let same = |a: (i32, i32)| (a.0 - actual.w).abs() <= 4 && (a.1 - actual.h).abs() <= 4;
-                match self.min_suspects.get(&h) {
-                    Some((t, seen)) if *t == target && same(*seen) => {
-                        self.min_suspects.remove(&h);
+            let old = self.mins.get(&h).copied();
+            let overflows = actual.w > target.w + 4 || actual.h > target.h + 4;
+            if !overflows && old.is_none() {
+                continue;
+            }
+            let new = win::min_frame(h, MIN_ASK_MS);
+            if new != old {
+                let exe = self.wins.get(&h).map(|w| w.exe.as_str()).unwrap_or("?");
+                match new {
+                    Some((w, hh)) => {
+                        log::info(format!("window {h:#x} [{exe}] has a minimum size of {w}x{hh}, accounting for it in the layout"));
+                        self.mins.insert(h, (w, hh));
                     }
-                    _ => {
-                        self.min_suspects.insert(h, (target, (actual.w, actual.h)));
-                        again = true;
-                        continue;
+                    None => {
+                        self.mins.remove(&h);
                     }
                 }
-            } else {
-                self.min_suspects.remove(&h);
-            }
-            if wide {
-                new.0 = new.0.max(actual.w);
-            } else if actual.w + 4 >= target.w && target.w < old.0 {
-                new.0 = target.w; // shrank less than we thought
-            }
-            if tall {
-                new.1 = new.1.max(actual.h);
-            } else if actual.h + 4 >= target.h && target.h < old.1 {
-                new.1 = target.h;
-            }
-            if new != old {
-                log::info(format!(
-                    "window {h:#x} [{}] has a minimum size of {}x{}, accounting for it in the layout",
-                    self.wins.get(&h).map(|w| w.exe.as_str()).unwrap_or("?"),
-                    new.0,
-                    new.1
-                ));
-                self.mins.insert(h, new);
                 changed = true;
             }
         }

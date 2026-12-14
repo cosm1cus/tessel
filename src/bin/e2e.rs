@@ -34,6 +34,23 @@ static TB_CREATED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::
 /// How many characters (WM_CHAR) the test windows received — whether a key reached the app.
 static CHARS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
+/// How a test window answers being moved and sized (one window per thread, so per thread).
+#[derive(Clone, Copy, Default)]
+struct Manner {
+    /// Smallest frame it accepts (WM_GETMINMAXINFO), physical px; 0 — the system's.
+    min: (i32, i32),
+    /// Apply a new position only this long after the last request (as Electron apps lag behind).
+    lazy_ms: u32,
+}
+
+const T_LAZY: usize = 77;
+
+thread_local! {
+    static MANNER: std::cell::Cell<Manner> = std::cell::Cell::new(Manner::default());
+    /// A lazy window's last requested position, and whether it is applying it right now.
+    static WANTED: std::cell::Cell<(Option<RECT>, bool)> = const { std::cell::Cell::new((None, false)) };
+}
+
 unsafe extern "system" fn victim_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {
         if m == RegisterWindowMessageW(w!("TaskbarCreated")) && GetWindowLongPtrW(h, GWLP_USERDATA) == 0 {
@@ -42,7 +59,49 @@ unsafe extern "system" fn victim_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -
         if m == WM_CHAR {
             CHARS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
+        let manner = MANNER.with(|c| c.get());
         match m {
+            WM_GETMINMAXINFO if manner.min != (0, 0) => {
+                let mmi = &mut *(lp.0 as *mut MINMAXINFO);
+                mmi.ptMinTrackSize = POINT { x: manner.min.0, y: manner.min.1 };
+                LRESULT(0)
+            }
+            WM_WINDOWPOSCHANGING if manner.lazy_ms > 0 => {
+                let pos = &mut *(lp.0 as *mut WINDOWPOS);
+                let (pending, applying) = WANTED.with(|c| c.get());
+                if !applying && !pos.flags.contains(SWP_NOMOVE | SWP_NOSIZE) {
+                    // a move and a size sent apart add up to one request
+                    let mut cur = RECT::default();
+                    let _ = GetWindowRect(h, &mut cur);
+                    let cur = pending.unwrap_or(cur);
+                    let x = if pos.flags.contains(SWP_NOMOVE) { cur.left } else { pos.x };
+                    let y = if pos.flags.contains(SWP_NOMOVE) { cur.top } else { pos.y };
+                    let (cx, cy) =
+                        if pos.flags.contains(SWP_NOSIZE) { (cur.right - cur.left, cur.bottom - cur.top) } else { (pos.cx, pos.cy) };
+                    // remember it and stay where we are for now
+                    WANTED.with(|c| c.set((Some(RECT { left: x, top: y, right: x + cx, bottom: y + cy }), false)));
+                    pos.flags |= SWP_NOMOVE | SWP_NOSIZE;
+                    SetTimer(Some(h), T_LAZY, manner.lazy_ms, None);
+                }
+                DefWindowProcW(h, m, wp, lp)
+            }
+            WM_TIMER if wp.0 == T_LAZY => {
+                let _ = KillTimer(Some(h), T_LAZY);
+                if let (Some(r), _) = WANTED.with(|c| c.get()) {
+                    WANTED.with(|c| c.set((None, true)));
+                    let _ = SetWindowPos(
+                        h,
+                        None,
+                        r.left,
+                        r.top,
+                        r.right - r.left,
+                        r.bottom - r.top,
+                        SWP_NOZORDER | SWP_NOACTIVATE,
+                    );
+                    WANTED.with(|c| c.set((None, false)));
+                }
+                LRESULT(0)
+            }
             WM_PAINT => {
                 let mut ps = PAINTSTRUCT::default();
                 let dc = BeginPaint(h, &mut ps);
@@ -98,9 +157,15 @@ fn spawn_victim(idx: usize) -> isize {
 
 /// Test window with a custom title (for `match_title` rules).
 fn spawn_victim_titled(idx: usize, title: &str) -> isize {
+    spawn_victim_with(idx, title, Manner::default())
+}
+
+/// Test window that answers sizing its own way (a minimum size, lagging behind).
+fn spawn_victim_with(idx: usize, title: &str, manner: Manner) -> isize {
     let title = title.to_string();
     let (tx, rx) = channel();
     std::thread::spawn(move || unsafe {
+        MANNER.with(|c| c.set(manner));
         let hinst = GetModuleHandleW(PCWSTR::null()).map(|m| HINSTANCE(m.0)).unwrap_or_default();
         let class = w!("TesselE2EVictim");
         let wc = WNDCLASSEXW {
@@ -791,6 +856,59 @@ fn main() {
     send(key_input(LALT.0, LALT.1, true));
     let d = t.snap(&format!("Held Alt+{ws_w} (auto-repeat)"));
     t.check(d.mon_ws.get(mon_m - 1) == Some(&ws_w), &format!("a single switch to ws {ws_w}"));
+
+    // 13b. minimum sizes: a window that only resizes late must not be taken for one that
+    // cannot shrink (that squeezed its neighbours to a line), a real minimum is honoured
+    let ws_n = (1..=9).find(|n| ![ws_w, ws_o, ws_h, ws_e].contains(n)).unwrap();
+    chord(&[LALT], digit(ws_n));
+    std::thread::sleep(Duration::from_millis(600));
+    let area = work_area(&t.mons[mon_m - 1]);
+    let mins_logged = || {
+        let b = std::fs::read(tessel::log::data_dir().join("tessel.log")).unwrap_or_default();
+        String::from_utf8_lossy(&b).matches("has a minimum size").count()
+    };
+    let thin = |h: isize| win::frame_rect(h).is_none_or(|r| r.w < area.w / 10 || r.h < area.h / 10);
+    let close_all = |hs: &[isize]| {
+        for h in hs {
+            unsafe {
+                let _ = PostMessageW(Some(HWND(*h as _)), WM_CLOSE, WPARAM(0), LPARAM(0));
+            }
+        }
+        std::thread::sleep(Duration::from_millis(800));
+    };
+    let before = mins_logged();
+    let late = spawn_victim_with(8, "TESSEL-E2E I", Manner { lazy_ms: 300, ..Default::default() });
+    t.names.insert(late, 'I');
+    std::thread::sleep(Duration::from_millis(700));
+    let e = spawn_victim(4);
+    t.names.insert(e, 'E');
+    std::thread::sleep(Duration::from_millis(700));
+    let f = spawn_victim(5);
+    t.names.insert(f, 'F');
+    std::thread::sleep(Duration::from_millis(3000));
+    t.snap(&format!("ws {ws_n}: I resizes 0.3 s after it is told, then E and F open"));
+    t.check([late, e, f].iter().all(|h| !thin(*h)), "no window is squeezed to a line (each ≥ 10% of the screen)");
+    t.check(t.no_overlap(&[late, e, f]), "I, E and F do not overlap");
+    t.check(mins_logged() == before, "a window that resizes late is not taken for one with a minimum size");
+    close_all(&[late, e, f]);
+
+    // the frame is the window minus its invisible borders: ask for a little more
+    let need = area.w * 65 / 100;
+    let mm = spawn_victim_with(6, "TESSEL-E2E G", Manner { min: (need + 20, 200), ..Default::default() });
+    t.names.insert(mm, 'G');
+    std::thread::sleep(Duration::from_millis(700));
+    let g = spawn_victim(7);
+    t.names.insert(g, 'H');
+    std::thread::sleep(Duration::from_millis(3000));
+    t.snap(&format!("G is at least {need} px wide, H opens next to it"));
+    let (rm, rg) = (win::frame_rect(mm).unwrap_or_default(), win::frame_rect(g).unwrap_or_default());
+    t.check(rm.w >= need - 4, &format!("G gets the width it needs ({} of {need} px)", rm.w));
+    t.check(!thin(g), &format!("H next to it is not squeezed ({}x{})", rg.w, rg.h));
+    t.check(t.no_overlap(&[mm, g]), "G and H do not overlap");
+    t.check(mins_logged() > before, "the minimum of G is noticed (tessel.log)");
+    close_all(&[mm, g]);
+    chord(&[LALT], digit(ws_w));
+    std::thread::sleep(Duration::from_millis(500));
 
     // 14. Alt+Q
     win::focus(b);

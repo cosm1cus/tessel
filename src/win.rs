@@ -365,6 +365,50 @@ pub fn responsive(h: isize, ms: u32) -> bool {
     r.0 != 0
 }
 
+/// The smallest visible frame the window accepts, in physical pixels: the minimum it gives Windows
+/// itself (WM_GETMINMAXINFO), less its invisible borders. None when it does not answer within
+/// `ms` (a busy app is not waited for) or keeps the system's default minimum.
+pub fn min_frame(h: isize, ms: u32) -> Option<(i32, i32)> {
+    use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
+    use windows::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI};
+    let mut mmi = MINMAXINFO::default();
+    let mut res = 0usize;
+    let ok = unsafe {
+        SendMessageTimeoutW(
+            hwnd(h),
+            WM_GETMINMAXINFO,
+            WPARAM(0),
+            LPARAM(&mut mmi as *mut MINMAXINFO as isize),
+            SMTO_ABORTIFHUNG | SMTO_BLOCK,
+            ms,
+            Some(&mut res),
+        )
+    };
+    if ok.0 == 0 {
+        return None;
+    }
+    let (w, h_) = (mmi.ptMinTrackSize.x, mmi.ptMinTrackSize.y);
+    // the system default (SM_CXMINTRACK…) says nothing about the app
+    let (dw, dh) = unsafe { (GetSystemMetrics(SM_CXMINTRACK), GetSystemMetrics(SM_CYMINTRACK)) };
+    if w <= dw && h_ <= dh {
+        return None;
+    }
+    // an app that is not per-monitor aware answers in its own (smaller) pixels
+    let scale = unsafe {
+        let own = GetDpiForWindow(hwnd(h));
+        let (mut x, mut y) = (96u32, 96u32);
+        let _ = GetDpiForMonitor(MonitorFromWindow(hwnd(h), MONITOR_DEFAULTTONEAREST), MDT_EFFECTIVE_DPI, &mut x, &mut y);
+        if own == 0 || x == 0 { 1.0 } else { x as f32 / own as f32 }
+    };
+    let (w, h_) = ((w as f32 * scale).round() as i32, (h_ as f32 * scale).round() as i32);
+    // the answer is for the whole window rect; the layout places the visible frame
+    let (bw, bh) = match (window_rect(h), frame_rect(h)) {
+        (Some(wr), Some(fr)) => ((wr.w - fr.w).max(0), (wr.h - fr.h).max(0)),
+        _ => (0, 0),
+    };
+    Some(((w - bw).max(0), (h_ - bh).max(0)))
+}
+
 /// How long `fade` / `unfade` wait for a window before leaving it alone.
 const STYLE_WAIT_MS: u32 = 100;
 
