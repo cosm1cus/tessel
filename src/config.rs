@@ -412,7 +412,7 @@ pub enum Command {
     Launcher,
     /// Show / hide the key cheatsheet.
     Cheatsheet,
-    /// Show / hide a bar popup: calendar, sound, network, cpu, memory.
+    /// Show / hide a bar popup: calendar, sound, network, cpu, memory, gpu.
     Popup(String),
     /// Show / hide the scratchpad (special workspace in Hyprland).
     Scratchpad,
@@ -509,8 +509,8 @@ pub fn parse_command(s: &str) -> Result<Command, String> {
         "launcher" => Command::Launcher,
         "cheatsheet" => Command::Cheatsheet,
         "popup" => match arg {
-            "calendar" | "sound" | "network" | "cpu" | "memory" => Command::Popup(arg.to_string()),
-            _ => return Err(format!("popup: \"{arg}\" — expected calendar, sound, network, cpu or memory")),
+            "calendar" | "sound" | "network" | "cpu" | "memory" | "gpu" => Command::Popup(arg.to_string()),
+            _ => return Err(format!("popup: \"{arg}\" — expected calendar, sound, network, cpu, memory or gpu")),
         },
         "scratchpad" => Command::Scratchpad,
         "move-to-scratchpad" => Command::MoveToScratchpad,

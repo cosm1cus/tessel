@@ -145,7 +145,7 @@ and default actions.
 | `battery` | `{capacity}` | `charging` / `discharging`; thresholds are **"at most"** (default `critical = 15`) | Hidden when there is no battery. `meter = true`. |
 | `clock` | strftime (see below) | — | `format` (`"%H:%M"`), `format_date` (`"%a, %-d %b"`, second line; empty — none), `lang` (`"en"` by default, `"uk"` for Ukrainian names), `tooltip` is strftime too. Click — [calendar](#popups), right click — notification center (Win+N). |
 | `disk` | `{free}`, `{total}`, `{used}`, `{used_pct}`, `{free_pct}`, `{path}` | by `states` on used % (default `warning = 90`) | `path` (default `"C:\\"`), `interval` 30 s. Polled in the background — a sleeping network drive does not stall the bar. |
-| `gpu` | `{util}`, `{mem_util}`, `{temp}`, `{mem_used}`, `{mem_total}`, `{mem_pct}`, `{name}` | by `states` on `{util}` (default `warning = 85`) | NVIDIA only (nvml.dll from the driver); otherwise the module is hidden, so it is in the default `right` list. Click — Task Manager; the tooltip shows the name, temperature and VRAM. `device` (0…), `interval` 2 s. |
+| `gpu` | `{util}`, `{mem_util}`, `{temp}`, `{mem_used}`, `{mem_total}`, `{mem_pct}`, `{name}`, `{power}` (W), `{clock}` (MHz), `{fan}` (%) | by `states` on `{util}` (default `warning = 85`) | NVIDIA only (nvml.dll from the driver); otherwise the module is hidden, so it is in the default `right` list. Click — the GPU popup, right click — Task Manager; the tooltip shows the name, temperature and VRAM. `device` (0…), `interval` 2 s. |
 | `media` | `{title}`, `{artist}`, `{album}`, `{app}`, `{song}` ("artist — title"), `{status}` | `playing`, `paused` | What's playing (Windows SMTC: browsers, Spotify, players). Click — play/pause, right — next, scroll — previous/next. `hide_paused`, `max_width` (default 260), `interval` 2 s. |
 | `text` | — | — | Plain text: `format`, `label`, `icon`; actions are whatever you set. |
 | `spacer` | — | — | Empty space of `min_width` (default 12 px). |
@@ -352,7 +352,7 @@ such command exists the action is ignored with a warning in the log.
 
 ## Popups
 
-A click on the clock, volume, network, CPU or memory module opens its popup under the module (over it
+A click on the clock, volume, network, CPU, memory or GPU module opens its popup under the module (over it
 when the bar is at the bottom). It is drawn with the launcher's look (`[style.launcher]` of the theme).
 Esc, a click elsewhere or a second click on the module closes it.
 
@@ -363,15 +363,16 @@ Esc, a click elsewhere or a second click on the module closes it.
 | Network | `net` | Download/upload over 2 min, every connected adapter (IPv4, IPv6, gateway, link speed), Wi-Fi networks: a click on a known one connects, an unknown one opens the Wi-Fi settings. |
 | CPU | `cpu` | Usage over 2 min, the model, processes and threads, uptime, the busiest apps (processes of one exe summed). |
 | Memory | `mem` | Usage over 2 min, in use / available / committed / cached, the largest apps (private working set). |
+| GPU | `gpu` | Load over 2 min, the model, video memory, memory controller, temperature, power and its limit, clocks, fan, driver (NVIDIA, from the `gpu` module), and the apps that load the GPU most with their video memory (the "GPU Engine" counters Task Manager uses, any vendor). |
 
-The popup is an action like any other: `on_click = "popup"` is the default of those five modules, and
+The popup is an action like any other: `on_click = "popup"` is the default of those six modules, and
 you can move it to another button (`on_right_click = "popup"`) or replace it (`on_click = "task-manager"`).
-From a key or a script: the `popup calendar|sound|network|cpu|memory` command (e.g.
+From a key or a script: the `popup calendar|sound|network|cpu|memory|gpu` command (e.g.
 `"alt+c" = "popup calendar"`, or `tessel-msg popup sound`) opens it under that module on the focused
 monitor's bar.
 
-Processes are only looked at while the CPU or memory popup is open (once a second); the graphs use the
-bar's own 2 s polling, so they cost nothing when no popup is open.
+Processes (and the GPU counters) are only looked at while the CPU, memory or GPU popup is open (once a
+second); the graphs use the bar's own 2 s polling, so they cost nothing when no popup is open.
 
 Wi-Fi names: since Windows 11 24H2 desktop apps see them only when *Settings → Privacy & security →
 Location → Let desktop apps access your location* is on. Without it the popup says so and still shows

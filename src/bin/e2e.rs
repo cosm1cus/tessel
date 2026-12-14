@@ -1154,9 +1154,9 @@ fn shell_test(root: &Path, exe: &Path) {
     std::thread::sleep(Duration::from_millis(500));
     t.check(cheatsheet_window().is_none(), "a second Alt+/ hides the cheatsheet");
 
-    // ---- bar popups: calendar, sound, network, CPU, memory ----
+    // ---- bar popups: calendar, sound, network, CPU, memory, GPU ----
     let mut popup_shots = String::new();
-    for name in ["calendar", "sound", "network", "cpu", "memory"] {
+    for name in ["calendar", "sound", "network", "cpu", "memory", "gpu"] {
         win::focus(a);
         std::thread::sleep(Duration::from_millis(300));
         let o = tmsg(&["popup", name]);
@@ -1180,7 +1180,9 @@ fn shell_test(root: &Path, exe: &Path) {
             screenshot_region(&t.out.join(format!("popup-{name}.png")), r.x, r.y, r.w, r.h, 1);
             popup_shots.push_str(&format!("\n`popup {name}`:\n\n![](popup-{name}.png)\n"));
             // a click on the module under it closes it, a second click opens it again
-            if let Some(b) = bar {
+            // (the gpu module is on the bar only with an NVIDIA driver)
+            let on_bar = name != "gpu" || std::path::Path::new(r"C:\Windows\System32\nvml.dll").exists();
+            if let Some(b) = bar.filter(|_| on_bar) {
                 // the popup sets where its module is (it may be pushed off-center at the edge)
                 let ax = unsafe { GetPropW(HWND(p as _), w!("TesselAnchor")) }.0 as isize as i32;
                 let (mx, my) = (if ax != 0 { ax } else { r.center().0 }, b.center().1);
@@ -2650,7 +2652,7 @@ fn look_test(root: &Path, exe: &Path, theme: &str) {
         }
     }
     // the bar popups and the cheatsheet
-    for name in ["calendar", "sound", "network", "cpu", "memory"] {
+    for name in ["calendar", "sound", "network", "cpu", "memory", "gpu"] {
         let _ = tmsg(&["popup", name]);
         if poll(2000, || find_visible("TesselPopup").is_some()) {
             std::thread::sleep(Duration::from_millis(2300));

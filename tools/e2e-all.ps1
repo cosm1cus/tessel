@@ -2,7 +2,7 @@
 #   .\tools\e2e-all.ps1                       all suites: core, shell, custom, files
 #   .\tools\e2e-all.ps1 -Suites shell,files   only these
 #   .\tools\e2e-all.ps1 -Suites look           screenshots of every element in -FilesTheme (nocturne)
-#   .\tools\e2e-all.ps1 -Build                cargo build --release first
+#   .\tools\e2e-all.ps1 -Build                cargo build --release once Tessel has stopped
 # A running Tessel is asked to quit first (like Alt+Shift+E) and started again at the end through
 # its scheduled task. Do not touch the keyboard or mouse while it runs (~8 min for all four).
 # Every suite keeps its own report (out\e2e, out\shell, out\e2e-custom, out\files); the summary
@@ -21,11 +21,7 @@ $msg = Join-Path $rel 'tessel-msg.exe'
 $summary = Join-Path $root 'out\e2e-summary.md'
 $folders = @{ core = 'e2e'; shell = 'shell'; custom = 'e2e-custom'; files = 'files'; look = 'look' }
 
-if ($Build) {
-    Push-Location $root
-    try { cargo build --release; if ($LASTEXITCODE) { throw 'cargo build failed' } } finally { Pop-Location }
-}
-if (-not (Test-Path $e2e)) { throw "$e2e is missing: run cargo build --release (or pass -Build)" }
+if (-not $Build -and -not (Test-Path $e2e)) { throw "$e2e is missing: run cargo build --release (or pass -Build)" }
 
 New-Item (Split-Path $summary) -ItemType Directory -Force | Out-Null
 "# e2e $(Get-Date -Format 'yyyy-MM-dd HH:mm')`n" | Out-File $summary -Encoding utf8
@@ -52,6 +48,16 @@ $wasRunning = [bool](Get-Process tessel -ErrorAction SilentlyContinue)
 if (-not (Stop-AllTessel)) {
     Add-Summary 'Tessel did not stop: no tests were run.'
     exit 1
+}
+# build after Tessel stopped: a Tessel running from target\release holds its exes
+if ($Build) {
+    Push-Location $root
+    try { cargo build --release } finally { Pop-Location }
+    if ($LASTEXITCODE) {
+        Add-Summary 'cargo build failed: no tests were run.'
+        if ($wasRunning) { & schtasks.exe /run /tn Tessel | Out-Null }
+        exit 1
+    }
 }
 
 Write-Host 'Do not touch the keyboard or mouse until the tests finish.' -ForegroundColor Yellow

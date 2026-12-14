@@ -389,7 +389,8 @@ device = 0
 priority = 4
 states = { warning = 85 }
 tooltip = "{name}: {util}%, {temp} °C, VRAM {mem_used} of {mem_total}"
-on_click = "task-manager"
+on_click = "popup"
+on_right_click = "task-manager"
 "##;
 
 const BASE_MEDIA: &str = r##"
@@ -480,7 +481,7 @@ pub enum Action {
     Media(MediaCmd),
     Tray(super::tray::Key, super::tray::Button),
     TrayToggle,
-    /// The module's own popup (calendar, sound, network, CPU, memory).
+    /// The module's own popup (calendar, sound, network, CPU, memory, GPU).
     Popup,
 }
 
@@ -955,6 +956,22 @@ pub struct GpuInfo {
     /// Bytes.
     pub mem_used: u64,
     pub mem_total: u64,
+    /// Board power draw and its limit, W (0: the card does not report it).
+    pub power: u32,
+    pub power_limit: u32,
+    /// Graphics and memory clocks, MHz.
+    pub clock: u32,
+    pub mem_clock: u32,
+    /// Fan, % of its maximum (None: no fan reported, e.g. a laptop).
+    pub fan: Option<u32>,
+    pub driver: String,
+}
+
+/// The GPU load over the last samples (for the popup's graph), and how often they are taken.
+#[derive(Clone, Debug, Default)]
+pub struct GpuHistory {
+    pub every_s: f32,
+    pub util: std::collections::VecDeque<f32>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -969,6 +986,7 @@ pub struct Store {
     pub custom: HashMap<String, Output>,
     pub media: Option<MediaInfo>,
     pub gpu: HashMap<u32, GpuInfo>,
+    pub gpu_hist: HashMap<u32, GpuHistory>,
     pub disk: HashMap<String, DiskInfo>,
 }
 

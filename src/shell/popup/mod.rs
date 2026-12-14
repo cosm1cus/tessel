@@ -1,9 +1,10 @@
 //! Popups of the bar modules (`on_click = "popup"`): a calendar under the clock, the sound
-//! mixer under the volume, the network under the network, the CPU and memory monitors.
+//! mixer under the volume, the network under the network, the CPU, memory and GPU monitors.
 //! One window, drawn with the launcher's theme; Esc, a click elsewhere or a second click on
 //! the module closes it. Each popup is a `Content` drawn through the small `Ui` toolkit.
 
 pub mod calendar;
+pub mod gpu;
 pub mod network;
 pub mod sound;
 pub mod system;
@@ -30,6 +31,7 @@ pub enum Kind {
     Network,
     Cpu,
     Memory,
+    Gpu,
 }
 
 impl Kind {
@@ -41,6 +43,7 @@ impl Kind {
             "network" => Kind::Network,
             "cpu" => Kind::Cpu,
             "memory" => Kind::Memory,
+            "gpu" => Kind::Gpu,
             _ => return None,
         })
     }
@@ -54,6 +57,7 @@ impl Kind {
             Kind::Network => M::Net,
             Kind::Cpu => M::Cpu,
             Kind::Memory => M::Mem,
+            Kind::Gpu => M::Gpu,
         }
     }
 
@@ -66,6 +70,7 @@ impl Kind {
             M::Net => Kind::Network,
             M::Cpu => Kind::Cpu,
             M::Mem => Kind::Memory,
+            M::Gpu => Kind::Gpu,
             _ => return None,
         })
     }
@@ -453,6 +458,7 @@ impl Popup {
             Kind::Network => Box::new(network::Network::new()),
             Kind::Cpu => Box::new(system::System::new(system::Focus::Cpu)),
             Kind::Memory => Box::new(system::System::new(system::Focus::Memory)),
+            Kind::Gpu => Box::new(gpu::Gpu::new()),
         };
         let cx = (anchor.left + anchor.right) / 2;
         let cy = (anchor.top + anchor.bottom) / 2;

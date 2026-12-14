@@ -387,7 +387,7 @@ editor = 'notepad.exe "{file}"' # bulk rename (R): {file} is the list of names
 "ctrl+space" = "launcher"
 # All the keys above on one screen (any key closes it).
 "alt+/" = "cheatsheet"
-# Bar popups from the keyboard: calendar, sound, network, cpu, memory.
+# Bar popups from the keyboard: calendar, sound, network, cpu, memory, gpu.
 # "alt+c" = "popup calendar"
 # Scratchpad (the special workspace in Hyprland): a hidden "bucket" of windows on top of everything.
 "alt+s" = "scratchpad"

@@ -683,6 +683,9 @@ impl Bar {
                 vals.insert("mem_total", modules::bytes(g.mem_total));
                 vals.insert("mem_pct", (g.mem_used as f64 * 100.0 / g.mem_total.max(1) as f64).round().to_string());
                 vals.insert("name", g.name.clone());
+                vals.insert("power", g.power.to_string());
+                vals.insert("clock", g.clock.to_string());
+                vals.insert("fan", g.fan.map(|f| f.to_string()).unwrap_or_default());
                 pct = Some(g.util as f32);
             }
             Kind::Media => {

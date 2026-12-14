@@ -336,7 +336,7 @@ text_color = "white"
 caption_color_inactive = "#08090b"
 text_color_inactive = "ink_faint"
 
-# ---------------- bar popups (calendar, sound, network, CPU, memory) ----------------
+# ---------------- bar popups (calendar, sound, network, CPU, memory, GPU) ----------------
 # They take the launcher's look; these are their own colors.
 [popup]
 today = "accent3"
