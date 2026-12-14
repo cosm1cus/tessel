@@ -197,7 +197,7 @@ impl Content for System {
             Focus::Cpu => {
                 ui.title("Processor", Some((TASK_MANAGER, "Task Manager")));
                 let v: Vec<f32> = h.cpu.iter().copied().collect();
-                ui.graph(&v, 100.0, ui.lk.accent, &span, &format!("{}%", s.cpu));
+                ui.graph(&v, 100.0, ui.col.graph, &span, &format!("{}%", s.cpu));
                 ui.row("Model", &self.cpu_name);
                 let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
                 ui.row("Logical processors", &cores.to_string());
@@ -208,7 +208,7 @@ impl Content for System {
                 ui.title("Memory", Some((TASK_MANAGER, "Task Manager")));
                 let v: Vec<f32> = h.mem.iter().copied().collect();
                 let used = s.mem_total.saturating_sub(s.mem_avail);
-                ui.graph(&v, 100.0, ui.lk.accent, &span, &format!("{}%", s.mem));
+                ui.graph(&v, 100.0, ui.col.graph, &span, &format!("{}%", s.mem));
                 ui.row("In use", &format!("{} of {}", bytes(used), bytes(s.mem_total)));
                 ui.row("Available", &bytes(s.mem_avail));
                 if self.commit.1 > 0 {

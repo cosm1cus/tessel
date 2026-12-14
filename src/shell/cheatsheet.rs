@@ -19,6 +19,7 @@ pub struct Cheatsheet {
     visible: bool,
     /// The window that was active before: it gets the focus back when a key closes the sheet.
     prev_fg: isize,
+    fade: gfx::Fade,
 }
 
 unsafe extern "system" fn cheatsheet_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -46,7 +47,7 @@ struct Layout {
 impl Cheatsheet {
     pub fn new() -> Option<Cheatsheet> {
         let hwnd = gfx::create_layered(w!("TesselCheatsheet"), "Tessel — keys", Some(cheatsheet_proc), true, false)?;
-        Some(Cheatsheet { hwnd, visible: false, prev_fg: 0 })
+        Some(Cheatsheet { hwnd, visible: false, prev_fg: 0, fade: gfx::Fade::default() })
     }
 
     pub fn toggle(&mut self, g: &Gfx, cfg: &Config, st: &State) {
@@ -65,6 +66,8 @@ impl Cheatsheet {
         };
         let sections = build(cfg);
         self.prev_fg = win::foreground();
+        let (st, _) = LauncherStyle::current();
+        self.fade.start(self.hwnd, st.fade_from, st.fade_step);
         if !self.render(g, &mon, &sections) {
             return;
         }
@@ -167,7 +170,7 @@ impl Cheatsheet {
         let head_h = g.measure("Ag", &lk.f_tab).1 + px(12.0);
         let (wf, hf) = (w as f32, h as f32);
         let foot_h = if lk.foot > 0.0 { px(lk.foot) } else { px(28.0) };
-        surf.present(g, self.hwnd, x, y, |c| {
+        surf.present_alpha(g, self.hwnd, x, y, self.fade.alpha, |c| {
             draw_panel(c, &lk, RectF::new(0.0, 0.0, wf, hf));
             c.text("Keys", &lk.f_query, RectF::new(px(24.0), px(10.0), wf - px(48.0), l.title_h - px(18.0)), Paint::Solid(lk.text), Align::Left);
             c.fill(RectF::new(px(18.0), l.title_h - px(8.0), wf - px(36.0), px(1.0)), paint(&lk.head_line, false));
@@ -219,6 +222,10 @@ impl Cheatsheet {
                 if (wp.0 & 0xffff) as u32 == WA_INACTIVE {
                     self.hide(false);
                 }
+                Some(LRESULT(0))
+            }
+            WM_TIMER if wp.0 == gfx::Fade::TIMER => {
+                self.fade.tick(self.hwnd);
                 Some(LRESULT(0))
             }
             _ => None,

@@ -2636,6 +2636,42 @@ fn look_test(root: &Path, exe: &Path, theme: &str) {
     }
     let _ = tmsg(&["workspace", "1"]);
     std::thread::sleep(Duration::from_millis(800));
+    // focus: the same two windows with A, then B focused (border, title bars, opacity)
+    let pair = |a: isize, b: isize| {
+        let (ra, rb) = (win::frame_rect(a)?, win::frame_rect(b)?);
+        let (l, tp) = (ra.x.min(rb.x), ra.y.min(rb.y));
+        Some(Rect::new(l - 12, tp - 12, ra.right().max(rb.right()) - l + 24, ra.bottom().max(rb.bottom()) - tp + 24))
+    };
+    for (who, h) in [("a", a), ("b", b)] {
+        win::focus(h);
+        std::thread::sleep(Duration::from_millis(700));
+        if let Some(r) = pair(a, b) {
+            t.shot_rect(&format!("focus_{who}.png"), r, &format!("Focus on {}", who.to_uppercase()));
+        }
+    }
+    // the bar popups and the cheatsheet
+    for name in ["calendar", "sound", "network", "cpu", "memory"] {
+        let _ = tmsg(&["popup", name]);
+        if poll(2000, || find_visible("TesselPopup").is_some()) {
+            std::thread::sleep(Duration::from_millis(2300));
+            if let Some(r) = find_visible("TesselPopup").and_then(win::window_rect) {
+                t.shot_rect(&format!("popup_{name}.png"), expand(r, 16), &format!("Popup: {name}"));
+            }
+        }
+        tap_vk(0x1B);
+        std::thread::sleep(Duration::from_millis(400));
+    }
+    win::focus(a);
+    std::thread::sleep(Duration::from_millis(400));
+    chord(&[LALT], '/');
+    if poll(2000, || cheatsheet_window().is_some()) {
+        std::thread::sleep(Duration::from_millis(400));
+        if let Some(r) = cheatsheet_window().and_then(win::window_rect) {
+            t.shot_rect("cheatsheet.png", expand(r, 16), "Key cheatsheet");
+        }
+    }
+    tap_vk(0x1B);
+    std::thread::sleep(Duration::from_millis(400));
     t.shot_rect("screen_after.png", pm.rect, "Primary monitor after restore");
     release_all();
     for h in [a, b] {

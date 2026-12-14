@@ -287,10 +287,10 @@ impl Content for Network {
         let up: Vec<f32> = h.up.iter().copied().collect();
         let peak = down.iter().chain(&up).copied().fold(1024.0f32, f32::max) * 1.15;
         let span = format!("{} min · peak {}/s", HISTORY * 2 / 60, rate(peak as u64));
-        ui.graph(&down, peak, ui.lk.accent, &span, &format!("↓ {}/s", rate(s.down)));
+        ui.graph(&down, peak, ui.col.graph, &span, &format!("↓ {}/s", rate(s.down)));
         if up.len() >= 2 {
             // the upload over the same graph would hide it: a second, thinner one
-            ui.graph(&up, peak, ui.lk.dim, "", &format!("↑ {}/s", rate(s.up)));
+            ui.graph(&up, peak, ui.col.graph2, "", &format!("↑ {}/s", rate(s.up)));
         }
         if self.adapters.is_empty() {
             ui.note("not connected");

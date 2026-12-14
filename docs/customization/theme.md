@@ -219,6 +219,9 @@ take up ~¾ of it.
 | `padding`      | `12`             | left and right padding |
 | `radius`       | `0`              | window corner rounding |
 | `cell_radius`  | `0`              | corner rounding of the current workspace tile |
+| `cut`          | `0`              | cut corners (top-left, bottom-right) when `radius` is 0 |
+| `underline`    | none             | short line under the current workspace |
+| `dot`          | none             | dot under workspaces that have windows |
 | `numerals`     | `"arabic"`       | `"roman"`: I, II … IX instead of 1…9 |
 | `current_glow` | none             | soft glow behind the current workspace |
 | `wave`, `frame`| none             | ornaments, see below |
@@ -300,6 +303,19 @@ the panel.
 wave = { color = "accent@0.07", edge = "accent2@0.2", count = 2, y = 0.5 }
 frame = { color = "accent2@0.42", inset = 3, center = 0 }
 ```
+
+### `[popup]`: bar popups
+
+Calendar, sound, network, CPU and memory popups take the launcher's look (panel, fonts, `cut` /
+`radius`, fade-in). `[popup]` adds their own colors; each defaults to the launcher's `accent`.
+
+| Key | Default | What |
+|---|---|---|
+| `today` | launcher `accent` | circle on today in the calendar |
+| `today_text` | darkest panel color | today's digit |
+| `graph` | launcher `accent` | main graph line (CPU, memory, download) |
+| `graph2` | launcher `dim` | second line (upload) |
+| `mark` | launcher `accent` | dot on the chosen item (output device, connected network) |
 
 ### Other sections
 

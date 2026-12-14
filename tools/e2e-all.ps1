@@ -1,13 +1,14 @@
 ﻿# Runs the live-desktop e2e suites one after another and sums them up.
 #   .\tools\e2e-all.ps1                       all suites: core, shell, custom, files
 #   .\tools\e2e-all.ps1 -Suites shell,files   only these
+#   .\tools\e2e-all.ps1 -Suites look           screenshots of every element in -FilesTheme (nocturne)
 #   .\tools\e2e-all.ps1 -Build                cargo build --release first
 # A running Tessel is asked to quit first (like Alt+Shift+E) and started again at the end through
 # its scheduled task. Do not touch the keyboard or mouse while it runs (~8 min for all four).
 # Every suite keeps its own report (out\e2e, out\shell, out\e2e-custom, out\files); the summary
 # goes to out\e2e-summary.md. The exit code is 1 if anything failed.
 param(
-    [ValidateSet('core', 'shell', 'custom', 'files')]
+    [ValidateSet('core', 'shell', 'custom', 'files', 'look')]
     [string[]]$Suites = @('core', 'shell', 'custom', 'files'),
     [switch]$Build,
     [string]$FilesTheme = 'nocturne'
@@ -18,7 +19,7 @@ $rel = Join-Path $root 'target\release'
 $e2e = Join-Path $rel 'tessel-e2e.exe'
 $msg = Join-Path $rel 'tessel-msg.exe'
 $summary = Join-Path $root 'out\e2e-summary.md'
-$folders = @{ core = 'e2e'; shell = 'shell'; custom = 'e2e-custom'; files = 'files' }
+$folders = @{ core = 'e2e'; shell = 'shell'; custom = 'e2e-custom'; files = 'files'; look = 'look' }
 
 if ($Build) {
     Push-Location $root
@@ -59,7 +60,7 @@ $failed = 0
 foreach ($suite in $Suites) {
     $started = Get-Date
     Write-Host "== $suite" -ForegroundColor Cyan
-    $suiteArgs = switch ($suite) { 'core' { @() } 'files' { @('--files', $FilesTheme) } default { @("--$suite") } }
+    $suiteArgs = switch ($suite) { 'core' { @() } 'files' { @('--files', $FilesTheme) } 'look' { @('--look', $FilesTheme) } default { @("--$suite") } }
     # WaitForExit waits for the test only, not for the cores it starts (Start-Process -Wait would)
     $p = if ($suiteArgs) { Start-Process $e2e -ArgumentList $suiteArgs -WorkingDirectory $root -PassThru -NoNewWindow }
          else { Start-Process $e2e -WorkingDirectory $root -PassThru -NoNewWindow }

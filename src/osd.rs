@@ -64,6 +64,11 @@ pub struct OsdStyle {
     /// Corner radius of the window and the current workspace tile, px at 100%.
     pub radius: f32,
     pub cell_radius: f32,
+    /// Cut corners (top-left and bottom-right, as the bar's `cut`), px at 100%; used when `radius` is 0.
+    pub cut: f32,
+    /// A dot under workspaces with windows, and a short line under the current one (as on the bar).
+    pub dot: Option<ColorRef>,
+    pub underline: Option<ColorRef>,
     /// "arabic" (1…9) or "roman" (I…IX).
     pub numerals: String,
     /// Glow behind the current workspace.
@@ -95,6 +100,9 @@ impl Default for OsdStyle {
             padding: 12.0,
             radius: 0.0,
             cell_radius: 0.0,
+            cut: 0.0,
+            dot: None,
+            underline: None,
             numerals: "arabic".into(),
             current_glow: None,
             wave: None,
@@ -125,6 +133,9 @@ struct Look {
     padding: f32,
     radius: f32,
     cell_radius: f32,
+    cut: f32,
+    dot: Option<u32>,
+    underline: Option<u32>,
     roman: bool,
     glow: Option<Color>,
     wave: Option<ornament::WaveR>,
@@ -168,6 +179,9 @@ impl Look {
             padding: fin(st.padding, d.padding, 0.0, 200.0),
             radius: fin(st.radius, d.radius, 0.0, 200.0),
             cell_radius: fin(st.cell_radius, d.cell_radius, 0.0, 200.0),
+            cut: fin(st.cut, d.cut, 0.0, 200.0),
+            dot: st.dot.as_ref().map(col),
+            underline: st.underline.as_ref().map(col),
             roman: st.numerals.trim().eq_ignore_ascii_case("roman"),
             glow: st.current_glow.as_ref().map(|c| t.resolve(c).into()),
             wave: st.wave.as_ref().map(|w| w.resolve(t)),
@@ -333,8 +347,16 @@ fn paint(c: &mut Canvas, st: &OsdState, w: f32, h: f32) {
     let s = |v: f32| scaled(v, st.dpi) as f32;
     let full = RectF::new(0.0, 0.0, w, h);
     let r = s(lk.radius);
+    let cut = s(lk.cut);
+    // the cut-corner outline (top-left and bottom-right), half a pixel in so the border stays sharp
+    let cut_shape = |i: f32| {
+        let (x0, y0, x1, y1) = (i, i, w - i, h - i);
+        vec![(x0 + cut, y0), (x1, y0), (x1, y1 - cut), (x1 - cut, y1), (x0, y1), (x0, y0 + cut)]
+    };
     if r > 0.0 {
         c.fill_round(full, r, Paint::Solid(cref(lk.bg)));
+    } else if cut > 0.0 {
+        c.polygon(&cut_shape(0.0), Some(Paint::Solid(cref(lk.bg))), None);
     } else {
         c.fill(full, Paint::Solid(cref(lk.bg)));
     }
@@ -371,10 +393,23 @@ fn paint(c: &mut Canvas, st: &OsdState, w: f32, h: f32) {
         };
         let text = if lk.roman { ornament::roman(i + 1) } else { (i + 1).to_string() };
         c.text(&text, &font, r, Paint::Solid(cref(fg)), Align::Center);
+        let cx = r.x + r.w / 2.0;
+        match (i == st.current, lk.underline, lk.dot) {
+            (true, Some(u), _) => {
+                let uw = r.w * 0.5;
+                c.fill_round(RectF::new(cx - uw / 2.0, r.bottom() - s(2.0), uw, s(2.0)), s(1.0), Paint::Solid(cref(u)));
+            }
+            (_, _, Some(d)) if st.busy.get(i).copied().unwrap_or(false) => c.ellipse(cx, r.bottom() - s(1.0), s(2.5), cref(d)),
+            _ => {}
+        }
     }
     if let Some(bc) = lk.border {
         let bw = s(lk.border_width).max(1.0);
-        c.stroke_round(full, r, bw, Paint::Solid(cref(bc)));
+        if r <= 0.0 && cut > 0.0 {
+            c.polygon(&cut_shape(bw / 2.0), None, Some((bw, cref(bc))));
+        } else {
+            c.stroke_round(full, r, bw, Paint::Solid(cref(bc)));
+        }
     }
     if let Some(f) = &lk.frame {
         ornament::frame(c, f, full, k);

@@ -176,11 +176,11 @@ impl Content for Calendar {
                 if d == today {
                     let rr = ch.min(cw) * 0.42;
                     if let Some(cv) = ui.c.as_mut() {
-                        cv.ellipse(r.x + r.w / 2.0, r.y + r.h / 2.0, rr, ui.lk.accent);
+                        cv.ellipse(r.x + r.w / 2.0, r.y + r.h / 2.0, rr, ui.col.today);
                     }
                 }
                 let col = if d == today {
-                    ui.lk.text_sel
+                    ui.col.today_text
                 } else if !ours {
                     ui.lk.hint.alpha(0.6)
                 } else if weekday_mon0(d) >= 5 {

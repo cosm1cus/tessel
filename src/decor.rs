@@ -78,6 +78,10 @@ pub struct WinDecor {
     pub caption_color: Option<ColorRef>,
     /// Title bar text color (DWMWA_TEXT_COLOR).
     pub text_color: Option<ColorRef>,
+    /// Title bar color of unfocused windows (unset: `caption_color`): tells the focused one apart.
+    pub caption_color_inactive: Option<ColorRef>,
+    /// Title bar text color of unfocused windows (unset: `text_color`).
+    pub text_color_inactive: Option<ColorRef>,
     /// DWM border color of the focused window (instead of `[border] color`).
     pub active_border: Option<ColorRef>,
     /// DWM border color of unfocused windows.
@@ -93,6 +97,8 @@ impl WinDecor {
             dark_title: o.dark_title.or(self.dark_title),
             caption_color: o.caption_color.clone().or_else(|| self.caption_color.clone()),
             text_color: o.text_color.clone().or_else(|| self.text_color.clone()),
+            caption_color_inactive: o.caption_color_inactive.clone().or_else(|| self.caption_color_inactive.clone()),
+            text_color_inactive: o.text_color_inactive.clone().or_else(|| self.text_color_inactive.clone()),
             active_border: o.active_border.clone().or_else(|| self.active_border.clone()),
             inactive_border: o.inactive_border.clone().or_else(|| self.inactive_border.clone()),
             backdrop: o.backdrop.or(self.backdrop),
@@ -101,11 +107,18 @@ impl WinDecor {
 
     /// DWM attributes (without the border: the core manages it separately because it depends on focus).
     pub fn attrs(&self, t: &Theme) -> dwm::Attrs {
+        self.attrs_for(t, true)
+    }
+
+    /// The same for a focused or an unfocused window (the `*_inactive` title bar colors).
+    pub fn attrs_for(&self, t: &Theme, focused: bool) -> dwm::Attrs {
+        let caption = if focused { None } else { self.caption_color_inactive.as_ref() }.or(self.caption_color.as_ref());
+        let text = if focused { None } else { self.text_color_inactive.as_ref() }.or(self.text_color.as_ref());
         dwm::Attrs {
             corners: self.corners.map(Corners::value),
             dark: self.dark_title.map(|d| d as u32),
-            caption: self.caption_color.as_ref().map(|c| colorref(t, c)),
-            text: self.text_color.as_ref().map(|c| colorref(t, c)),
+            caption: caption.map(|c| colorref(t, c)),
+            text: text.map(|c| colorref(t, c)),
             backdrop: self.backdrop.map(Backdrop::value),
             border: None,
         }
@@ -256,6 +269,8 @@ pub struct DecorCfg {
     pub dark_title: Option<bool>,
     pub caption_color: Option<ColorRef>,
     pub text_color: Option<ColorRef>,
+    pub caption_color_inactive: Option<ColorRef>,
+    pub text_color_inactive: Option<ColorRef>,
     pub active_border: Option<ColorRef>,
     pub inactive_border: Option<ColorRef>,
     pub backdrop: Option<Backdrop>,
@@ -311,6 +326,8 @@ impl DecorCfg {
             dark_title: self.dark_title,
             caption_color: self.caption_color.clone(),
             text_color: self.text_color.clone(),
+            caption_color_inactive: self.caption_color_inactive.clone(),
+            text_color_inactive: self.text_color_inactive.clone(),
             active_border: self.active_border.clone(),
             inactive_border: self.inactive_border.clone(),
             backdrop: self.backdrop,

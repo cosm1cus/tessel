@@ -389,6 +389,8 @@ pub struct Look {
     pub inner: Option<ColorRef>,
     /// Dot under a non-empty workspace.
     pub dot: Option<ColorRef>,
+    /// A short line under the workspace (XMB-style cursor; set it in `state.focused`). Replaces the dot.
+    pub underline: Option<ColorRef>,
     pub dot_alpha: Option<f32>,
     /// Meter (cpu, mem…): fill, track, size.
     pub meter_fill: Option<Fill>,
@@ -447,7 +449,7 @@ impl Look {
     /// Layers `top` over this (fields set in `top` win; fonts are merged field by field).
     pub fn over(&mut self, top: &Look) {
         over!(self, top; format, label, icon, priority, hidden, color, color2, fill, label_color, icon_color, bg, hover,
-            border, brackets, brackets_size, inner, dot, dot_alpha, meter_fill, meter_track, meter_width, meter_height,
+            border, brackets, brackets_size, inner, dot, underline, dot_alpha, meter_fill, meter_track, meter_width, meter_height,
             padding, margin, inset, offset_y, min_width, max_width, icon_size, spacing, glow, glow_size);
         font_over(&mut self.font, &top.font);
         font_over(&mut self.label_font, &top.label_font);

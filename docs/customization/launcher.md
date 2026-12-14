@@ -383,12 +383,13 @@ fields you leave out come from the theme's base font.
 |---|---|---|
 | `show_icons` | `true` | Icons (and the space for them). |
 | `show_subtitles` | `true` | Subtitles under names (without them the name is vertically centered). |
+| `hide_subtitles` | `[]` | Subtitles not worth a line, e.g. `["app"]`: those rows show the name alone, centered. |
 | `show_footer` | `true` | Footer hint. |
 | `show_tabs` | `true` | Tab strip (Ctrl+Tab switching still works). |
 | `show_counter` | `true` | Result counter on the right. |
 | `prompt` | `"❯"` | Prompt symbol. |
 | `prompts` | `{}` | Symbols for individual tabs by id: `prompts = { start = "★", projects = "P" }`. Folders defaults to `"/"`. (`prompt` in `[[launcher.tab]]` takes precedence.) |
-| `fade_from` | `60` | Fade-in: starting opacity (0…255). |
+| `fade_from` | `60` | Fade-in: starting opacity (0…255). The cheatsheet and the bar popups fade in the same way. |
 | `fade_step` | `65` | Opacity step every 12 ms; `0` — no animation. |
 
 ### Start tab

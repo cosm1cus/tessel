@@ -735,7 +735,10 @@ impl Bar {
             (Some(icons), Some(p)) => modules::level_icon(icons, p.clamp(0.0, 100.0).round() as u32),
             _ => None,
         };
-        let icon = state_icon.or(data_icon).or(level).or(look.icon.clone()).as_deref().and_then(modules::icon);
+        // `icon = "none"` in the module's look turns off every icon (levels, states, scripts) — a state can set one back
+        let no_icons = look.icon.as_deref().is_some_and(|s| s.trim().eq_ignore_ascii_case("none"));
+        let icon = if no_icons { state_icon } else { state_icon.or(data_icon).or(level).or(look.icon.clone()) };
+        let icon = icon.as_deref().and_then(modules::icon);
         let meter = if it.cfg.meter == Some(true) { pct.map(|p| p / 100.0) } else { None };
         if value.is_empty() && label.is_empty() && icon.is_none() && meter.is_none() {
             return hidden();
@@ -1313,7 +1316,11 @@ fn draw_module(c: &mut gfx::Canvas, f: &Frame, i: usize, r: RectF, cy: f32, hits
                         }
                     }
                 }
-                if cl.busy {
+                if let Some(u) = &k.underline {
+                    let uw = (cr.w * 0.55).max(px(8.0));
+                    let ur = RectF::new(cr.x + (cr.w - uw) / 2.0, cr.bottom() - px(3.0), uw, px(1.5));
+                    c.fill_round(ur, px(0.75), Paint::Solid(f.t.resolve(u).into()));
+                } else if cl.busy {
                     let dc = k.dot.as_ref().map(|d| f.t.resolve(d).into()).unwrap_or(col);
                     c.ellipse(cr.x + cr.w / 2.0, cr.bottom() - px(2.5), px(1.4), dc.alpha(k.dot_alpha.unwrap_or(0.8)));
                 }

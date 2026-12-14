@@ -118,6 +118,7 @@ pub fn open(target: &str) {
 pub struct Ui<'a, 'c> {
     pub c: Option<&'a mut Canvas<'c>>,
     pub lk: &'a Look,
+    pub col: Colors,
     pub g: &'a Gfx,
     /// Content box (physical pixels).
     pub x: f32,
@@ -224,7 +225,7 @@ impl Ui<'_, '_> {
             let d = self.px(6.0);
             let (cx, cy) = (self.x + d, self.y + h / 2.0);
             if let Some(c) = self.c.as_mut() {
-                c.ellipse(cx, cy, d / 2.0 + self.lk.px(1.0), self.lk.accent);
+                c.ellipse(cx, cy, d / 2.0 + self.lk.px(1.0), self.col.mark);
             }
         }
         let nw = if note.is_empty() { 0.0 } else { self.text_w(note, &nf) + self.px(10.0) };
@@ -347,6 +348,46 @@ impl Ui<'_, '_> {
 
 const T_TICK: usize = 1;
 
+/// `[popup]` in the theme: the colors the popups add to the launcher's look.
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+#[serde(default)]
+pub struct PopupStyle {
+    /// The circle on today in the calendar, and its digit (unset: the launcher's accent and the
+    /// panel's darkest color).
+    pub today: Option<crate::theme::ColorRef>,
+    pub today_text: Option<crate::theme::ColorRef>,
+    /// Graph lines: the main one (CPU, memory, download) and the second (upload).
+    pub graph: Option<crate::theme::ColorRef>,
+    pub graph2: Option<crate::theme::ColorRef>,
+    /// The dot on the chosen item (output device, connected network).
+    pub mark: Option<crate::theme::ColorRef>,
+}
+
+/// `[popup]` resolved for drawing.
+#[derive(Clone, Copy)]
+pub struct Colors {
+    pub today: Color,
+    pub today_text: Color,
+    pub graph: Color,
+    pub graph2: Color,
+    pub mark: Color,
+}
+
+impl Colors {
+    fn new(th: &crate::theme::Theme, lk: &Look) -> Colors {
+        let st: PopupStyle = th.section("popup");
+        let c = |v: &Option<crate::theme::ColorRef>, d: Color| v.as_ref().map(|c| th.resolve(c).into()).unwrap_or(d);
+        let dark = lk.panel.last().map(|p| p.1).unwrap_or(Color(0.0, 0.0, 0.0, 1.0));
+        Colors {
+            today: c(&st.today, lk.accent),
+            today_text: c(&st.today_text, Color(dark.0, dark.1, dark.2, 1.0)),
+            graph: c(&st.graph, lk.accent),
+            graph2: c(&st.graph2, lk.dim),
+            mark: c(&st.mark, lk.accent),
+        }
+    }
+}
+
 pub struct Popup {
     hwnd: HWND,
     kind: Option<Kind>,
@@ -363,6 +404,7 @@ pub struct Popup {
     /// When it was hidden: a click on the module right after closing (the click that
     /// deactivated it) must not reopen it.
     closed_at: Option<(Kind, Instant)>,
+    fade: gfx::Fade,
 }
 
 unsafe extern "system" fn popup_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -388,6 +430,7 @@ impl Popup {
             drag: None,
             prev_fg: 0,
             closed_at: None,
+            fade: gfx::Fade::default(),
         })
     }
 
@@ -428,6 +471,8 @@ impl Popup {
         if let Some(c) = self.content.as_mut() {
             c.tick(&mut ctx);
         }
+        let (st, _) = LauncherStyle::current();
+        self.fade.start(self.hwnd, st.fade_from, st.fade_step);
         self.render(g, &ctx);
         unsafe {
             // where its module is: the e2e test clicks there (the popup may be pushed off-center)
@@ -458,9 +503,10 @@ impl Popup {
         let (Some(mon), Some(content)) = (self.mon.clone(), self.content.as_mut()) else { return };
         let (st, th) = LauncherStyle::current();
         let lk = Look::new(&st, &th, mon.dpi as f32 / 96.0);
-        let pad = lk.px(18.0);
+        let col = Colors::new(&th, &lk);
+        let pad = lk.px(16.0);
         let w = lk.px(content.width()).round();
-        let mut measure = Ui { c: None, lk: &lk, g, x: pad, w: w - 2.0 * pad, y: pad, hover: None, hits: vec![], sliders: vec![] };
+        let mut measure = Ui { c: None, lk: &lk, col, g, x: pad, w: w - 2.0 * pad, y: pad, hover: None, hits: vec![], sliders: vec![] };
         content.draw(&mut measure, ctx);
         let h = (measure.y + pad).round().min(mon.work.h as f32 - lk.px(16.0));
         let (wi, hi) = (w as i32, h as i32);
@@ -475,10 +521,10 @@ impl Popup {
         let x = ((self.anchor.left + self.anchor.right) / 2 - wi / 2).clamp(mon.rect.x + gap, mon.rect.right() - wi - gap);
         let (mut hits, mut sliders) = (vec![], vec![]);
         let hover = self.hover;
-        surf.present(g, self.hwnd, x, y, |c| {
+        surf.present_alpha(g, self.hwnd, x, y, self.fade.alpha, |c| {
             draw_panel(c, &lk, RectF::new(0.0, 0.0, w, h));
             c.push_clip(RectF::new(0.0, 0.0, w, h));
-            let mut ui = Ui { c: Some(c), lk: &lk, g, x: pad, w: w - 2.0 * pad, y: pad, hover, hits: vec![], sliders: vec![] };
+            let mut ui = Ui { c: Some(c), lk: &lk, col, g, x: pad, w: w - 2.0 * pad, y: pad, hover, hits: vec![], sliders: vec![] };
             content.draw(&mut ui, ctx);
             hits = std::mem::take(&mut ui.hits);
             sliders = std::mem::take(&mut ui.sliders);
@@ -578,6 +624,10 @@ impl Popup {
                 Some(LRESULT(0))
             }
             WM_CHAR | WM_SYSCHAR | WM_KEYUP | WM_SYSKEYUP => Some(LRESULT(0)),
+            WM_TIMER if wp.0 == gfx::Fade::TIMER => {
+                self.fade.tick(self.hwnd);
+                Some(LRESULT(0))
+            }
             WM_TIMER if wp.0 == T_TICK => {
                 if let Some(c) = self.content.as_mut() {
                     c.tick(&mut ctx);

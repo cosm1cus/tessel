@@ -359,6 +359,46 @@ impl Surface {
     }
 }
 
+/// Change only the whole-window opacity of a layered window (the picture stays): fade-ins.
+pub fn layered_alpha(hwnd: HWND, alpha: u8) {
+    let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: alpha, AlphaFormat: AC_SRC_ALPHA as u8 };
+    unsafe {
+        let _ = UpdateLayeredWindow(hwnd, None, None, None, None, None, COLORREF(0), Some(&blend), ULW_ALPHA);
+    }
+}
+
+/// A fade-in driven by a 12 ms timer, with the launcher's `fade_from` / `fade_step`.
+#[derive(Default)]
+pub struct Fade {
+    pub alpha: u8,
+    step: u8,
+}
+
+impl Fade {
+    pub const TIMER: usize = 0xFADE;
+
+    /// Start at the theme's first opacity (255 when the theme turns fading off).
+    pub fn start(&mut self, hwnd: HWND, from: u8, step: u8) {
+        self.step = step;
+        self.alpha = if step == 0 { 255 } else { from };
+        if self.alpha < 255 {
+            unsafe { SetTimer(Some(hwnd), Self::TIMER, 12, None) };
+        }
+    }
+
+    /// The timer fired: one step brighter. True while it still runs.
+    pub fn tick(&mut self, hwnd: HWND) -> bool {
+        self.alpha = self.alpha.saturating_add(self.step.max(1));
+        layered_alpha(hwnd, self.alpha);
+        if self.alpha == 255 {
+            unsafe {
+                let _ = KillTimer(Some(hwnd), Self::TIMER);
+            }
+        }
+        self.alpha < 255
+    }
+}
+
 /// Drawing context of one frame.
 pub struct Canvas<'a> {
     pub g: &'a Gfx,

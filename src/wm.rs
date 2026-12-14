@@ -93,6 +93,8 @@ pub struct Wm {
     borders: HashMap<isize, u32>,
     /// DWM attributes (corners, title bar, backdrop) we set on windows.
     decor_on: HashMap<isize, dwm::Attrs>,
+    /// The window whose title bar has the focused colors (`caption_color_inactive`).
+    caption_focus: Option<isize>,
     /// Scratchpad: windows outside workspaces, hidden until summoned.
     scratch: Vec<isize>,
     scratch_shown: bool,
@@ -133,6 +135,7 @@ impl Wm {
             last_state: None,
             borders: HashMap::new(),
             decor_on: HashMap::new(),
+            caption_focus: None,
             scratch: vec![],
             scratch_shown: false,
             alpha_now: HashMap::new(),
@@ -620,7 +623,7 @@ impl Wm {
     fn apply_decor(&mut self, h: isize) {
         let t = crate::theme::current();
         let rule = self.rule_of(h).and_then(|r| r.decor.as_ref());
-        let want = self.cfg.decor.for_window(&t, rule).attrs(&t);
+        let want = self.cfg.decor.for_window(&t, rule).attrs_for(&t, self.caption_focus == Some(h));
         let prev = self.decor_on.get(&h).copied().unwrap_or_default();
         if want == prev {
             return;
@@ -1735,6 +1738,15 @@ impl Wm {
                 })
         });
         let ov = ov.map(|h| (h, d.overlay_style(&t, active_rule.as_ref())));
+        // title bars: the focused one gets its colors, the one that lost the focus the inactive ones
+        if self.caption_focus != active {
+            let before = std::mem::replace(&mut self.caption_focus, active);
+            for h in [before, active].into_iter().flatten() {
+                if self.wins.contains_key(&h) {
+                    self.apply_decor(h);
+                }
+            }
+        }
         let gone: Vec<isize> = self.borders.keys().copied().filter(|h| !want.contains_key(h)).collect();
         for h in gone {
             self.borders.remove(&h);

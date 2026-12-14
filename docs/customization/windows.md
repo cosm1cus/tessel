@@ -121,6 +121,8 @@ the original values are written to the journal `%LOCALAPPDATA%\tessel\journal.js
 | `dark_title` | bool | DWMWA_USE_IMMERSIVE_DARK_MODE |
 | `caption_color` | color | DWMWA_CAPTION_COLOR (title bar background) |
 | `text_color` | color | DWMWA_TEXT_COLOR (title bar text) |
+| `caption_color_inactive` | color | Title bar background of unfocused windows (unset: `caption_color`). A lighter focused title is the plainest way to see which window has the focus. |
+| `text_color_inactive` | color | Title bar text of unfocused windows (unset: `text_color`). |
 | `active_border` | color | DWMWA_BORDER_COLOR of the focused window (overrides `[border] color`) |
 | `inactive_border` | color | DWMWA_BORDER_COLOR of unfocused windows |
 | `backdrop` | `"auto"` \| `"none"` \| `"mica"` \| `"acrylic"` \| `"tabbed"` | DWMWA_SYSTEMBACKDROP_TYPE (Windows 11 22H2+) |

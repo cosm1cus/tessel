@@ -78,6 +78,8 @@ pub struct LauncherStyle {
     pub icon_size: f32,
     pub show_icons: bool,
     pub show_subtitles: bool,
+    /// Subtitles not worth a line (e.g. ["app"]): those rows show the name alone, centered.
+    pub hide_subtitles: Vec<String>,
     pub show_footer: bool,
     pub show_tabs: bool,
     pub show_counter: bool,
@@ -166,6 +168,7 @@ impl Default for LauncherStyle {
             icon_size: 30.0,
             show_icons: true,
             show_subtitles: true,
+            hide_subtitles: vec![],
             show_footer: true,
             show_tabs: true,
             show_counter: true,
@@ -294,6 +297,7 @@ pub struct Look {
     pub bar_w: f32,
     pub show_icons: bool,
     pub show_subtitles: bool,
+    pub hide_subtitles: Vec<String>,
     pub show_counter: bool,
     pub panel: Vec<(f32, Color)>,
     pub head_line: Vec<(f32, Color)>,
@@ -367,6 +371,7 @@ impl Look {
             bar_w: st.selection_bar_width,
             show_icons: st.show_icons,
             show_subtitles: st.show_subtitles,
+            hide_subtitles: st.hide_subtitles.clone(),
             show_counter: st.show_counter,
             panel: gstops(th, &st.panel),
             head_line: gstops(th, &st.head_line),
@@ -595,7 +600,9 @@ pub fn draw_row(c: &mut Canvas, lk: &Look, r: RectF, v: &RowView) {
     };
     let tc = if v.selected { lk.text_sel } else { lk.text };
     let tw = r.right() - tx - px(44.0);
-    if lk.show_subtitles && !v.sub.is_empty() {
+    if lk.hide_subtitles.iter().any(|h| h == v.sub) {
+        c.text(v.title, &lk.f_title, RectF::new(tx, r.y, tw, r.h), Paint::Solid(tc), Align::Left);
+    } else if lk.show_subtitles && !v.sub.is_empty() {
         let ty = r.y + (r.h - px(34.0)) / 2.0;
         c.text(v.title, &lk.f_title, RectF::new(tx, ty, tw, px(20.0)), Paint::Solid(tc), Align::Left);
         c.text(v.sub, &lk.f_sub, RectF::new(tx, ty + px(19.0), tw, px(14.0)), Paint::Solid(lk.dim), Align::Left);

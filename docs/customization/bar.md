@@ -444,6 +444,8 @@ Segoe Fluent Icons).
 Volume defaults to `["\uE992", "\uE993", "\uE994", "\uE995"]`.
 
 Which icon wins: state icon → icon from the script → by level (`format_icons`) → `icon`.
+`icon = "none"` in the module's look turns off all of them except a state's own `icon`
+(e.g. `label = "VOL"` with `icon = "none"` shows `VOL 74` instead of a speaker glyph).
 
 ## Module appearance
 
@@ -477,6 +479,7 @@ gradient), a list of `[[position, color], …]` or `"grad:<name>"` (a theme grad
 | `brackets`, `brackets_size` | color, px | HUD corner brackets around the module / cell. |
 | `inner` | color | Logo: inner diamond. |
 | `dot`, `dot_alpha` | color, 0–1 | Workspaces: dot under a non-empty one. |
+| `underline` | color | Workspaces: a short line under the cell instead of the dot (set it in `state.focused` for an XMB-style cursor). |
 | `meter_fill`, `meter_track` | fill, color | Meter and its track. |
 | `meter_width`, `meter_height` | px | Meter size (default 26 × 3). |
 | `font`, `label_font`, `icon_font` | `{ family, size, weight, italic }` | Fonts; `family` is a name or a theme token `sans` / `mono` / `display` / `icons`. |
