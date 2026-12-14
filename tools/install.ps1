@@ -33,6 +33,18 @@ if (-not ([Security.Principal.WindowsPrincipal]$me).IsInRole([Security.Principal
     exit $p.ExitCode
 }
 
+# Elevated from here on: keep a log and keep the window open on errors, so a failure is never silent.
+$log = Join-Path $env:LOCALAPPDATA 'tessel\install.log'
+New-Item (Split-Path $log) -ItemType Directory -Force | Out-Null
+Start-Transcript -Path $log -Force | Out-Null
+trap {
+    Write-Host "Install failed: $_" -ForegroundColor Red
+    Write-Host "Log: $log"
+    Stop-Transcript | Out-Null
+    Read-Host 'Press Enter to close'
+    exit 1
+}
+
 $task = 'Tessel'
 $programs = 'tessel', 'tessel-shell', 'tessel-guard', 'tessel-files', 'tessel-msg', 'tessel-dmenu'
 $startMenu = Join-Path ([Environment]::GetFolderPath('Programs')) ''
@@ -57,6 +69,7 @@ if ($Uninstall) {
     foreach ($l in $links.Keys) { Remove-Item (Join-Path $startMenu $l) -ErrorAction SilentlyContinue }
     if (Test-Path $Dir) { Remove-Item $Dir -Recurse -Force }
     Write-Host "Tessel is uninstalled. Your config stays in $env:APPDATA\tessel." -ForegroundColor Green
+    Stop-Transcript | Out-Null
     $cmd = (Get-Item 'HKCU:\Software\Classes\Directory\shell\tesselfiles\command' -ErrorAction SilentlyContinue)
     if ($cmd -and $cmd.GetValue('') -like "*$Dir*") {
         Write-Host 'Folders still open in tessel-files: run .\tools\set-default-files.ps1 -Undo' -ForegroundColor Yellow
@@ -100,3 +113,4 @@ if (-not $NoStart) {
     Start-ScheduledTask -TaskName $task
     Write-Host 'Tessel started.' -ForegroundColor Green
 }
+Stop-Transcript | Out-Null
