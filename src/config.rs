@@ -27,8 +27,24 @@ pub struct General {
     pub game_mode: bool,
     pub verbose_log: bool,
     pub mouse_follows_focus: bool,
+    /// Which newly opened windows get the keyboard focus.
+    pub focus_new_windows: FocusNew,
     /// Start the shell (bar, dock, launcher) together with the core.
     pub shell: bool,
+}
+
+/// `[general] focus_new_windows`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum FocusNew {
+    /// Windows of what you started from Tessel (a hotkey, the launcher, the dock) in the last
+    /// few seconds: Windows itself does not let an app started that way take the focus.
+    #[default]
+    Launched,
+    /// Every new window, as in i3 and Hyprland.
+    All,
+    /// Only the windows that take the focus themselves.
+    Never,
 }
 
 impl Default for General {
@@ -40,6 +56,7 @@ impl Default for General {
             game_mode: true,
             verbose_log: false,
             mouse_follows_focus: true,
+            focus_new_windows: FocusNew::Launched,
             shell: true,
         }
     }

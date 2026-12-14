@@ -850,7 +850,7 @@ impl App {
             d.destroy();
         }
         if let Some(l) = self.launcher.as_mut() {
-            l.hide(false);
+            l.hide();
         }
         tray::stop();
         unsafe { PostQuitMessage(0) };
@@ -906,15 +906,41 @@ pub fn run_target(cmd: &str, admin: bool) {
     run_file(&file, &args, admin);
 }
 
-/// Tell the core where a launch starts: the center of our own foreground window
-/// (the launcher), otherwise the mouse cursor (a click in the dock or bar).
+/// Where the overlay that has just closed was, and when (see `hand_back_focus`).
+static CLOSED_AT: Mutex<Option<((i32, i32), std::time::Instant)>> = Mutex::new(None);
+
+/// An overlay (launcher, cheatsheet) is closing: hand the focus on *before* it is hidden.
+/// Hiding the active window first lets Windows activate whatever is next in the z-order,
+/// often a window on another monitor, and the focus jumped there. `prev` (the window active
+/// before the overlay) gets it back only if it is still shown on the overlay's monitor;
+/// otherwise the desktop does, and the focused monitor stays the same.
+pub(crate) fn hand_back_focus(overlay: HWND, prev: isize) {
+    use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
+    let o = win::val(overlay);
+    if let Some(r) = win::window_rect(o) {
+        *CLOSED_AT.lock().unwrap() = Some((r.center(), std::time::Instant::now()));
+    }
+    let same_monitor = |h: isize| unsafe {
+        MonitorFromWindow(win::hwnd(h), MONITOR_DEFAULTTONEAREST) == MonitorFromWindow(overlay, MONITOR_DEFAULTTONEAREST)
+    };
+    if prev != 0
+        && win::exists(prev)
+        && !win::is_desktop(prev)
+        && win::visible(prev)
+        && win::cloaked(prev) == 0
+        && same_monitor(prev)
+    {
+        win::focus(prev);
+    } else {
+        win::focus_desktop();
+    }
+}
+
+/// Tell the core where a launch starts: the overlay it was started from (the launcher closes
+/// before running it), otherwise the mouse cursor (a click in the dock or bar).
 fn announce_launch() {
-    let fg = crate::win::foreground();
-    let ours = fg != 0 && crate::win::pid(fg) == std::process::id();
-    let (x, y) = ours
-        .then(|| crate::win::window_rect(fg).map(|r| r.center()))
-        .flatten()
-        .unwrap_or_else(crate::win::cursor_pos);
+    let at = CLOSED_AT.lock().unwrap().take().filter(|(_, t)| t.elapsed() < Duration::from_secs(2)).map(|(p, _)| p);
+    let (x, y) = at.unwrap_or_else(crate::win::cursor_pos);
     send(&Request::Launching { x, y });
 }
 

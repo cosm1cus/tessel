@@ -29,6 +29,10 @@ game_mode = true
 verbose_log = false
 # Move the cursor to the centre of the window when keyboard focus moves to another monitor.
 mouse_follows_focus = true
+# Which new windows get the keyboard focus: "launched" — the ones you started from Tessel
+# (a hotkey, the launcher, the dock) in the last 10 s; "all" — every one, as in i3/Hyprland;
+# "never" — only those that take it themselves (Windows refuses that to an app started by a hotkey).
+focus_new_windows = "launched"
 # Start the tessel-shell.exe shell (bar, dock, launcher) together with the core.
 shell = true
 

@@ -358,7 +358,7 @@ impl Launcher {
 
     pub fn toggle(&mut self, g: &Gfx, icons: &mut Icons, st: &State) {
         if self.visible {
-            self.hide(true);
+            self.hide();
         } else {
             self.show(g, icons, st);
         }
@@ -406,8 +406,9 @@ impl Launcher {
         win::focus(win::val(self.hwnd));
     }
 
-    /// `restore`: give focus back to the window that was active before the launcher.
-    pub fn hide(&mut self, restore: bool) {
+    /// The window that was active before gets the focus back if it is on this monitor (a launched
+    /// app's window then takes it from the core), otherwise the desktop does: see `hand_back_focus`.
+    pub fn hide(&mut self) {
         if !self.visible {
             return;
         }
@@ -418,13 +419,11 @@ impl Launcher {
             d.ticket = g;
             d.pending = false;
         }
+        super::hand_back_focus(self.hwnd, self.prev_fg);
         unsafe {
             let _ = KillTimer(Some(self.hwnd), T_CARET);
             let _ = KillTimer(Some(self.hwnd), T_FADE);
             let _ = ShowWindow(self.hwnd, SW_HIDE);
-        }
-        if restore && self.prev_fg != 0 && win::exists(self.prev_fg) {
-            win::focus(self.prev_fg);
         }
     }
 
@@ -432,7 +431,7 @@ impl Launcher {
     pub fn catalog_ready(&mut self, g: &Gfx, icons: &mut Icons, st: &State) {
         let (changed, close) = self.apply_done();
         if close {
-            self.hide(false);
+            self.hide();
             return;
         }
         if !self.visible {
@@ -839,42 +838,42 @@ impl Launcher {
     fn open(&mut self, it: &Item, admin: bool) {
         match &it.kind {
             Kind::App(a) => {
-                self.hide(false);
+                self.hide();
                 super::run_target(&a.target(), admin);
             }
             Kind::Pin(p) => {
-                self.hide(false);
+                self.hide();
                 super::run_file(&p.target, "", admin);
             }
             Kind::Window(h) => {
-                self.hide(false);
+                self.hide();
                 super::send(&Request::Focus { hwnd: *h });
             }
             Kind::Calc(r) => {
                 set_clipboard(r);
-                self.hide(true);
+                self.hide();
             }
             Kind::Run(cmd) => {
-                self.hide(false);
+                self.hide();
                 super::run_target(cmd, admin);
             }
             Kind::Web(url) => {
-                self.hide(false);
+                self.hide();
                 super::run_target(url, false);
             }
             Kind::Folder(p) | Kind::File(p) => {
-                self.hide(false);
+                self.hide();
                 super::run_file(p, "", admin);
             }
             Kind::Entry(e) => {
-                self.hide(false);
+                self.hide();
                 run_entry(e, admin || e.admin);
             }
             Kind::Script { data, exec } => {
                 if exec.trim().is_empty() {
                     self.script_select(sources::Selection { text: it.title.clone(), data: data.clone(), retv: 1 });
                 } else {
-                    self.hide(false);
+                    self.hide();
                     super::run_target(exec, admin);
                 }
             }
@@ -906,11 +905,11 @@ impl Launcher {
                     _ => Self::path_of(&it),
                 };
                 set_clipboard(&text);
-                self.hide(true);
+                self.hide();
             }
             Action::Terminal => match Self::dir_of(&it) {
                 Some(dir) => {
-                    self.hide(false);
+                    self.hide();
                     // a quoted root `D:\` would escape the closing quote, so use `D:\.`
                     let dir = if dir.ends_with('\\') { format!("{dir}.") } else { dir };
                     super::run_file("wt.exe", &format!("-d \"{dir}\""), false);
@@ -919,12 +918,12 @@ impl Launcher {
             },
             Action::Reveal => match &it.kind {
                 Kind::Folder(p) | Kind::File(p) => {
-                    self.hide(false);
+                    self.hide();
                     super::run_file("explorer.exe", &format!("/select,\"{}\"", p.trim_end_matches('\\')), false);
                 }
                 _ => match Self::dir_of(&it) {
                     Some(d) => {
-                        self.hide(false);
+                        self.hide();
                         super::run_file(&d, "", false);
                     }
                     None => self.open(&it, false),
@@ -933,7 +932,7 @@ impl Launcher {
             Action::Exec(t) => {
                 let data = if let Kind::Script { data, .. } = &it.kind { data.clone() } else { String::new() };
                 let cmd = t.replace("{path}", &Self::path_of(&it)).replace("{name}", &it.title).replace("{q}", self.query.trim()).replace("{data}", &data);
-                self.hide(false);
+                self.hide();
                 super::run_target(&cmd, false);
             }
         }
@@ -1032,7 +1031,7 @@ impl Launcher {
                 let edit_key = matches!(vk, VK_LEFT | VK_RIGHT | VK_HOME | VK_END | VK_DELETE)
                     || (ctrl && matches!(vk, VK_A | VK_C | VK_X | VK_V | VK_INSERT));
                 match vk {
-                    VK_ESCAPE => self.hide(true),
+                    VK_ESCAPE => self.hide(),
                     VK_RETURN => self.activate(self.sel, ctrl, shift),
                     VK_TAB if ctrl => self.step_tab(if shift { -1 } else { 1 }, st),
                     VK_1 | VK_2 | VK_3 | VK_4 | VK_5 | VK_6 | VK_7 | VK_8 | VK_9 if ctrl => {
@@ -1151,7 +1150,7 @@ impl Launcher {
             }
             WM_ACTIVATE => {
                 if (wp.0 & 0xffff) as u32 == WA_INACTIVE && self.visible {
-                    self.hide(false);
+                    self.hide();
                 }
                 Some(LRESULT(0))
             }

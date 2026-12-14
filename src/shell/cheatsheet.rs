@@ -86,11 +86,11 @@ impl Cheatsheet {
             return;
         }
         self.visible = false;
+        if restore {
+            super::hand_back_focus(self.hwnd, self.prev_fg);
+        }
         unsafe {
             let _ = ShowWindow(self.hwnd, SW_HIDE);
-        }
-        if restore && self.prev_fg != 0 && win::exists(self.prev_fg) {
-            win::focus(self.prev_fg);
         }
     }
 

@@ -6,7 +6,7 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use crate::cloak::Cloaker;
-use crate::config::{Command, Config, Rule, RuleAction};
+use crate::config::{Command, Config, FocusNew, Rule, RuleAction};
 use crate::decor::{BorderMode, OpenStyle, WsStyle, dwm, overlay};
 use crate::geom::Rect;
 use crate::journal::Journal;
@@ -444,6 +444,19 @@ impl Wm {
         if let Some(g) = geom {
             win::place(h, g);
         }
+        if visible && self.focus_new(h) {
+            self.focus_window(h, true);
+        }
+    }
+
+    /// Whether a window that has just opened gets the focus (`[general] focus_new_windows`).
+    fn focus_new(&self, h: isize) -> bool {
+        let want = match self.cfg.general.focus_new_windows {
+            FocusNew::All => true,
+            FocusNew::Never => false,
+            FocusNew::Launched => self.launch_from.is_some_and(|(_, at)| at.elapsed() < LAUNCH_WINDOW),
+        };
+        want && win::foreground() != h
     }
 
     /// Where a newly opened window goes: the monitor it was launched from if that was
