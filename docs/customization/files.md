@@ -7,7 +7,8 @@ the Tessel core too.
 - three columns: the parent folder, the current one, a preview (folder contents or the beginning of a text file);
 - vim keys, key sequences (`gg`, `cc`), a visual mode, search and filter that understand the wrong keyboard layout;
 - tabs with their own folder, history and selection;
-- **the clipboard is shared with Explorer**: `y` / `x` here and Ctrl+V in Explorer work, and the other way round;
+- **the clipboard is the system one**: `y` / `x` here and Ctrl+V in Explorer, Telegram, Teams, a browser
+  or a chat window work, and files copied in Explorer paste here;
 - copying and moving go through the Windows shell: the usual progress window, conflict questions, long paths;
 - deleting goes to the Recycle Bin; `u` / Ctrl+Z undoes the last operation (also restores from the Recycle Bin);
 - **archives are folders**: zip, 7z, rar, tar(.gz/.xz/.zst), iso, cab… open with `l`, previews work inside,
@@ -312,5 +313,7 @@ The taskbar, the desktop and the Start menu stay Explorer's.
 - The own title bar removes the caption in `WM_NCCALCSIZE` and answers `WM_NCHITTEST` (caption,
   window buttons, the top resize edge), so the side frames, the shadow and the rounded corners stay
   the system's.
-- The clipboard holds files in Explorer's format (`CF_HDROP` + "Preferred DropEffect"), and the window
+- The clipboard holds files the way Explorer's Ctrl+C does: the shell's own data object for the items
+  (Shell IDList Array, `CF_HDROP`, FileNameW…) plus "Preferred DropEffect" for cut; if the shell refuses,
+  a plain `CF_HDROP` is written. The window
   follows clipboard changes: files copied in Explorer show up as copied here.

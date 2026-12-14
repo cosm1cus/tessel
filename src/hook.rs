@@ -18,6 +18,7 @@ use windows::Win32::Foundation::*;
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::Input::{RAWINPUTDEVICE, RIDEV_INPUTSINK, RegisterRawInputDevices};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::config::{Command, Key, Mods};
@@ -37,6 +38,10 @@ pub static PAUSED: AtomicBool = AtomicBool::new(false);
 pub static GAME: AtomicBool = AtomicBool::new(false);
 /// GetTickCount64 of the last callback invocation (to check whether the hook is alive).
 pub static LAST_CALL: AtomicU64 = AtomicU64::new(0);
+/// GetTickCount64 of the last real key press seen through Raw Input (independent of the hook).
+static LAST_RAW: AtomicU64 = AtomicU64::new(0);
+/// Raw Input is registered: the hook check can rely on LAST_RAW.
+static RAW_OK: AtomicBool = AtomicBool::new(false);
 static THREAD: AtomicU32 = AtomicU32::new(0);
 
 const WM_REHOOK: u32 = WM_APP + 1;
@@ -208,6 +213,60 @@ unsafe extern "system" fn hook_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESUL
     }
 }
 
+/// Window procedure of the Raw Input sink: notes the time of every keyboard event.
+unsafe extern "system" fn raw_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if m == WM_INPUT {
+        LAST_RAW.store(unsafe { GetTickCount64() }, Ordering::Relaxed);
+    }
+    unsafe { DefWindowProcW(h, m, wp, lp) }
+}
+
+/// A message-only window that receives keyboard Raw Input even in the background.
+/// This tells "the user typed but the hook was not called" apart from "nobody typed"
+/// (mouse and gamepad input do not count).
+fn register_raw() {
+    unsafe {
+        let class = windows::core::w!("TesselRawKeys");
+        let wc = WNDCLASSW { lpfnWndProc: Some(raw_proc), lpszClassName: class, ..Default::default() };
+        RegisterClassW(&wc);
+        let Ok(h) = CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            class,
+            windows::core::w!(""),
+            WINDOW_STYLE(0),
+            0,
+            0,
+            0,
+            0,
+            Some(HWND_MESSAGE),
+            None,
+            None,
+            None,
+        ) else {
+            crate::log::warn("raw input: no window, the keyboard hook check falls back to idle time");
+            return;
+        };
+        let dev = RAWINPUTDEVICE { usUsagePage: 0x01, usUsage: 0x06, dwFlags: RIDEV_INPUTSINK, hwndTarget: h };
+        match RegisterRawInputDevices(&[dev], std::mem::size_of::<RAWINPUTDEVICE>() as u32) {
+            Ok(()) => RAW_OK.store(true, Ordering::Relaxed),
+            Err(e) => crate::log::warn(format!("raw input: {e}; the keyboard hook check falls back to idle time")),
+        }
+    }
+}
+
+/// Whether Windows seems to have removed the hook: a key was pressed (Raw Input saw it)
+/// but the hook callback has not run since. Without Raw Input: no callback for a minute
+/// while the user was active (mouse included, so this guess is rougher).
+pub fn looks_dead(idle_ms: u64) -> bool {
+    let call = LAST_CALL.load(Ordering::Relaxed);
+    if RAW_OK.load(Ordering::Relaxed) {
+        let raw = LAST_RAW.load(Ordering::Relaxed);
+        // the hook runs before Raw Input is delivered, so a live hook always has call >= raw - ε
+        return raw > call + 1000 && unsafe { GetTickCount64() }.saturating_sub(raw) > 200;
+    }
+    since_last_call_ms() > 60_000 && idle_ms < 5_000
+}
+
 fn install() -> Option<HHOOK> {
     unsafe {
         match SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook_proc), None, 0) {
@@ -229,6 +288,7 @@ pub fn start() {
             THREAD.store(GetCurrentThreadId(), Ordering::SeqCst);
             let mut hook = install();
             LAST_CALL.store(GetTickCount64(), Ordering::Relaxed);
+            register_raw();
             crate::log::info("keyboard hook installed");
             let mut msg = MSG::default();
             while GetMessageW(&mut msg, None, 0, 0).as_bool() {
@@ -239,7 +299,8 @@ pub fn start() {
                         let _ = UnhookWindowsHookEx(old);
                     }
                     hook = new;
-                    crate::log::warn("keyboard hook reinstalled");
+                    LAST_CALL.store(GetTickCount64(), Ordering::Relaxed);
+                    crate::log::warn("keyboard hook reinstalled (a key press did not reach it)");
                     continue;
                 }
                 let _ = TranslateMessage(&msg);

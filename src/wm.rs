@@ -50,6 +50,9 @@ pub struct Monitor {
     pub ws: usize,
 }
 
+/// How long after a launch new windows still open on the monitor it started from.
+const LAUNCH_WINDOW: Duration = Duration::from_secs(10);
+
 pub struct Wm {
     pub cfg: Config,
     pub wins: HashMap<isize, Window>,
@@ -76,6 +79,9 @@ pub struct Wm {
     /// Until this time passes, do not jump to the workspace of a window Windows activated by itself.
     suppress_follow_until: Instant,
     last_rehook: Instant,
+    /// Monitor something was just launched from (hotkey, launcher, dock) and when:
+    /// windows that appear soon after open there, even if focus moved meanwhile.
+    launch_from: Option<(usize, Instant)>,
     /// The real Explorer taskbar window: TaskbarCreated is broadcast by others too (our tray as well),
     /// so we restart only when this window has changed.
     explorer_tray: isize,
@@ -121,6 +127,7 @@ impl Wm {
             home: vec![None; WORKSPACES],
             suppress_follow_until: Instant::now(),
             last_rehook: Instant::now(),
+            launch_from: None,
             explorer_tray: taskbar::explorer_tray().map(win::val).unwrap_or(0),
             shell_pid: 0,
             last_state: None,
@@ -358,7 +365,10 @@ impl Wm {
             win::Verdict::Tile => false,
         };
         self.pending.remove(&h);
-        let mut ws = ws_hint.unwrap_or_else(|| self.current_ws());
+        let (mut ws, mut why) = match ws_hint {
+            Some(w) => (w, "its position"),
+            None => self.new_window_ws(),
+        };
         if let Some(r) = &rule {
             match r.action {
                 Some(RuleAction::Ignore) => return,
@@ -370,14 +380,25 @@ impl Wm {
                 && (1..=WORKSPACES).contains(&n)
             {
                 ws = n - 1;
+                why = "window rule";
             } else if let Some(m) = r.monitor.as_deref().and_then(|spec| resolve_monitor(&self.mons, spec)) {
                 ws = self.mons[m].ws;
+                why = "window rule";
             }
         }
         let minimized = win::minimized(h);
         // `retry`: the window has just appeared (not the initial scan / return from the scratchpad):
         // only such windows get the rule geometry, fullscreen and the appear animation
         let new = retry;
+        if new {
+            log::info(format!(
+                "new window [{}] {} → workspace {} on monitor {} ({why})",
+                info.exe,
+                info.class,
+                ws + 1,
+                self.ws_monitor(ws).map(|m| (m + 1).to_string()).unwrap_or_else(|| "none (hidden)".into())
+            ));
+        }
         log::debug(format!(
             "managing {h:#x} [{}] \"{}\" {} → ws {}{}",
             info.exe,
@@ -414,6 +435,25 @@ impl Wm {
         }
         if let Some(g) = geom {
             win::place(h, g);
+        }
+    }
+
+    /// Where a newly opened window goes: the monitor it was launched from if that was
+    /// recent (focus may have moved while the app was starting), otherwise the focused one.
+    fn new_window_ws(&self) -> (usize, &'static str) {
+        if let Some((m, at)) = self.launch_from
+            && at.elapsed() < LAUNCH_WINDOW
+            && let Some(mon) = self.mons.get(m)
+        {
+            return (mon.ws, "launched from this monitor");
+        }
+        (self.current_ws(), "focused monitor")
+    }
+
+    /// Remember the monitor a launch started from (see `new_window_ws`).
+    fn note_launch(&mut self, mon: usize) {
+        if mon < self.mons.len() {
+            self.launch_from = Some((mon, Instant::now()));
         }
     }
 
@@ -1229,7 +1269,10 @@ impl Wm {
             Command::ToggleFloat => self.cmd_toggle_float(),
             Command::Fullscreen => self.cmd_fullscreen(),
             Command::Close => self.cmd_close(),
-            Command::Exec(cmd) => launch::spawn(cmd, self.elevated),
+            Command::Exec(cmd) => {
+                self.note_launch(self.focused_mon);
+                launch::spawn(cmd, self.elevated)
+            }
             Command::Launcher => {
                 if ipc::clients() == 0 {
                     log::warn("launcher: the shell is not running");
@@ -1306,7 +1349,18 @@ impl Wm {
             && r.h > 1
         {
             // the desktop spans all monitors, so it cannot tell us the monitor
-            self.focused_mon = self.monitor_of_rect(&r);
+            let m = self.monitor_of_rect(&r);
+            if m != self.focused_mon {
+                let i = win::info(h);
+                log::info(format!(
+                    "focused monitor {} → {} (unmanaged window [{}] {})",
+                    self.focused_mon + 1,
+                    m + 1,
+                    i.exe,
+                    i.class
+                ));
+                self.focused_mon = m;
+            }
         }
     }
 
@@ -1460,8 +1514,7 @@ impl Wm {
         }
         self.update_game_mode();
         // Windows silently removes an LL hook if its callback ever "hangs". Reinstall it with no gap.
-        let idle = last_input_age_ms();
-        if hook::since_last_call_ms() > 60_000 && idle < 5_000 && self.last_rehook.elapsed() > Duration::from_secs(60) {
+        if hook::looks_dead(last_input_age_ms()) && self.last_rehook.elapsed() > Duration::from_secs(30) {
             self.last_rehook = Instant::now();
             hook::reinstall();
         }
@@ -1840,6 +1893,10 @@ impl Wm {
                 Err(e) => log::warn(format!("IPC: {e}")),
             },
             ipc::Request::Focus { hwnd } => self.cmd_focus_hwnd(hwnd),
+            ipc::Request::Launching { x, y } => {
+                let mon = self.monitor_at(x, y).unwrap_or(self.focused_mon);
+                self.note_launch(mon);
+            }
             // handled on the IPC thread (src/folders.rs), never gets here
             ipc::Request::FindFolders { .. } | ipc::Request::FindFiles { .. } => {}
             ipc::Request::Call { id, cmd, client } => self.on_call(client, id, &cmd),

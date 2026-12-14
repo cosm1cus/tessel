@@ -181,7 +181,8 @@ fn main() {
     unsafe {
         let _ = SetConsoleCtrlHandler(Some(ctrl_handler), true);
     }
-    log::info("ready");
+    tessel::stall::start();
+    log::info(format!("ready; {}", tessel::stall::usage()));
 
     while wm.running {
         let Ok(first) = rx.recv() else { break };
@@ -189,7 +190,10 @@ fn main() {
         while let Ok(m) = rx.try_recv() {
             batch.push(m);
         }
+        let kinds: Vec<String> = batch.iter().map(Msg::kind).collect();
+        tessel::stall::begin(tessel::stall::describe(kinds.iter().map(String::as_str)));
         wm.handle_batch(batch);
+        tessel::stall::end();
     }
 
     hook::stop();

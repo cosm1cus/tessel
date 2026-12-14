@@ -43,7 +43,10 @@ If Tessel crashes, a separate guard process (`tessel-guard.exe`) restores hidden
 
 Files:
 - config: `%APPDATA%\tessel\config.toml` (created on first start, reloaded with Alt+Shift+R);
-- logs: `%LOCALAPPDATA%\tessel\tessel.log` (core) and `tessel-shell.log` (shell);
+- logs: `%LOCALAPPDATA%\tessel\tessel.log` (core), `tessel-shell.log` (shell), `tessel-files.log`;
+  every line has the date and time; at 4 MB a log becomes `*.old.log` and a new one starts.
+  The core also writes `slow:` / `stuck:` lines when it handles something for too long
+  and a `stats:` line (memory, handles) every 30 minutes;
 - launcher history: `%LOCALAPPDATA%\tessel\launcher-history.json`.
 
 - themes: `%APPDATA%\tessel\themes\*.toml` (neon, nord, paper and nocturne are copied there on first start; your own files are never overwritten).

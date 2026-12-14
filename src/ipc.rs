@@ -134,6 +134,9 @@ pub enum Request {
     },
     /// Show a window: switch to its workspace, restore it from minimized, focus it.
     Focus { hwnd: isize },
+    /// The shell is about to start a program from this screen point (launcher, dock, bar):
+    /// its windows should open on the monitor under it.
+    Launching { x: i32, y: i32 },
     /// Find folders by name (NTFS index in the core).
     FindFolders { id: u64, query: String },
     /// Find files and folders (tessel-files). Answered with Event::Files to this client only.

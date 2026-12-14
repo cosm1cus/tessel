@@ -73,7 +73,66 @@ pub fn hdrop_bytes(paths: &[PathBuf]) -> Vec<u8> {
 }
 
 /// Put files on the clipboard the way Explorer does (copy or cut).
+///
+/// First through the shell's own data object for these items: it carries every format
+/// Explorer's Ctrl+C does (Shell IDList Array, CF_HDROP, FileNameW…), which is what
+/// messengers and browsers (Telegram, Teams, Chromium) read when files are pasted.
+/// If that fails, a plain CF_HDROP is written by hand.
 pub fn set_clipboard_files(owner: HWND, paths: &[PathBuf], cut: bool) -> bool {
+    match shell_clipboard(paths, cut) {
+        Ok(()) => return true,
+        Err(e) => crate::log::warn(format!("tessel-files: shell clipboard failed ({e}), writing CF_HDROP only")),
+    }
+    raw_clipboard(owner, paths, cut)
+}
+
+fn shell_clipboard(paths: &[PathBuf], cut: bool) -> windows::core::Result<()> {
+    use windows::Win32::System::Ole::{OleFlushClipboard, OleInitialize, OleSetClipboard};
+    use windows::Win32::UI::Shell::Common::ITEMIDLIST;
+    unsafe {
+        // OLE clipboard needs OLE on this (window, STA) thread; a second call is harmless
+        let _ = OleInitialize(None);
+        let mut pidls: Vec<*const ITEMIDLIST> = Vec::with_capacity(paths.len());
+        for p in paths {
+            let w = wide(&p.to_string_lossy());
+            let id = ILCreateFromPathW(PCWSTR(w.as_ptr()));
+            if id.is_null() {
+                for id in &pidls {
+                    ILFree(Some(*id));
+                }
+                return Err(windows::core::Error::new(E_FAIL, format!("no shell item for {}", p.display())));
+            }
+            pidls.push(id);
+        }
+        let items = SHCreateShellItemArrayFromIDLists(&pidls);
+        for id in &pidls {
+            ILFree(Some(*id));
+        }
+        let obj: IDataObject = items?.BindToHandler(None, &BHID_DataObject)?;
+        let effect = if cut { DROPEFFECT_MOVE } else { DROPEFFECT_COPY | DROPEFFECT_LINK };
+        if let Some(mem) = global_bytes(&effect.to_le_bytes()) {
+            let fmt = FORMATETC {
+                cfFormat: drop_effect_format() as u16,
+                ptd: std::ptr::null_mut(),
+                dwAspect: DVASPECT_CONTENT.0,
+                lindex: -1,
+                tymed: TYMED_HGLOBAL.0 as u32,
+            };
+            let medium = STGMEDIUM {
+                tymed: TYMED_HGLOBAL.0 as u32,
+                u: STGMEDIUM_0 { hGlobal: mem },
+                pUnkForRelease: std::mem::ManuallyDrop::new(None),
+            };
+            // fRelease: the data object owns the memory from now on
+            obj.SetData(&fmt, &medium, true)?;
+        }
+        OleSetClipboard(&obj)?;
+        // render everything now: the clipboard keeps working after this window closes
+        OleFlushClipboard()
+    }
+}
+
+fn raw_clipboard(owner: HWND, paths: &[PathBuf], cut: bool) -> bool {
     if !open_clipboard(Some(owner)) {
         return false;
     }

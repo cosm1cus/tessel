@@ -794,8 +794,21 @@ pub fn run_target(cmd: &str, admin: bool) {
     run_file(&file, &args, admin);
 }
 
+/// Tell the core where a launch starts: the center of our own foreground window
+/// (the launcher), otherwise the mouse cursor (a click in the dock or bar).
+fn announce_launch() {
+    let fg = crate::win::foreground();
+    let ours = fg != 0 && crate::win::pid(fg) == std::process::id();
+    let (x, y) = ours
+        .then(|| crate::win::window_rect(fg).map(|r| r.center()))
+        .flatten()
+        .unwrap_or_else(crate::win::cursor_pos);
+    send(&Request::Launching { x, y });
+}
+
 /// Run / open a file, folder or shortcut as is (the path is not split into words).
 pub fn run_file(file: &str, args: &str, admin: bool) {
+    announce_launch();
     let cmd = format!("{file} {args}");
     let verb = crate::win::wide("runas");
     let f = crate::win::wide(file);

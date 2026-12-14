@@ -35,6 +35,34 @@ pub enum Msg {
     Shutdown,
 }
 
+impl Msg {
+    /// Short name for the log (commands and IPC requests include what they are).
+    pub fn kind(&self) -> String {
+        let name = match self {
+            Msg::Command(c) => return format!("command {c:?}"),
+            Msg::Ipc(r) => {
+                let d = format!("{r:?}");
+                let end = d.find([' ', '(', '{']).unwrap_or(d.len());
+                return format!("ipc {}", &d[..end]);
+            }
+            Msg::Shown(_) => "Shown",
+            Msg::Destroyed(_) => "Destroyed",
+            Msg::Hidden(_) => "Hidden",
+            Msg::Foreground(_) => "Foreground",
+            Msg::MinimizeStart(_) => "MinimizeStart",
+            Msg::MinimizeEnd(_) => "MinimizeEnd",
+            Msg::MoveSizeEnd(_) => "MoveSizeEnd",
+            Msg::DisplayChanged => "DisplayChanged",
+            Msg::TaskbarCreated => "TaskbarCreated",
+            Msg::VerifyLayout(_) => "VerifyLayout",
+            Msg::GameCheck => "GameCheck",
+            Msg::Tick => "Tick",
+            Msg::Shutdown => "Shutdown",
+        };
+        name.to_string()
+    }
+}
+
 static TX: OnceLock<Sender<Msg>> = OnceLock::new();
 static TIMER: OnceLock<Sender<(Instant, Msg)>> = OnceLock::new();
 
