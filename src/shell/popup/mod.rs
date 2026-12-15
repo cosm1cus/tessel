@@ -495,6 +495,7 @@ impl Popup {
         self.closed_at = Some((k, Instant::now()));
         self.content = None;
         self.surf = None;
+        self.fade.stop(self.hwnd);
         unsafe {
             let _ = KillTimer(Some(self.hwnd), T_TICK);
             let _ = ReleaseCapture();
@@ -632,7 +633,7 @@ impl Popup {
                 Some(LRESULT(0))
             }
             WM_CHAR | WM_SYSCHAR | WM_KEYUP | WM_SYSKEYUP => Some(LRESULT(0)),
-            WM_TIMER if wp.0 == gfx::Fade::TIMER => {
+            crate::frames::WM_FRAME => {
                 self.fade.tick(self.hwnd);
                 Some(LRESULT(0))
             }

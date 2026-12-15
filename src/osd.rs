@@ -22,11 +22,11 @@ static STATE: Mutex<Option<OsdState>> = Mutex::new(None);
 
 const WM_OSD_SHOW: u32 = WM_APP + 10;
 const TIMER_HIDE: usize = 1;
-const TIMER_FADE: usize = 2;
 const ALPHA: u8 = 235;
-static FADE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-/// Fade step, ms.
-const FADE_TICK: u32 = 16;
+thread_local! {
+    /// When the fade-out started (the OSD window lives on one thread).
+    static FADE_SINCE: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
+}
 
 /// Workspace OSD style: the theme's `[osd]` section / the config's `[style.osd]`.
 /// The OSD is drawn by the core with GDI: the font must be installed system-wide, and the alpha
@@ -125,7 +125,7 @@ struct Look {
     font: FontSpec,
     alpha: u8,
     duration_ms: u32,
-    fade_steps: u32,
+    fade_ms: u32,
     position: String,
     margin: f32,
     cell: f32,
@@ -171,7 +171,7 @@ impl Look {
             font: t.font_or(&st.font, "sans"),
             alpha: (fin(st.opacity, d.opacity, 0.05, 1.0) * 255.0).round() as u8,
             duration_ms: st.duration_ms.clamp(50, 60_000),
-            fade_steps: (st.fade_ms / FADE_TICK).max(1),
+            fade_ms: st.fade_ms.min(10_000),
             position: pos,
             margin: fin(st.margin, d.margin, 0.0, 2000.0),
             cell: fin(st.cell, d.cell, 16.0, 400.0),
@@ -302,8 +302,8 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
             WM_OSD_SHOW => {
                 let Some(st) = STATE.lock().unwrap().clone() else { return LRESULT(0) };
                 // shown again while fading: back to full brightness
-                let _ = KillTimer(Some(h), TIMER_FADE);
-                FADE.store(0, std::sync::atomic::Ordering::Relaxed);
+                crate::frames::stop(val(h));
+                FADE_SINCE.set(None);
                 render(h, &st, st.look.alpha);
                 let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
                 SetTimer(Some(h), TIMER_HIDE, st.look.duration_ms, None);
@@ -311,22 +311,24 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
             }
             WM_TIMER if wp.0 == TIMER_HIDE => {
                 let _ = KillTimer(Some(h), TIMER_HIDE);
-                SetTimer(Some(h), TIMER_FADE, FADE_TICK, None);
+                // fade out (150 ms by default), one step per display frame
+                FADE_SINCE.set(Some(std::time::Instant::now()));
+                crate::frames::start(val(h));
                 LRESULT(0)
             }
-            WM_TIMER if wp.0 == TIMER_FADE => {
-                let Some(st) = STATE.lock().unwrap().clone() else {
-                    let _ = KillTimer(Some(h), TIMER_FADE);
+            crate::frames::WM_FRAME => {
+                crate::frames::handled(val(h));
+                let (Some(st), Some(since)) = (STATE.lock().unwrap().clone(), FADE_SINCE.get()) else {
+                    crate::frames::stop(val(h));
                     return LRESULT(0);
                 };
-                let (alpha, steps) = (st.look.alpha, st.look.fade_steps);
-                // fading (~150 ms by default)
-                let step = FADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-                if step >= steps {
-                    let _ = KillTimer(Some(h), TIMER_FADE);
+                let t = since.elapsed().as_secs_f32() * 1000.0 / st.look.fade_ms.max(1) as f32;
+                if t >= 1.0 || st.look.fade_ms == 0 {
+                    crate::frames::stop(val(h));
+                    FADE_SINCE.set(None);
                     let _ = ShowWindow(h, SW_HIDE);
                 } else {
-                    render(h, &st, (alpha as u32 * (steps - step) / steps) as u8);
+                    render(h, &st, (st.look.alpha as f32 * (1.0 - t)).round() as u8);
                 }
                 LRESULT(0)
             }
@@ -431,7 +433,7 @@ mod tests {
         assert_eq!(lk.empty_fg, rgb(90, 90, 100));
         assert_eq!(lk.border, None);
         assert_eq!((lk.font.family.as_str(), lk.font.size, lk.font.weight, lk.font.italic), ("Segoe UI", 30.0, 600, false));
-        assert_eq!((lk.alpha, lk.duration_ms, lk.fade_steps), (ALPHA, 700, 9));
+        assert_eq!((lk.alpha, lk.duration_ms, lk.fade_ms), (ALPHA, 700, 150));
         // old formulas: s(30) and s(9 * 48 + 24) with integer division
         for dpi in [96, 120, 144, 168, 192] {
             assert_eq!(scaled(lk.font.size, dpi), 30 * dpi as i32 / 96);
@@ -456,7 +458,7 @@ mod tests {
         // half white over black
         assert_eq!(lk.busy_fg, 0x808080);
         assert!(lk.border.is_some());
-        assert_eq!((lk.alpha, lk.fade_steps), (255, 1));
+        assert_eq!((lk.alpha, lk.fade_ms), (255, 0));
         assert_eq!(lk.font.family, "Geist Mono");
         let (_, y, _, _) = place(&lk, Rect::new(0, 100, 1000, 800), 96);
         assert_eq!(y, 110);

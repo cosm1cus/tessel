@@ -12,6 +12,7 @@ pub mod stall;
 pub mod events;
 pub mod files;
 pub mod folders;
+pub mod frames;
 pub mod geom;
 pub mod hook;
 pub mod hooks;

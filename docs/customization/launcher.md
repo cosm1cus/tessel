@@ -390,7 +390,7 @@ fields you leave out come from the theme's base font.
 | `prompt` | `"❯"` | Prompt symbol. |
 | `prompts` | `{}` | Symbols for individual tabs by id: `prompts = { start = "★", projects = "P" }`. Folders defaults to `"/"`. (`prompt` in `[[launcher.tab]]` takes precedence.) |
 | `fade_from` | `60` | Fade-in: starting opacity (0…255). The cheatsheet and the bar popups fade in the same way. |
-| `fade_step` | `65` | Opacity step every 12 ms; `0` — no animation. |
+| `fade_step` | `65` | Opacity gained every 12 ms (the speed of the fade; it is drawn on every frame of the display, 180 times a second at 180 Hz); `0` — no animation. |
 
 ### Start tab
 

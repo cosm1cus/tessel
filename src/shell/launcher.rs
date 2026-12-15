@@ -40,7 +40,6 @@ use style::{Chrome, LauncherStyle, Look, RowView};
 pub(crate) use sources::decode_cp;
 
 const T_CARET: usize = 7;
-const T_FADE: usize = 8;
 // Start tab: section and letter headers
 const SHEAD: f32 = 30.0;
 const LETTER: f32 = 26.0;
@@ -228,6 +227,8 @@ pub struct Launcher {
     hits: Vec<(RectF, usize)>,
     tab_hits: Vec<(RectF, usize)>,
     prev_fg: isize,
+    /// When the fade-in started (the opacity follows the time, see `frames::fade_in`).
+    fade_since: Instant,
     /// Fade-in: 0…255.
     alpha: u8,
     /// Number of the latest folder query (replies to older ones are ignored).
@@ -324,6 +325,7 @@ impl Launcher {
             hits: vec![],
             tab_hits: vec![],
             prev_fg: 0,
+            fade_since: Instant::now(),
             alpha: 255,
             folder_id: 0,
             status: String::new(),
@@ -391,13 +393,13 @@ impl Launcher {
         self.update_items(st);
         self.visible = true;
         self.caret = true;
-        let step = self.st.fade_step;
-        self.alpha = if step == 0 { 255 } else { self.st.fade_from };
+        self.alpha = crate::frames::fade_in(self.st.fade_from, self.st.fade_step, 0.0);
+        self.fade_since = Instant::now();
         self.render(g, icons, st);
+        if self.alpha < 255 {
+            crate::frames::start(win::val(self.hwnd));
+        }
         unsafe {
-            if self.alpha < 255 {
-                SetTimer(Some(self.hwnd), T_FADE, 12, None);
-            }
             let _ = ShowWindow(self.hwnd, SW_SHOW);
             let _ = SetForegroundWindow(self.hwnd);
             let _ = SetFocus(Some(self.hwnd));
@@ -420,9 +422,9 @@ impl Launcher {
             d.pending = false;
         }
         super::hand_back_focus(self.hwnd, self.prev_fg);
+        crate::frames::stop(win::val(self.hwnd));
         unsafe {
             let _ = KillTimer(Some(self.hwnd), T_CARET);
-            let _ = KillTimer(Some(self.hwnd), T_FADE);
             let _ = ShowWindow(self.hwnd, SW_HIDE);
         }
     }
@@ -1133,12 +1135,13 @@ impl Launcher {
                 self.render(g, icons, st);
                 Some(LRESULT(0))
             }
-            WM_TIMER if wp.0 == T_FADE => {
-                self.alpha = self.alpha.saturating_add(self.st.fade_step.max(1));
-                if self.alpha == 255 {
-                    unsafe {
-                        let _ = KillTimer(Some(self.hwnd), T_FADE);
-                    }
+            crate::frames::WM_FRAME => {
+                let h = win::val(self.hwnd);
+                crate::frames::handled(h);
+                let ms = self.fade_since.elapsed().as_secs_f32() * 1000.0;
+                self.alpha = crate::frames::fade_in(self.st.fade_from, self.st.fade_step, ms);
+                if self.alpha == 255 || !self.visible {
+                    crate::frames::stop(h);
                 }
                 self.render(g, icons, st);
                 Some(LRESULT(0))

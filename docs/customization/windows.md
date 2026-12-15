@@ -172,7 +172,7 @@ backdrop = "mica"
 | `active` | `["accent", "accent3"]` | fill: a color, an evenly spaced gradient `["a", "b", …]`, one with stops `[[0.0, "a"], [1.0, "b"]]`, or a named theme gradient `"grad:accent"` |
 | `inactive` | — | color of the **DWM border** of unfocused windows (the overlay is drawn only around the focused window) |
 | `angle` | `45` | gradient direction in degrees (0 — left to right, 90 — top to bottom) |
-| `rotate` | `false` | slowly rotate the gradient |
+| `rotate` | `false` | slowly rotate the gradient (redrawn ~30 times a second, not at the display's rate: each frame redraws a picture the size of the window) |
 | `rotate_period` | `6` | seconds per full turn |
 
 The overlay border is a separate transparent core window right above the focused window: it passes the mouse

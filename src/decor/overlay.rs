@@ -47,7 +47,9 @@ static STARTED: AtomicBool = AtomicBool::new(false);
 
 const WM_OV_UPDATE: u32 = WM_APP + 21;
 const TIMER_ROTATE: usize = 1;
-/// Rotation frame (~30 Hz: a slow rotation does not need to be smoother).
+/// Rotation frame, ~30 Hz, not every display frame (`frames`): each frame redraws and uploads
+/// a bitmap the size of the window, and a turn of several seconds looks no smoother at 180 Hz.
+/// The angle follows the time, so the speed does not depend on this.
 const ROTATE_FRAME_MS: u32 = 33;
 
 /// Show the border around `target` (or hide it: `None`). Callable from any thread;

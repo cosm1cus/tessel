@@ -298,6 +298,10 @@ pub(crate) fn dock_message(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> Option<LR
             with_app(|a| a.dock_timer(h, wp.0));
             Some(LRESULT(0))
         }
+        crate::frames::WM_FRAME => {
+            with_app(|a| a.dock_timer(h, dock::T_ANIM));
+            Some(LRESULT(0))
+        }
         WM_MOUSEACTIVATE => Some(LRESULT(MA_NOACTIVATE as isize)),
         bar::WM_APPBAR => {
             with_app(|a| a.dock_appbar(h, wp.0 as u32, lp.0));

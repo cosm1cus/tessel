@@ -367,35 +367,46 @@ pub fn layered_alpha(hwnd: HWND, alpha: u8) {
     }
 }
 
-/// A fade-in driven by a 12 ms timer, with the launcher's `fade_from` / `fade_step`.
+/// A fade-in with the launcher's `fade_from` / `fade_step`, one step per display frame
+/// (`frames::WM_FRAME`), its opacity taken from the time elapsed.
 #[derive(Default)]
 pub struct Fade {
     pub alpha: u8,
+    from: u8,
     step: u8,
+    since: Option<std::time::Instant>,
 }
 
 impl Fade {
-    pub const TIMER: usize = 0xFADE;
-
     /// Start at the theme's first opacity (255 when the theme turns fading off).
     pub fn start(&mut self, hwnd: HWND, from: u8, step: u8) {
-        self.step = step;
-        self.alpha = if step == 0 { 255 } else { from };
-        if self.alpha < 255 {
-            unsafe { SetTimer(Some(hwnd), Self::TIMER, 12, None) };
+        (self.from, self.step) = (from, step);
+        self.alpha = crate::frames::fade_in(from, step, 0.0);
+        self.since = (self.alpha < 255).then(std::time::Instant::now);
+        if self.since.is_some() {
+            crate::frames::start(crate::win::val(hwnd));
         }
     }
 
-    /// The timer fired: one step brighter. True while it still runs.
+    /// A display frame came: brighter by the time since the start. True while it still runs.
     pub fn tick(&mut self, hwnd: HWND) -> bool {
-        self.alpha = self.alpha.saturating_add(self.step.max(1));
+        let h = crate::win::val(hwnd);
+        crate::frames::handled(h);
+        let Some(since) = self.since else {
+            crate::frames::stop(h);
+            return false;
+        };
+        self.alpha = crate::frames::fade_in(self.from, self.step, since.elapsed().as_secs_f32() * 1000.0);
         layered_alpha(hwnd, self.alpha);
         if self.alpha == 255 {
-            unsafe {
-                let _ = KillTimer(Some(hwnd), Self::TIMER);
-            }
+            self.stop(hwnd);
         }
         self.alpha < 255
+    }
+
+    pub fn stop(&mut self, hwnd: HWND) {
+        self.since = None;
+        crate::frames::stop(crate::win::val(hwnd));
     }
 }
 

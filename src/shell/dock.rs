@@ -4,6 +4,7 @@
 //! The look is the theme's `[dock]` section (`DockStyle`); the defaults are the current look.
 
 use std::collections::HashMap;
+use std::time::Instant;
 
 use serde::Deserialize;
 
@@ -23,6 +24,7 @@ use crate::monitors::MonitorInfo;
 use crate::theme::{ColorRef, Fill, FontSpec, Theme};
 use crate::win;
 
+/// The magnification frame (driven by `frames::WM_FRAME`, not a window timer).
 pub const T_ANIM: usize = 11;
 pub const T_AUTOHIDE: usize = 12;
 
@@ -319,6 +321,8 @@ pub struct Dock {
     mouse_x: Option<f32>,
     anim_x: f32,
     anim_amt: f32,
+    /// The last animation frame, while the magnification moves.
+    anim_at: Option<Instant>,
     last_sig: u64,
     icon_size: f32,
     magnify: f32,
@@ -361,6 +365,7 @@ impl Dock {
             mouse_x: None,
             anim_x: 0.0,
             anim_amt: 0.0,
+            anim_at: None,
             last_sig: 0,
             icon_size: icon,
             magnify,
@@ -484,23 +489,32 @@ impl Dock {
         false
     }
 
-    fn kick(&self) {
-        unsafe { SetTimer(Some(self.hwnd), T_ANIM, 16, None) };
+    /// Animate from the next display frame on (`frames::WM_FRAME`).
+    fn kick(&mut self) {
+        if self.anim_at.is_none() {
+            self.anim_at = Some(Instant::now());
+            crate::frames::start(crate::win::val(self.hwnd));
+        }
     }
 
-    /// Animation step; false — everything settled, timer stopped.
+    /// One display frame of the magnification; it follows the time since the last frame, so it
+    /// moves as fast at 60 Hz as at 180 Hz. Stops once everything has settled.
     pub fn anim_tick(&mut self) -> bool {
+        let h = crate::win::val(self.hwnd);
+        crate::frames::handled(h);
+        let now = Instant::now();
+        let dt = self.anim_at.map(|t| (now - t).as_secs_f32() * 1000.0).unwrap_or(16.0);
+        self.anim_at = Some(now);
         let target_amt = if self.mouse_x.is_some() && self.magnify > 1.0 { 1.0 } else { 0.0 };
         let tx = self.mouse_x.unwrap_or(self.anim_x);
-        self.anim_x += (tx - self.anim_x) * 0.45;
-        self.anim_amt += (target_amt - self.anim_amt) * 0.3;
+        self.anim_x += (tx - self.anim_x) * crate::frames::smooth(0.45, dt);
+        self.anim_amt += (target_amt - self.anim_amt) * crate::frames::smooth(0.3, dt);
         let settled = (tx - self.anim_x).abs() < 0.5 && (target_amt - self.anim_amt).abs() < 0.01;
         if settled {
             self.anim_x = tx;
             self.anim_amt = target_amt;
-            unsafe {
-                let _ = KillTimer(Some(self.hwnd), T_ANIM);
-            }
+            self.anim_at = None;
+            crate::frames::stop(h);
         }
         self.last_sig = 0;
         true

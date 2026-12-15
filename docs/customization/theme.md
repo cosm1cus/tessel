@@ -211,7 +211,7 @@ take up ~¾ of it.
 | `font`         | Segoe UI 30 / 600 | font for the numbers |
 | `opacity`      | `0.92` (235/255) | window opacity, 0.05…1 |
 | `duration_ms`  | `700`            | how long to show it before fading |
-| `fade_ms`      | `150`            | fade duration (in 16 ms steps) |
+| `fade_ms`      | `150`            | fade duration, drawn on every frame of the display; `0` — hide at once |
 | `position`     | `"center"`       | `center`, `top` or `bottom` of the monitor |
 | `margin`       | `64`             | distance from the edge for `top` / `bottom` |
 | `cell`         | `48`             | width of one workspace cell |

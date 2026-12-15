@@ -86,6 +86,7 @@ impl Cheatsheet {
             return;
         }
         self.visible = false;
+        self.fade.stop(self.hwnd);
         if restore {
             super::hand_back_focus(self.hwnd, self.prev_fg);
         }
@@ -224,7 +225,7 @@ impl Cheatsheet {
                 }
                 Some(LRESULT(0))
             }
-            WM_TIMER if wp.0 == gfx::Fade::TIMER => {
+            crate::frames::WM_FRAME => {
                 self.fade.tick(self.hwnd);
                 Some(LRESULT(0))
             }
