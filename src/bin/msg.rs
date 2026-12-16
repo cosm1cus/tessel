@@ -35,6 +35,7 @@ fn main() -> ExitCode {
             EXIT_OK
         }
         Mode::Command(cmd) => run_command(&cmd),
+        Mode::Inspect(secs) => inspect(secs),
         Mode::Subscribe(evs) => subscribe(evs),
         view => match fetch_state() {
             Ok(s) => {
@@ -54,6 +55,65 @@ fn main() -> ExitCode {
         },
     };
     ExitCode::from(code)
+}
+
+/// `inspect`: the window under the cursor after a countdown, as a ready `[[rules]]` block.
+fn inspect(secs: u32) -> u8 {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
+    use windows::Win32::UI::WindowsAndMessaging::WindowFromPoint;
+    use tessel::win;
+    // real pixels, not the ones Windows scales for a DPI-unaware console program
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
+    for n in (1..=secs).rev() {
+        eprint!("\rPoint the mouse at the window… {n} ");
+        let _ = std::io::stderr().flush();
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    if secs > 0 {
+        eprintln!();
+    }
+    let (x, y) = win::cursor_pos();
+    let h = win::root(win::val(unsafe { WindowFromPoint(POINT { x, y }) }));
+    if h == 0 || win::is_desktop(h) {
+        eprintln!("tessel-msg: no window under the cursor (the desktop)");
+        return EXIT_FAILED;
+    }
+    let i = win::info(h);
+    let verdict = match win::classify(&i, std::process::id()) {
+        win::Verdict::Tile => "tiles it",
+        win::Verdict::Float => "floats it",
+        win::Verdict::Ignore => "leaves it alone (not a regular app window)",
+        win::Verdict::NotYet => "waits for it to show",
+    };
+    let r = win::frame_rect(h).unwrap_or_default();
+    let matched = user_config().and_then(|c| c.rule_for(&i.exe, &i.class, &i.title).map(describe_rule));
+    let found = ctl::Inspected { exe: i.exe, class: i.class, title: i.title, rect: (r.x, r.y, r.w, r.h), verdict, matched };
+    print_line(&ctl::rule_snippet(&found));
+    EXIT_OK
+}
+
+/// The user's config, read as is (never written): for the rule that already matches.
+fn user_config() -> Option<tessel::config::Config> {
+    let path = tessel::config::config_path();
+    let text = std::fs::read_to_string(&path).ok()?;
+    tessel::config::Config::parse_at(&text, Some(&path)).ok().map(|(c, _)| c)
+}
+
+fn describe_rule(r: &tessel::config::Rule) -> String {
+    let mut parts: Vec<String> = [("match_exe", &r.match_exe), ("match_class", &r.match_class), ("match_title", &r.match_title)]
+        .iter()
+        .filter_map(|(k, v)| v.as_ref().map(|v| format!("{k} = \"{v}\"")))
+        .collect();
+    if let Some(a) = &r.action {
+        parts.push(format!("action = {a:?}").to_lowercase());
+    }
+    if let Some(w) = r.workspace {
+        parts.push(format!("workspace = {w}"));
+    }
+    parts.join(", ")
 }
 
 fn print_line(s: &str) -> bool {

@@ -76,9 +76,9 @@ pub struct Wm {
     layout_gen: u64,
     /// How many times a "not ready yet" window has been checked.
     pending: HashMap<isize, u8>,
-    /// Monitor (device name) -> workspace, to bring the same one back after reconnecting.
+    /// Monitor (its stable `id`) -> workspace, to bring the same one back after reconnecting.
     mon_memory: HashMap<String, usize>,
-    /// Workspace -> monitor (device name) it was last shown on: that is where it "lives".
+    /// Workspace -> monitor (its stable `id`) it was last shown on: that is where it "lives".
     home: Vec<Option<String>>,
     /// Until this time passes, do not jump to the workspace of a window Windows activated by itself.
     suppress_follow_until: Instant,
@@ -160,8 +160,9 @@ impl Wm {
         }
         for m in &wm.mons {
             log::info(format!(
-                "monitor {} {:?} dpi {} → workspace {}",
+                "monitor {} \"{}\" {:?} dpi {} → workspace {}",
                 m.info.device,
+                m.info.name,
                 m.info.rect,
                 m.info.dpi,
                 m.ws + 1
@@ -183,7 +184,7 @@ impl Wm {
         if changed {
             hooks::emit(&self.cfg.hooks, HookEvent::Workspace { ws: ws + 1, monitor: mon + 1 });
         }
-        self.home[ws] = Some(self.mons[mon].info.device.clone());
+        self.home[ws] = Some(self.mons[mon].info.id.clone());
     }
 
     /// The monitor a workspace is pinned to in the config (`[workspaces]`).
@@ -198,8 +199,8 @@ impl Wm {
             if self.ws_windows(ws).is_empty() {
                 return None;
             }
-            let dev = self.home[ws].as_deref()?;
-            self.mons.iter().position(|m| m.info.device == dev)
+            let id = self.home[ws].as_deref()?;
+            self.mons.iter().position(|m| m.info.id == id)
         })
     }
 
@@ -679,7 +680,7 @@ impl Wm {
         // first window on a hidden empty workspace: it is born on the monitor you are on now
         let empty = !self.wins.iter().any(|(k, w)| *k != h && w.ws == ws);
         if empty && !self.is_visible_ws(ws) && self.pinned_mon(ws).is_none() {
-            self.home[ws] = self.mons.get(self.focused_mon).map(|m| m.info.device.clone());
+            self.home[ws] = self.mons.get(self.focused_mon).map(|m| m.info.id.clone());
         }
         let Some(w) = self.wins.get_mut(&h) else { return };
         w.ws = ws;
@@ -1464,7 +1465,7 @@ impl Wm {
         let fresh = monitors::enumerate();
         let same = fresh.len() == self.mons.len()
             && fresh.iter().zip(&self.mons).all(|(a, b)| {
-                a.device == b.info.device && a.rect == b.info.rect && a.work == b.info.work && a.dpi == b.info.dpi
+                a.id == b.info.id && a.device == b.info.device && a.rect == b.info.rect && a.work == b.info.work && a.dpi == b.info.dpi
             });
         if same {
             return;
@@ -1472,13 +1473,13 @@ impl Wm {
         hooks::emit(&self.cfg.hooks, HookEvent::Monitors);
         let old = std::mem::take(&mut self.mons);
         for m in &old {
-            self.mon_memory.insert(m.info.device.clone(), m.ws);
+            self.mon_memory.insert(m.info.id.clone(), m.ws);
         }
         let mut used = BTreeSet::new();
         let mut mons = vec![];
         for info in fresh {
-            let keep = old.iter().find(|m| m.info.device == info.device).map(|m| m.ws);
-            let remembered = self.mon_memory.get(&info.device).copied();
+            let keep = old.iter().find(|m| m.info.id == info.id).map(|m| m.ws);
+            let remembered = self.mon_memory.get(&info.id).copied();
             let pin_dev = |w: usize| {
                 self.cfg.pinned[w].as_deref().map(|spec| {
                     let probe = [Monitor { info: info.clone(), ws: 0 }];
@@ -1493,13 +1494,13 @@ impl Wm {
                     (0..WORKSPACES).find(|w| {
                         !used.contains(w)
                             && pin_dev(*w).is_none()
-                            && !old.iter().any(|m| m.ws == *w && m.info.device != info.device)
+                            && !old.iter().any(|m| m.ws == *w && m.info.id != info.id)
                     })
                 })
                 .or_else(|| (0..WORKSPACES).find(|w| !used.contains(w)))
                 .unwrap_or(0);
             used.insert(ws);
-            log::info(format!("monitor {} {:?} dpi {} → workspace {}", info.device, info.rect, info.dpi, ws + 1));
+            log::info(format!("monitor {} \"{}\" {:?} dpi {} → workspace {}", info.device, info.name, info.rect, info.dpi, ws + 1));
             mons.push(Monitor { info, ws });
         }
         self.mons = mons;
@@ -1887,6 +1888,7 @@ impl Wm {
                 .enumerate()
                 .map(|(i, m)| ipc::MonState {
                     device: m.info.device.clone(),
+                    name: m.info.name.clone(),
                     rect: m.info.rect,
                     ws: m.ws + 1,
                     focused: i == self.focused_mon,
@@ -1995,7 +1997,7 @@ impl Wm {
         let mons: Vec<serde_json::Value> = self
             .mons
             .iter()
-            .map(|m| serde_json::json!({"device": m.info.device, "rect": m.info.rect, "ws": m.ws + 1}))
+            .map(|m| serde_json::json!({"device": m.info.device, "name": m.info.name, "rect": m.info.rect, "ws": m.ws + 1}))
             .collect();
         let ws: Vec<serde_json::Value> = self
             .ws
@@ -2100,8 +2102,8 @@ fn resolve_monitor(mons: &[Monitor], spec: &str) -> Option<usize> {
     if let Ok(n) = spec.parse::<usize>() {
         return (n >= 1 && n <= mons.len()).then(|| n - 1);
     }
-    let spec = spec.to_lowercase();
-    mons.iter().position(|m| m.info.device.to_lowercase().contains(&spec))
+    // the model ("DELL U2720Q") or the device ("DISPLAY2"), a part is enough
+    mons.iter().position(|m| monitors::name_matches(spec, &m.info))
 }
 
 /// Initial monitor workspaces: first the ones pinned to the monitor, then free ones in order.
@@ -2129,6 +2131,8 @@ mod tests {
         Monitor {
             info: MonitorInfo {
                 device: device.into(),
+                name: String::new(),
+                id: device.into(),
                 rect: Rect::new(x, 0, 1920, 1080),
                 work: Rect::new(x, 0, 1920, 1040),
                 primary,
@@ -2146,6 +2150,13 @@ mod tests {
         assert_eq!(resolve_monitor(&ms, "3"), None);
         assert_eq!(resolve_monitor(&ms, "display1"), Some(1));
         assert_eq!(resolve_monitor(&ms, "HDMI"), None);
+        // by the model, a part of it, any case
+        let mut ms = ms;
+        ms[0].info.name = "Q24G4".into();
+        ms[1].info.name = "DELL U2720Q".into();
+        assert_eq!(resolve_monitor(&ms, "u2720"), Some(1));
+        assert_eq!(resolve_monitor(&ms, "Q24G4"), Some(0));
+        assert_eq!(resolve_monitor(&ms, " "), None);
     }
 
     #[test]

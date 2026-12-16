@@ -20,7 +20,7 @@ timeout_s = 60
 # Key submaps (modes, like submap in Hyprland): keys without the mandatory Alt,
 # Esc exits. To enable the resize mode, uncomment the line in [keys] and the section below.
 # [keys]
-# "alt+r" = "submap resize"
+# "$mod+r" = "submap resize"
 #
 # [keys.submap.resize]
 # "h" = "resize left"

@@ -29,6 +29,9 @@ pub struct General {
     pub mouse_follows_focus: bool,
     /// Which newly opened windows get the keyboard focus.
     pub focus_new_windows: FocusNew,
+    /// What `$mod` in `[keys]` stands for: "alt" (the left one), "win", "ctrl+alt"…
+    #[serde(rename = "mod")]
+    pub mod_key: String,
     /// Start the shell (bar, dock, launcher) together with the core.
     pub shell: bool,
 }
@@ -57,6 +60,7 @@ impl Default for General {
             verbose_log: false,
             mouse_follows_focus: true,
             focus_new_windows: FocusNew::Launched,
+            mod_key: "alt".into(),
             shell: true,
         }
     }
@@ -816,8 +820,27 @@ pub struct Config {
     pub submaps: HashMap<String, HashMap<(Mods, Key), Command>>,
 }
 
+/// `$mod` in a key ("$mod+h") replaced with `[general] mod` ("alt", "win", "ctrl+alt").
+fn expand_mod(key: &str, m: &str) -> String {
+    key.replace("$mod", m).replace("$MOD", m)
+}
+
+/// `[general] mod`, checked: modifiers only. A wrong value falls back to "alt" with a warning.
+fn mod_key(raw: &str, warnings: &mut Vec<String>) -> String {
+    let m = raw.trim().to_lowercase();
+    let ok = !m.is_empty()
+        && m.split('+').all(|p| matches!(p.trim(), "alt" | "ctrl" | "control" | "win" | "super" | "shift"))
+        && m.split('+').any(|p| p.trim() != "shift");
+    if ok {
+        m
+    } else {
+        warnings.push(format!("[general] mod = \"{raw}\": expected modifiers like \"alt\", \"win\" or \"ctrl+alt\"; using \"alt\""));
+        "alt".into()
+    }
+}
+
 /// Parses `[keys.submap]`: every subtable is a submap of "key" = "command".
-fn parse_submaps(v: &toml::Value, warnings: &mut Vec<String>) -> HashMap<String, HashMap<(Mods, Key), Command>> {
+fn parse_submaps(v: &toml::Value, m: &str, warnings: &mut Vec<String>) -> HashMap<String, HashMap<(Mods, Key), Command>> {
     let mut out = HashMap::new();
     let Some(t) = v.as_table() else {
         warnings.push("[keys.submap]: expected a table [keys.submap.<name>]".into());
@@ -834,7 +857,7 @@ fn parse_submaps(v: &toml::Value, warnings: &mut Vec<String>) -> HashMap<String,
                 warnings.push(format!("[keys.submap.{name}]: \"{k}\": the command must be a string"));
                 continue;
             };
-            match (parse_combo(k), parse_command(v)) {
+            match (parse_combo(&expand_mod(k, m)), parse_command(v)) {
                 (Ok(hk), Ok(cmd)) => {
                     b.insert(hk, cmd);
                 }
@@ -951,16 +974,18 @@ impl Config {
         warnings.extend(raw.bar.warnings.iter().cloned());
         let mut bindings = HashMap::new();
         let mut submaps = HashMap::new();
+        let m = mod_key(&raw.general.mod_key, &mut warnings);
+        raw.general.mod_key = m.clone();
         for (k, v) in &raw.keys {
             if k == "submap" {
-                submaps = parse_submaps(v, &mut warnings);
+                submaps = parse_submaps(v, &m, &mut warnings);
                 continue;
             }
             let Some(v) = v.as_str() else {
                 warnings.push(format!("[keys]: \"{k}\": the command must be a string"));
                 continue;
             };
-            match (parse_hotkey(k), parse_command(v)) {
+            match (parse_hotkey(&expand_mod(k, &m)), parse_command(v)) {
                 (Ok(hk), Ok(cmd)) => {
                     bindings.insert(hk, cmd);
                 }
@@ -1051,6 +1076,25 @@ mod tests {
         assert!(!c.bindings.contains_key(&parse_hotkey("alt+left").unwrap()));
         let (m, k) = parse_hotkey("alt+shift+1").unwrap();
         assert_eq!(c.bindings.get(&(m, k)), Some(&Command::MoveToWorkspace(1)));
+    }
+
+    #[test]
+    fn mod_variable_stands_for_the_chosen_modifier() {
+        let text = "[general]\nmod = \"win\"\n[keys]\n\"$mod+h\" = \"focus left\"\n\"$mod+shift+h\" = \"move left\"\n\
+                    [keys.submap.resize]\n\"$mod+h\" = \"resize left\"\n";
+        let (c, w) = Config::parse(text).unwrap();
+        assert!(w.is_empty(), "{w:?}");
+        assert_eq!(c.bindings.get(&parse_hotkey("win+h").unwrap()), Some(&Command::Focus(Dir::Left)));
+        assert_eq!(c.bindings.get(&parse_hotkey("win+shift+h").unwrap()), Some(&Command::Move(Dir::Left)));
+        assert!(c.submaps["resize"].contains_key(&parse_combo("win+h").unwrap()));
+        // the default is the left Alt; a key without $mod is untouched
+        let (c, _) = Config::parse("[keys]\n\"$mod+h\" = \"focus left\"\n\"ctrl+space\" = \"launcher\"").unwrap();
+        assert!(c.bindings.contains_key(&parse_hotkey("alt+h").unwrap()));
+        assert!(c.bindings.contains_key(&parse_hotkey("ctrl+space").unwrap()));
+        // a wrong value: warning, back to alt
+        let (c, w) = Config::parse("[general]\nmod = \"h\"\n[keys]\n\"$mod+h\" = \"focus left\"").unwrap();
+        assert!(w.iter().any(|x| x.contains("[general] mod")));
+        assert!(c.bindings.contains_key(&parse_hotkey("alt+h").unwrap()));
     }
 
     #[test]

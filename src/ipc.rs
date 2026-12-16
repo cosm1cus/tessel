@@ -45,6 +45,9 @@ pub struct WsState {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct MonState {
     pub device: String,
+    /// The monitor's model ("DELL U2720Q"), empty if unknown.
+    #[serde(default)]
+    pub name: String,
     pub rect: Rect,
     /// Workspace shown on the monitor (1…9).
     pub ws: usize,

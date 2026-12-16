@@ -25,12 +25,31 @@ Colors can be written as:
 A rule is checked when Tessel takes a window under management. The **first** rule whose
 `match_*` conditions all match wins.
 
+The quickest way to write one: run `tessel-msg inspect` in a console and point the mouse at the
+window. After 3 seconds it prints a ready block for that window, with the lines that set it apart
+already on, the ones that would catch other programs (shared classes like `Chrome_WidgetWin_1`,
+titles that change) commented out, and the rule from your config that already matches it:
+
+```toml
+# "Telegram" (Telegram.exe)
+#   window class Qt6120QWindowIcon; 800x600 at 0,0; without rules Tessel tiles it
+# Paste into config.toml, keep the match_ lines that set this window apart, pick the action.
+[[rules]]
+match_exe = "Telegram.exe"
+# match_class = "Qt6120QWindowIcon"   # shared by many programs
+# match_title = "Telegram"   # titles change; "re:^…$" for an exact one
+action = "float"   # "tile" | "float" | "ignore"
+```
+
+`tessel-msg inspect 0` takes the window under the cursor right away, `inspect 10` waits 10 seconds
+(to open a menu first). It only reads: nothing changes until you paste the block and save.
+
 ### Conditions
 
 | Key | Compared against |
 |---|---|
 | `match_exe` | the process exe name (`firefox.exe`) |
-| `match_class` | the window class (`MozillaWindowClass`; look it up with `list.cmd`) |
+| `match_class` | the window class (`MozillaWindowClass`; look it up with `tessel-msg inspect`) |
 | `match_title` | the window title |
 
 The value is either a **case-insensitive substring** (the old syntax, works as before) or a
@@ -51,7 +70,7 @@ Regular expressions use Rust `regex` syntax (like PCRE without backreferences). 
 |---|---|---|
 | `action` | `"tile"` \| `"float"` \| `"ignore"` | tile it, make it floating, or leave it alone entirely |
 | `workspace` | 1…9 | open on this workspace |
-| `monitor` | `"primary"`, `"2"`, `"DISPLAY2"` | open on the workspace currently shown on this monitor (if there is no `workspace`) |
+| `monitor` | `"primary"`, `"2"`, `"U2720Q"`, `"DISPLAY2"` | open on the workspace currently shown on this monitor (if there is no `workspace`) |
 | `size` | `"800x600"`, `"60%x70%"` | size of a floating window (px at 100% or a percentage of the monitor's work area) |
 | `position` | `"center"`, `"40,40"`, `"10%,5%"` | position of a floating window relative to the top-left corner of the work area (gaps included) |
 | `opacity_active` | 0.3…1.0 | opacity of the window when focused |
@@ -255,7 +274,7 @@ workspace = { style = "slide", ms = 250, curve = "smooth", distance = 0.15 }
 | `outer` | 8 | from the edges of the work area |
 | `smart_gaps` | `false` | a single tiled window on a workspace gets no gaps |
 | `[gaps.workspace.N]` | — | `inner` / `outer` for workspace N (1…9) |
-| `[gaps.monitor."<monitor>"]` | — | `inner` / `outer` for a monitor: `"primary"`, a number `"2"` or part of the name `"DISPLAY2"` |
+| `[gaps.monitor."<monitor>"]` | — | `inner` / `outer` for a monitor: `"primary"`, a number `"2"` or part of the model `"U2720Q"` / device `"DISPLAY2"` |
 
 Precedence: workspace > monitor > global. Anything not set in an override is taken from the level below.
 

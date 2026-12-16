@@ -33,6 +33,9 @@ mouse_follows_focus = true
 # (a hotkey, the launcher, the dock) in the last 10 s; "all" — every one, as in i3/Hyprland;
 # "never" — only those that take it themselves (Windows refuses that to an app started by a hotkey).
 focus_new_windows = "launched"
+# What "$mod" in [keys] stands for: "alt" (the left one), "win", "ctrl+alt", "ctrl+shift"…
+# With "win", Windows keeps a few combinations to itself (Win+L locks the screen).
+mod = "alt"
 # Start the tessel-shell.exe shell (bar, dock, launcher) together with the core.
 shell = true
 
@@ -73,7 +76,7 @@ enabled = true
 # Tray icons in the bar; icons beyond tray_max are hidden under "⌃".
 tray = true
 tray_max = 8
-# Which monitors get a bar: "all", "primary", a number (1…) or a name ("DISPLAY2"); a list works too.
+# Which monitors get a bar: "all", "primary", a number (1…), a model ("U2720Q") or "DISPLAY2"; a list works too.
 # monitors = "all"
 # Modules on the left, centre and right (the right ones are listed left to right as well).
 # left = ["logo", "workspaces", "scratchpad"]
@@ -283,8 +286,9 @@ timeout_s = 60
 # rows = 10
 
 # Pin a workspace to a monitor (like `workspace 6 output HDMI-1` in i3).
-# Monitor: "primary", a number "1", "2"… (primary = 1, the rest left to right)
-# or part of the device name, e.g. "DISPLAY2" (see list.cmd).
+# Monitor: "primary", a number "1", "2"… (primary = 1, the rest left to right),
+# or part of the monitor's model, e.g. "U2720Q" (list.cmd shows it): the model stays the same
+# when you plug the monitor into another port or dock, unlike "DISPLAY2".
 [workspaces]
 # "6" = "2"
 # "7" = "2"
@@ -334,82 +338,84 @@ editor = 'notepad.exe "{file}"' # bulk rename (R): {file} is the list of names
 [files.bookmarks]
 # p = "D:\\04_Projects"
 
-# Keys: Alt means the LEFT Alt only; Ctrl and Win combinations work too ("ctrl+space").
+# Keys: "$mod" is the modifier from [general] mod (the LEFT Alt by default); write "win+…",
+# "ctrl+alt+…" directly where you want a fixed one ("ctrl+space"). This list is the whole set:
+# a key you delete is unbound, nothing is added behind your back.
 # They work in any keyboard layout (scan codes).
-# Alt+arrows are left alone: in browsers they mean back/forward.
+# $mod+arrows are left alone: in browsers Alt+arrows mean back/forward.
 [keys]
-"alt+h" = "focus left"
-"alt+j" = "focus down"
-"alt+k" = "focus up"
-"alt+l" = "focus right"
+"$mod+h" = "focus left"
+"$mod+j" = "focus down"
+"$mod+k" = "focus up"
+"$mod+l" = "focus right"
 
-"alt+shift+h" = "move left"
-"alt+shift+j" = "move down"
-"alt+shift+k" = "move up"
-"alt+shift+l" = "move right"
+"$mod+shift+h" = "move left"
+"$mod+shift+j" = "move down"
+"$mod+shift+k" = "move up"
+"$mod+shift+l" = "move right"
 
-"alt+ctrl+h" = "resize left"
-"alt+ctrl+j" = "resize down"
-"alt+ctrl+k" = "resize up"
-"alt+ctrl+l" = "resize right"
+"$mod+ctrl+h" = "resize left"
+"$mod+ctrl+j" = "resize down"
+"$mod+ctrl+k" = "resize up"
+"$mod+ctrl+l" = "resize right"
 
-"alt+ctrl+shift+h" = "move-workspace-to-monitor left"
-"alt+ctrl+shift+j" = "move-workspace-to-monitor down"
-"alt+ctrl+shift+k" = "move-workspace-to-monitor up"
-"alt+ctrl+shift+l" = "move-workspace-to-monitor right"
+"$mod+ctrl+shift+h" = "move-workspace-to-monitor left"
+"$mod+ctrl+shift+j" = "move-workspace-to-monitor down"
+"$mod+ctrl+shift+k" = "move-workspace-to-monitor up"
+"$mod+ctrl+shift+l" = "move-workspace-to-monitor right"
 
-"alt+1" = "workspace 1"
-"alt+2" = "workspace 2"
-"alt+3" = "workspace 3"
-"alt+4" = "workspace 4"
-"alt+5" = "workspace 5"
-"alt+6" = "workspace 6"
-"alt+7" = "workspace 7"
-"alt+8" = "workspace 8"
-"alt+9" = "workspace 9"
-"alt+[" = "workspace prev"
-"alt+]" = "workspace next"
+"$mod+1" = "workspace 1"
+"$mod+2" = "workspace 2"
+"$mod+3" = "workspace 3"
+"$mod+4" = "workspace 4"
+"$mod+5" = "workspace 5"
+"$mod+6" = "workspace 6"
+"$mod+7" = "workspace 7"
+"$mod+8" = "workspace 8"
+"$mod+9" = "workspace 9"
+"$mod+[" = "workspace prev"
+"$mod+]" = "workspace next"
 
-"alt+shift+1" = "move-to-workspace 1"
-"alt+shift+2" = "move-to-workspace 2"
-"alt+shift+3" = "move-to-workspace 3"
-"alt+shift+4" = "move-to-workspace 4"
-"alt+shift+5" = "move-to-workspace 5"
-"alt+shift+6" = "move-to-workspace 6"
-"alt+shift+7" = "move-to-workspace 7"
-"alt+shift+8" = "move-to-workspace 8"
-"alt+shift+9" = "move-to-workspace 9"
+"$mod+shift+1" = "move-to-workspace 1"
+"$mod+shift+2" = "move-to-workspace 2"
+"$mod+shift+3" = "move-to-workspace 3"
+"$mod+shift+4" = "move-to-workspace 4"
+"$mod+shift+5" = "move-to-workspace 5"
+"$mod+shift+6" = "move-to-workspace 6"
+"$mod+shift+7" = "move-to-workspace 7"
+"$mod+shift+8" = "move-to-workspace 8"
+"$mod+shift+9" = "move-to-workspace 9"
 
-"alt+v" = "toggle-split"
-"alt+f" = "fullscreen"
-"alt+shift+space" = "toggle-float"
-"alt+q" = "close"
-"alt+shift+q" = "close"
+"$mod+v" = "toggle-split"
+"$mod+f" = "fullscreen"
+"$mod+shift+space" = "toggle-float"
+"$mod+q" = "close"
+"$mod+shift+q" = "close"
 # Alt+Enter is left alone: in Excel it inserts a new line inside a cell.
 # Ctrl+Space: Alt+Space stays the Windows window menu. (Editors that use Ctrl+Space for completion
 # lose it while Tessel runs: bind the launcher to another key if you need it.)
 "ctrl+space" = "launcher"
 # All the keys above on one screen (any key closes it).
-"alt+/" = "cheatsheet"
+"$mod+/" = "cheatsheet"
 # Bar popups from the keyboard: calendar, sound, network, cpu, memory, gpu.
-# "alt+c" = "popup calendar"
+# "$mod+c" = "popup calendar"
 # Scratchpad (the special workspace in Hyprland): a hidden "bucket" of windows on top of everything.
-"alt+s" = "scratchpad"
-"alt+shift+s" = "move-to-scratchpad"
-"alt+shift+enter" = "exec wt.exe"
-"alt+e" = "exec tessel-files"
+"$mod+s" = "scratchpad"
+"$mod+shift+s" = "move-to-scratchpad"
+"$mod+shift+enter" = "exec wt.exe"
+"$mod+e" = "exec tessel-files"
 # File search on all drives (the NTFS index of the core): tessel-files opens with the search prompt.
-"alt+shift+f" = "exec tessel-files --find"
+"$mod+shift+f" = "exec tessel-files --find"
 
-"alt+m" = "layout toggle"
-"alt+ctrl+m" = "master-count +1"
-"alt+ctrl+shift+m" = "master-count -1"
+"$mod+m" = "layout toggle"
+"$mod+ctrl+m" = "master-count +1"
+"$mod+ctrl+shift+m" = "master-count -1"
 # Resize mode (a submap, like in Hyprland): Alt+R, then h/j/k/l without Alt; Esc or Enter exits.
-"alt+r" = "submap resize"
+"$mod+r" = "submap resize"
 
-"alt+shift+r" = "reload"
-"alt+shift+p" = "pause"
-"alt+shift+e" = "quit"
+"$mod+shift+r" = "reload"
+"$mod+shift+p" = "pause"
+"$mod+shift+e" = "quit"
 
 [keys.submap.resize]
 "h" = "resize left"

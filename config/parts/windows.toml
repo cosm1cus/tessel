@@ -85,6 +85,6 @@ action = "float"
 # decor = { corners = "square", backdrop = "none" }
 
 [keys]
-"alt+m" = "layout toggle"
-"alt+ctrl+m" = "master-count +1"
-"alt+ctrl+shift+m" = "master-count -1"
+"$mod+m" = "layout toggle"
+"$mod+ctrl+m" = "master-count +1"
+"$mod+ctrl+shift+m" = "master-count -1"

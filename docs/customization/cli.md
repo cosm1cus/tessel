@@ -44,6 +44,27 @@ focus_debounce_ms = 150
 timeout_s = 60
 ```
 
+## `[keys]` and `$mod`
+
+`[keys]` in your config is the whole set of keys: Tessel adds nothing behind it, so a key you
+delete is simply unbound and nothing can clash with "built-in" bindings. The default config
+writes every key with `$mod`, which stands for `[general] mod`:
+
+```toml
+[general]
+mod = "win"            # "alt" (the left one, the default), "win", "ctrl+alt", "ctrl+shift"…
+
+[keys]
+"$mod+h" = "focus left"
+"$mod+shift+h" = "move left"
+"ctrl+space" = "launcher"   # written out: does not follow mod
+```
+
+One line moves every binding from Alt to Win, or to Ctrl+Alt if Alt combinations are taken
+in Blender or Photoshop. `$mod` also works in submaps and in included files. With `"win"`,
+a few combinations stay with Windows: no program can take Win+L (lock). A wrong value
+(`mod = "h"`) gives a warning and falls back to `"alt"`.
+
 ## `[keys.submap.<name>]`
 
 A key submap: `"key" = "command"`. Keys work as in `[keys]`, but **Alt is not required**

@@ -78,9 +78,10 @@ and `ConvertFrom-Json` in PowerShell returns normal text.
 |---|---|
 | `tessel-msg state` | The full core state (format in section 2.3). |
 | `tessel-msg workspaces` | An array of 9 workspaces: `n`, `monitor` (number, or `null` if hidden), `visible`, `focused` (shown on the active monitor), `windows` (count), `focus` (HWND), `fullscreen`. |
-| `tessel-msg monitors` | An array of monitors: `n`, `device`, `rect` (`x y w h`), `ws`, `focused`. |
+| `tessel-msg monitors` | An array of monitors: `n`, `device`, `name` (the model, `"DELL U2720Q"`), `rect` (`x y w h`), `ws`, `focused`. |
 | `tessel-msg windows` | Managed windows: `hwnd`, `exe`, `title`, `ws`, `floating`, `minimized`, `focused`, `scratch`; scratchpad windows have `"ws": null, "scratch": true`. |
 | `tessel-msg focused` | The focused window (same format as in `windows`) or `null`. |
+| `tessel-msg inspect [s]` | Not JSON: after a countdown (3 s), a ready `[[rules]]` block for the window under the cursor. See [windows.md](windows.md#1-window-rules-rules). |
 
 Example:
 

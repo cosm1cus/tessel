@@ -7,7 +7,7 @@ enabled = true
 # Tray icons in the bar; icons beyond tray_max are hidden under "⌃".
 tray = true
 tray_max = 8
-# Which monitors get a bar: "all", "primary", a number (1…) or a name ("DISPLAY2"); a list works too.
+# Which monitors get a bar: "all", "primary", a number (1…), a model ("U2720Q") or "DISPLAY2"; a list works too.
 # monitors = "all"
 # Modules on the left, centre and right (the right ones are listed left to right as well).
 # left = ["logo", "workspaces", "scratchpad"]

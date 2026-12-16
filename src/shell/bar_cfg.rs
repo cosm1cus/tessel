@@ -299,7 +299,7 @@ impl BarCfg {
     }
 }
 
-/// Whether a monitor matches the pattern ("primary", "2", "DISPLAY2", "all").
+/// Whether a monitor matches the pattern ("primary", "2", "DISPLAY2", "DELL U2720Q", "all").
 pub fn monitor_matches(pat: &str, mon: &MonitorInfo, index: usize) -> bool {
     let p = pat.trim();
     let strip = |s: &str| s.trim_start_matches(r"\\.\").to_string();
@@ -308,7 +308,8 @@ pub fn monitor_matches(pat: &str, mon: &MonitorInfo, index: usize) -> bool {
         "primary" => mon.primary,
         "secondary" => !mon.primary,
         n if n.parse::<usize>().is_ok() => n.parse::<usize>().ok() == Some(index),
-        _ => strip(p).eq_ignore_ascii_case(&strip(&mon.device)),
+        // the device exactly, or a part of the model ("u2720")
+        _ => strip(p).eq_ignore_ascii_case(&strip(&mon.device)) || (!mon.name.is_empty() && mon.name.to_lowercase().contains(&p.to_lowercase())),
     }
 }
 
@@ -689,7 +690,7 @@ mod tests {
     use super::*;
 
     fn mon(device: &str, primary: bool) -> MonitorInfo {
-        MonitorInfo { device: device.into(), rect: Default::default(), work: Default::default(), primary, dpi: 96 }
+        MonitorInfo { device: device.into(), name: String::new(), id: device.into(), rect: Default::default(), work: Default::default(), primary, dpi: 96 }
     }
 
     #[test]

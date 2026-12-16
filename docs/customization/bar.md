@@ -79,8 +79,9 @@ left = ["workspaces"]
 ```
 
 Monitor patterns: `"all"` (or `"*"`), `"primary"`, `"secondary"` (all but the primary), a number `1…`
-(the order in which Windows enumerates monitors) or a device name (`"DISPLAY2"`, `"\\.\DISPLAY2"`,
-case-insensitive). Override keys: `match`, `enabled`, `left`, `center`, `right`; lists you set replace the
+(the order in which Windows enumerates monitors), part of the monitor's model (`"U2720Q"`, as `list.cmd`
+shows it; it does not change when the monitor moves to another port) or a device name (`"DISPLAY2"`,
+`"\\.\DISPLAY2"`, case-insensitive). Override keys: `match`, `enabled`, `left`, `center`, `right`; lists you set replace the
 global ones, everything else comes from `[bar]`. If several overrides match a monitor, all of them are
 applied in order.
 

@@ -218,9 +218,10 @@ fn list() {
     println!("\nMonitors:");
     for (i, m) in tessel::monitors::enumerate().iter().enumerate() {
         println!(
-            "  {} {} {:?} work {:?} dpi {}{} → workspace {}",
+            "  {} {} \"{}\" {:?} work {:?} dpi {}{} → workspace {}",
             i + 1,
             m.device,
+            m.name,
             m.rect,
             m.work,
             m.dpi,
