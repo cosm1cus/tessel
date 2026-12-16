@@ -1272,9 +1272,9 @@ fn shell_test(root: &Path, exe: &Path) {
     std::thread::sleep(Duration::from_millis(500));
     t.check(cheatsheet_window().is_none(), "a second Alt+/ hides the cheatsheet");
 
-    // ---- bar popups: calendar, sound, network, CPU, memory, GPU ----
+    // ---- bar popups: calendar, sound, network, CPU, memory, GPU, notifications ----
     let mut popup_shots = String::new();
-    for name in ["calendar", "sound", "network", "cpu", "memory", "gpu"] {
+    for name in ["calendar", "sound", "network", "cpu", "memory", "gpu", "notifications"] {
         win::focus(a);
         std::thread::sleep(Duration::from_millis(300));
         let o = tmsg(&["popup", name]);
@@ -2770,7 +2770,7 @@ fn look_test(root: &Path, exe: &Path, theme: &str) {
         }
     }
     // the bar popups and the cheatsheet
-    for name in ["calendar", "sound", "network", "cpu", "memory", "gpu"] {
+    for name in ["calendar", "sound", "network", "cpu", "memory", "gpu", "notifications"] {
         let _ = tmsg(&["popup", name]);
         if poll(2000, || find_visible("TesselPopup").is_some()) {
             std::thread::sleep(Duration::from_millis(2300));

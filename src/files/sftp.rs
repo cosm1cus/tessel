@@ -946,6 +946,7 @@ pub fn read_dir(p: &Path) -> Result<Vec<Entry>, String> {
                 link,
                 name,
                 note: String::new(),
+                free: 0,
             });
         }
         Ok(out)

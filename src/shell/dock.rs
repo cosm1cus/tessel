@@ -194,7 +194,7 @@ impl Identity {
 }
 
 /// Whether a window belongs to the app with this AppsFolder id (AUMID, {GUID}\… path, or *.exe).
-fn app_matches(app_id: &str, aumid: Option<&str>, exe: &str) -> bool {
+pub(crate) fn app_matches(app_id: &str, aumid: Option<&str>, exe: &str) -> bool {
     if aumid.is_some_and(|a| a.eq_ignore_ascii_case(app_id)) {
         return true;
     }

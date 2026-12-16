@@ -530,8 +530,10 @@ pub fn parse_command(s: &str) -> Result<Command, String> {
         "launcher" => Command::Launcher,
         "cheatsheet" => Command::Cheatsheet,
         "popup" => match arg {
-            "calendar" | "sound" | "network" | "cpu" | "memory" | "gpu" => Command::Popup(arg.to_string()),
-            _ => return Err(format!("popup: \"{arg}\" — expected calendar, sound, network, cpu, memory or gpu")),
+            "calendar" | "sound" | "network" | "cpu" | "memory" | "gpu" | "notifications" => Command::Popup(arg.to_string()),
+            _ => {
+                return Err(format!("popup: \"{arg}\" — expected calendar, sound, network, cpu, memory, gpu or notifications"));
+            }
         },
         "scratchpad" => Command::Scratchpad,
         "move-to-scratchpad" => Command::MoveToScratchpad,

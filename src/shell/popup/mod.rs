@@ -6,6 +6,7 @@
 pub mod calendar;
 pub mod gpu;
 pub mod network;
+pub mod notes;
 pub mod sound;
 pub mod system;
 
@@ -32,6 +33,7 @@ pub enum Kind {
     Cpu,
     Memory,
     Gpu,
+    Notifications,
 }
 
 impl Kind {
@@ -44,6 +46,7 @@ impl Kind {
             "cpu" => Kind::Cpu,
             "memory" => Kind::Memory,
             "gpu" => Kind::Gpu,
+            "notifications" | "notify" => Kind::Notifications,
             _ => return None,
         })
     }
@@ -58,6 +61,7 @@ impl Kind {
             Kind::Cpu => M::Cpu,
             Kind::Memory => M::Mem,
             Kind::Gpu => M::Gpu,
+            Kind::Notifications => M::Notify,
         }
     }
 
@@ -71,6 +75,7 @@ impl Kind {
             M::Cpu => Kind::Cpu,
             M::Mem => Kind::Memory,
             M::Gpu => Kind::Gpu,
+            M::Notify => Kind::Notifications,
             _ => return None,
         })
     }
@@ -132,6 +137,8 @@ pub struct Ui<'a, 'c> {
     hover: Option<(f32, f32)>,
     pub hits: Vec<(RectF, u32)>,
     pub sliders: Vec<(RectF, u32)>,
+    /// The window's height (infinite while measuring): content taller than this scrolls.
+    pub view_h: f32,
 }
 
 impl Ui<'_, '_> {
@@ -459,6 +466,7 @@ impl Popup {
             Kind::Cpu => Box::new(system::System::new(system::Focus::Cpu)),
             Kind::Memory => Box::new(system::System::new(system::Focus::Memory)),
             Kind::Gpu => Box::new(gpu::Gpu::new()),
+            Kind::Notifications => Box::new(notes::Notifications::new()),
         };
         let cx = (anchor.left + anchor.right) / 2;
         let cy = (anchor.top + anchor.bottom) / 2;
@@ -515,7 +523,8 @@ impl Popup {
         let col = Colors::new(&th, &lk);
         let pad = lk.px(16.0);
         let w = lk.px(content.width()).round();
-        let mut measure = Ui { c: None, lk: &lk, col, g, x: pad, w: w - 2.0 * pad, y: pad, hover: None, hits: vec![], sliders: vec![] };
+        let mut measure =
+            Ui { c: None, lk: &lk, col, g, x: pad, w: w - 2.0 * pad, y: pad, hover: None, hits: vec![], sliders: vec![], view_h: f32::MAX };
         content.draw(&mut measure, ctx);
         let h = (measure.y + pad).round().min(mon.work.h as f32 - lk.px(16.0));
         let (wi, hi) = (w as i32, h as i32);
@@ -533,7 +542,7 @@ impl Popup {
         surf.present_alpha(g, self.hwnd, x, y, self.fade.alpha, |c| {
             draw_panel(c, &lk, RectF::new(0.0, 0.0, w, h));
             c.push_clip(RectF::new(0.0, 0.0, w, h));
-            let mut ui = Ui { c: Some(c), lk: &lk, col, g, x: pad, w: w - 2.0 * pad, y: pad, hover, hits: vec![], sliders: vec![] };
+            let mut ui = Ui { c: Some(c), lk: &lk, col, g, x: pad, w: w - 2.0 * pad, y: pad, hover, hits: vec![], sliders: vec![], view_h: h };
             content.draw(&mut ui, ctx);
             hits = std::mem::take(&mut ui.hits);
             sliders = std::mem::take(&mut ui.sliders);

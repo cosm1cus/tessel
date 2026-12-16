@@ -122,29 +122,70 @@ impl FileIcons {
 
 // ---------- layout ----------
 
+/// The view settings of `[files]` the model draws with.
+fn apply_view(m: &mut Model, c: &FilesCfg) {
+    m.keep_drives = c.sidebar || c.status.iter().any(|s| s == "free");
+    m.columns = c.columns.clone();
+    m.full_dates = c.dates == "full";
+}
+
+/// The branch checked out in the repository `dir` is in ("main", or a short commit when detached).
+fn git_branch(dir: &Path) -> Option<String> {
+    let mut d = Some(dir);
+    while let Some(p) = d {
+        let dot = p.join(".git");
+        let head = if dot.is_dir() {
+            Some(dot.join("HEAD"))
+        } else if dot.is_file() {
+            // a worktree or submodule: "gitdir: <path>"
+            let t = std::fs::read_to_string(&dot).ok()?;
+            let g = PathBuf::from(t.trim().strip_prefix("gitdir:")?.trim());
+            Some(if g.is_absolute() { g } else { p.join(g) }.join("HEAD"))
+        } else {
+            None
+        };
+        if let Some(h) = head {
+            let t = std::fs::read_to_string(h).ok()?;
+            let t = t.trim();
+            return Some(match t.strip_prefix("ref:") {
+                Some(r) => r.trim().trim_start_matches("refs/heads/").to_string(),
+                None => t.chars().take(7).collect(),
+            });
+        }
+        d = p.parent();
+    }
+    None
+}
+
 struct Layout {
     w: f32,
     h: f32,
     head: RectF,
     body: RectF,
     status: RectF,
+    /// The places panel (zero width when off).
+    side: RectF,
     cols: [RectF; 3],
     rows: usize,
 }
 
-fn layout(lk: &Look, w: f32, h: f32, preview: bool) -> Layout {
+/// `sidebar`: the places panel is on and the window is wide enough for it.
+fn layout(lk: &Look, w: f32, h: f32, preview: bool, sidebar: bool) -> Layout {
     let head = RectF::new(0.0, 0.0, w, lk.head_h);
     let status = RectF::new(0.0, (h - lk.status_h).max(head.bottom()), w, lk.status_h);
-    let body = RectF::new(0.0, head.bottom(), w, (status.y - head.bottom()).max(0.0));
+    let full = RectF::new(0.0, head.bottom(), w, (status.y - head.bottom()).max(0.0));
+    let sw = if sidebar { lk.side_w.min(w * 0.3).round() } else { 0.0 };
+    let side = RectF::new(0.0, full.y, sw, full.h);
+    let body = RectF::new(sw, full.y, (w - sw).max(0.0), full.h);
     let mut ratio = lk.columns;
     if !preview {
         ratio[2] = 0.0;
     }
     let total: f32 = ratio.iter().sum::<f32>().max(0.01);
     let gaps = ratio.iter().filter(|r| **r > 0.0).count().saturating_sub(1) as f32 * lk.pad;
-    let avail = (w - lk.pad * 2.0 - gaps).max(10.0);
+    let avail = (body.w - lk.pad * 2.0 - gaps).max(10.0);
     let vpad = lk.pad * 0.6;
-    let mut x = lk.pad;
+    let mut x = body.x + lk.pad;
     let mut cols = [RectF::default(); 3];
     for i in 0..3 {
         if ratio[i] <= 0.0 {
@@ -156,7 +197,7 @@ fn layout(lk: &Look, w: f32, h: f32, preview: bool) -> Layout {
         x += cw + lk.pad;
     }
     let rows = (cols[1].h / lk.row).floor().max(1.0) as usize;
-    Layout { w, h, head, body, status, cols, rows }
+    Layout { w, h, head, body, status, side, cols, rows }
 }
 
 #[derive(Clone, Debug)]
@@ -167,6 +208,8 @@ enum Hit {
     Tab(usize),
     /// A window button of the own title bar: 0 minimize, 1 maximize / restore, 2 close.
     Caption(usize),
+    /// A place of the places panel.
+    Place(PathBuf),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -210,6 +253,10 @@ struct App {
     inner_yank: Option<(Vec<PathBuf>, bool)>,
     /// The list of names being edited for a bulk rename.
     bulk_file: Option<PathBuf>,
+    /// The git branch of a folder, and when it was looked up.
+    git: Option<(PathBuf, Option<String>, std::time::Instant)>,
+    /// Poll ticks (1 s): drives are read again every so often.
+    ticks: u32,
 }
 
 thread_local! {
@@ -354,11 +401,33 @@ impl App {
         ((rc.right - rc.left) as f32, (rc.bottom - rc.top) as f32)
     }
 
+    /// The places panel shows: it is on and the window (physical width `w`) is wide enough.
+    fn sidebar_on(&self, w: f32) -> bool {
+        self.cfg.sidebar && w >= self.cfg.sidebar_min_window * self.s
+    }
+
+    /// Look up the git branch of the current folder when it changed (or every few seconds: a checkout).
+    fn refresh_git(&mut self) {
+        if !self.cfg.status.iter().any(|s| s == "git") {
+            self.git = None;
+            return;
+        }
+        let cwd = self.m.cwd();
+        let fresh = self.git.as_ref().is_some_and(|(p, _, t)| p == cwd && t.elapsed().as_secs() < 5);
+        if fresh {
+            return;
+        }
+        // only real folders: not This PC, search results, archives or servers
+        let real = !cwd.as_os_str().is_empty() && !find::is_find(cwd) && !archive::is_virtual(cwd) && !sftp::is_remote(cwd);
+        let b = if real { git_branch(cwd) } else { None };
+        self.git = Some((cwd.to_path_buf(), b, std::time::Instant::now()));
+    }
+
     fn update_rows(&mut self) {
         let (st, th) = FilesStyle::current();
         let lk = Look::new(&st, &th, self.s);
         let (w, h) = self.client();
-        let lay = layout(&lk, w, h, self.m.preview);
+        let lay = layout(&lk, w, h, self.m.preview, self.sidebar_on(w));
         self.m.set_rows(lay.rows);
     }
 
@@ -486,6 +555,7 @@ impl App {
                         Hit::Parent(n, d) => self.m.click_parent(&n, d),
                         Hit::Preview(n) => self.m.click_preview(&n),
                         Hit::Tab(i) => self.m.switch_tab(i),
+                        Hit::Place(p) => self.m.click_place(p),
                         Hit::Caption(_) => {}
                     }
                 }
@@ -523,6 +593,12 @@ impl App {
                         }
                     }
                     T_POLL => {
+                        self.ticks = self.ticks.wrapping_add(1);
+                        // free space and new drives (This PC is not watched like a folder)
+                        if self.m.keep_drives && self.ticks.is_multiple_of(20) {
+                            self.m.reload(Path::new(""));
+                            self.flush();
+                        }
                         let v: Vec<(PathBuf, u64)> = self.m.watched().into_iter().filter_map(|p| self.stamps.get(&p).map(|s| (p, *s))).collect();
                         if !v.is_empty() {
                             self.pool.push(Job::Stamps(v));
@@ -961,6 +1037,7 @@ impl App {
         self.m.keymap = k;
         self.m.preview = self.cfg.preview;
         self.m.confirm_trash = self.cfg.confirm_trash;
+        apply_view(&mut self.m, &self.cfg);
         sftp::configure(&self.cfg.sftp);
         self.icons = FileIcons::default();
         match warns.first() {
@@ -1003,7 +1080,8 @@ impl App {
         let (st, th) = FilesStyle::current();
         let lk = Look::new(&st, &th, self.s);
         let size = unsafe { rt.GetPixelSize() };
-        let lay = layout(&lk, size.width as f32, size.height as f32, self.m.preview);
+        let lay = layout(&lk, size.width as f32, size.height as f32, self.m.preview, self.sidebar_on(size.width as f32));
+        self.refresh_git();
         if lay.rows != self.m.rows {
             self.m.set_rows(lay.rows);
         }
@@ -1019,9 +1097,9 @@ impl App {
             active: self.active,
         });
         {
-            let App { g, m, icons, busy, caret, thumbs, .. } = self;
+            let App { g, m, icons, busy, caret, thumbs, cfg, git, .. } = self;
             let mut c = Canvas::new(g, &rt);
-            let ui = Ui { busy: *busy, caret: *caret, cap, thumbs };
+            let ui = Ui { busy: *busy, caret: *caret, cap, thumbs, status: &cfg.status, git: git.as_ref().and_then(|g| g.1.as_deref()) };
             draw(&mut c, &lk, &lay, m, icons, &ui, &mut hits);
         }
         self.head_h = lay.head.h;
@@ -1050,6 +1128,10 @@ struct Ui<'a> {
     /// The own title bar's buttons.
     cap: Option<Caption>,
     thumbs: &'a HashMap<PathBuf, IWICBitmapSource>,
+    /// `[files] status`.
+    status: &'a [String],
+    /// The git branch of the current folder.
+    git: Option<&'a str>,
 }
 
 /// A file inside an archive is opened through a temporary copy.
@@ -1073,6 +1155,7 @@ fn draw(c: &mut Canvas, lk: &Look, lay: &Layout, m: &Model, icons: &mut FileIcon
     c.fill(lay.head, paint(&lk.header, true));
     c.line(0.0, lay.head.bottom() - 0.5, lay.w, lay.head.bottom() - 0.5, 1.0, lk.sep);
     draw_header(c, lk, lay, m, ui.cap.as_ref(), hits);
+    draw_sidebar(c, lk, lay.side, m, icons, hits);
 
     let cwd = m.cwd().to_path_buf();
     // separators between the columns
@@ -1114,12 +1197,16 @@ fn draw(c: &mut Canvas, lk: &Look, lay: &Layout, m: &Model, icons: &mut FileIcon
     {
         let p = entry::child(&cwd, &e.name);
         if e.dir || m.is_archive_here(e) {
-            match (m.listing(&p), m.visible(&p)) {
+            let visible = m.visible(&p);
+            let hh = draw_dir_head(c, lk, r, &p, e, visible.as_deref(), icons);
+            let r = RectF::new(r.x, r.y + hh, r.w, (r.h - hh).max(0.0));
+            match (m.listing(&p), visible) {
                 (Some(l), _) if l.error.is_some() => draw_note(c, lk, r, l.error.as_deref().unwrap_or(""), lk.error),
-                (_, Some(list)) if list.is_empty() => draw_note(c, lk, r, if e.note.is_empty() { "empty" } else { &e.note }, lk.faint),
+                (_, Some(list)) if list.is_empty() => draw_note(c, lk, r, "empty", lk.faint),
                 (_, Some(list)) => {
                     let cur = m.memo(&p).and_then(|n| list.iter().position(|x| x.name == n));
-                    let top = side_top(cur, lay.rows, list.len());
+                    let rows = (r.h / lk.row).floor().max(1.0) as usize;
+                    let top = side_top(cur, rows, list.len());
                     draw_list(c, lk, r, &list, &p, cur, top, Col::Preview, m, icons, hits);
                 }
                 _ => draw_note(c, lk, r, "reading…", lk.faint),
@@ -1151,6 +1238,8 @@ fn draw_note(c: &mut Canvas, lk: &Look, r: RectF, text: &str, col: Color) {
 fn draw_list(c: &mut Canvas, lk: &Look, r: RectF, list: &[&Entry], dir: &Path, cursor: Option<usize>, top: usize, col: Col, m: &Model, icons: &mut FileIcons, hits: &mut Vec<(RectF, Hit)>) {
     let s = lk.s;
     let rows = (r.h / lk.row).floor().max(1.0) as usize;
+    let cols = if col == Col::Current { list_columns(c, lk, r, m) } else { vec![] };
+    let now = entry::now_ticks();
     c.push_clip(r);
     for (i, e) in list.iter().enumerate().skip(top).take(rows) {
         let y = r.y + (i - top) as f32 * lk.row;
@@ -1188,18 +1277,26 @@ fn draw_list(c: &mut Canvas, lk: &Look, r: RectF, list: &[&Entry], dir: &Path, c
         }
         let mut right = rr.right() - 8.0 * s;
         if active {
-            let info = if !e.note.is_empty() {
-                e.note.clone()
-            } else if !e.dir {
-                entry::human_size(e.size)
-            } else {
-                String::new()
-            };
-            if !info.is_empty() {
-                // a little slack: DirectWrite trims text that is a hair wider than the measured box
-                let iw = (c.g.measure(&info, &lk.f_info).0 + 4.0 * s).min(r.w * 0.5);
-                c.text(&info, &lk.f_info, RectF::new(right - iw, rr.y, iw, rr.h), Paint::Solid(if is_cur { lk.dim } else { lk.faint }), Align::Right);
+            let ic = if is_cur { lk.dim } else { lk.faint };
+            if !e.note.is_empty() {
+                // a drive's label and free space, a host's kind
+                // (a little slack: DirectWrite trims text that is a hair wider than the measured box)
+                let iw = (c.g.measure(&e.note, &lk.f_info).0 + 4.0 * s).min(r.w * 0.5);
+                c.text(&e.note, &lk.f_info, RectF::new(right - iw, rr.y, iw, rr.h), Paint::Solid(ic), Align::Right);
                 right -= iw + 12.0 * s;
+            } else {
+                for (name, w) in cols.iter().rev() {
+                    let text = match name.as_str() {
+                        "size" if !e.dir => entry::human_size(e.size),
+                        "modified" if m.full_dates => entry::format_time(e.modified),
+                        "modified" => entry::short_time(e.modified, now),
+                        "type" => icons.type_name(e),
+                        _ => String::new(),
+                    };
+                    let align = if name == "type" { Align::Left } else { Align::Right };
+                    c.text(&text, &lk.f_info, RectF::new(right - w, rr.y, *w, rr.h), Paint::Solid(ic), align);
+                    right -= w + 14.0 * s;
+                }
             }
         }
         let mut color = match m.yanked(&path) {
@@ -1243,6 +1340,233 @@ fn draw_list(c: &mut Canvas, lk: &Look, r: RectF, list: &[&Entry], dir: &Path, c
         let ty = r.y + (r.h - th) * (top as f32 / (list.len() - rows) as f32).min(1.0);
         c.fill_round(RectF::new(r.right() - 2.5 * s, ty, 2.5 * s, th), 1.25 * s, Paint::Solid(lk.faint.alpha(0.7)));
     }
+}
+
+/// The columns after the name that fit in the current list, left to right, with their widths:
+/// the name keeps at least 35 % of the width; the first configured columns give way first.
+fn list_columns(c: &Canvas, lk: &Look, r: RectF, m: &Model) -> Vec<(String, f32)> {
+    let s = lk.s;
+    let gap = 14.0 * s;
+    let name_min = (r.w * 0.35).max(140.0 * s);
+    let mut used = 11.0 * s + lk.icon + 7.0 * s + 8.0 * s;
+    let mut out: Vec<(String, f32)> = vec![];
+    for name in m.columns.iter().rev() {
+        let w = match name.as_str() {
+            "size" => c.g.measure("999.9 MB", &lk.f_info).0,
+            "modified" if m.full_dates => c.g.measure("2026-12-16 14:32", &lk.f_info).0,
+            "modified" => c.g.measure("Sep 2026", &lk.f_info).0,
+            "type" => 104.0 * s,
+            _ => continue,
+        } + 4.0 * s;
+        if r.w - used - w - gap < name_min {
+            break;
+        }
+        used += w + gap;
+        out.insert(0, (name.clone(), w));
+    }
+    out
+}
+
+/// Whether the folder `cwd` is `p` or inside it (case does not matter).
+fn under(cwd: &Path, p: &Path) -> bool {
+    let a = cwd.to_string_lossy().to_lowercase();
+    let b = p.to_string_lossy().to_lowercase();
+    let b = b.trim_end_matches('\\');
+    a == b || a.strip_prefix(b).is_some_and(|rest| rest.starts_with('\\'))
+}
+
+/// A drive's label from its note ("Data · 12 GB free of 1 TB" → "Data").
+fn drive_label(e: &Entry) -> String {
+    match e.note.split_once(" · ") {
+        Some((l, _)) => l.to_string(),
+        None if e.note.contains(" free of ") => String::new(),
+        None => e.note.clone(),
+    }
+}
+
+/// A thin usage bar.
+fn meter(c: &mut Canvas, lk: &Look, r: RectF, used: f32) {
+    let used = used.clamp(0.0, 1.0);
+    c.fill_round(r, r.h / 2.0, Paint::Solid(lk.meter_track));
+    if used > 0.0 {
+        let col = if used > 0.9 { lk.meter_full } else { lk.meter };
+        c.fill_round(RectF::new(r.x, r.y, (r.w * used).max(r.h), r.h), r.h / 2.0, Paint::Solid(col));
+    }
+}
+
+struct Place {
+    label: String,
+    path: PathBuf,
+    /// The shell's icon of this path (special folders, drives, the network) instead of a plain folder.
+    icon: Option<String>,
+    note: String,
+    used: Option<f32>,
+}
+
+/// The places panel: home folders, bookmarks, drives, SFTP hosts.
+fn draw_sidebar(c: &mut Canvas, lk: &Look, r: RectF, m: &Model, icons: &mut FileIcons, hits: &mut Vec<(RectF, Hit)>) {
+    if r.w <= 0.0 {
+        return;
+    }
+    let s = lk.s;
+    c.fill(r, paint(&lk.sidebar, true));
+    c.line(r.right() - 0.5, r.y, r.right() - 0.5, r.bottom(), 1.0, lk.sep);
+    let mut sections: Vec<(&str, Vec<Place>)> = vec![];
+    let places: Vec<Place> = [("home", "Home"), ("desktop", "Desktop"), ("documents", "Documents"), ("downloads", "Downloads"), ("pictures", "Pictures")]
+        .iter()
+        .filter_map(|(k, label)| m.places.get(*k).map(|p| Place { label: label.to_string(), path: p.clone(), icon: Some(p.to_string_lossy().into_owned()), note: String::new(), used: None }))
+        .collect();
+    sections.push(("PLACES", places));
+    let marks: Vec<Place> = m
+        .marks
+        .iter()
+        .map(|(k, p)| Place { label: entry::name_of(p), path: p.clone(), icon: None, note: format!("'{k}"), used: None })
+        .collect();
+    if !marks.is_empty() {
+        sections.push(("BOOKMARKS", marks));
+    }
+    let pc = m.listing(Path::new("")).map(|l| l.entries.as_slice()).unwrap_or(&[]);
+    let drives: Vec<Place> = pc
+        .iter()
+        .filter(|e| !sftp::is_remote(Path::new(&e.name)))
+        .map(|e| {
+            let letter = e.name.trim_end_matches('\\');
+            let label = drive_label(e);
+            Place {
+                label: if label.is_empty() { letter.to_string() } else { format!("{label} ({letter})") },
+                path: PathBuf::from(&e.name),
+                icon: Some(e.name.clone()),
+                note: if e.size > 0 { entry::human_size(e.free) } else { String::new() },
+                used: (e.size > 0).then(|| 1.0 - e.free as f32 / e.size as f32),
+            }
+        })
+        .collect();
+    if !drives.is_empty() {
+        sections.push(("DRIVES", drives));
+    }
+    let hosts: Vec<Place> = pc
+        .iter()
+        .filter(|e| sftp::is_remote(Path::new(&e.name)))
+        .map(|e| Place {
+            label: e.name.trim_start_matches(sftp::PREFIX).to_string(),
+            path: entry::child(Path::new(""), &e.name),
+            icon: Some("::{F02C1A0D-BE21-4350-88B0-7367FC96EF3C}".into()),
+            note: String::new(),
+            used: None,
+        })
+        .collect();
+    if !hosts.is_empty() {
+        sections.push(("SERVERS", hosts));
+    }
+    // the place the current folder is in (the deepest one)
+    let cwd = m.cwd();
+    let active = sections
+        .iter()
+        .flat_map(|(_, v)| v.iter())
+        .filter(|p| under(cwd, &p.path) || (sftp::is_remote(&p.path) && sftp::split(cwd).map(|x| x.0) == sftp::split(&p.path).map(|x| x.0)))
+        .max_by_key(|p| p.path.as_os_str().len())
+        .map(|p| p.path.clone());
+    c.push_clip(r);
+    let x0 = r.x + lk.pad * 0.6;
+    let w = r.w - lk.pad * 1.2;
+    let mut y = r.y + lk.pad * 0.6;
+    for (head, items) in &sections {
+        let hh = lk.row * 0.85;
+        c.text(head, &lk.f_info, RectF::new(x0 + 8.0 * s, y, w, hh), Paint::Solid(lk.side_head), Align::Left);
+        y += hh;
+        for p in items {
+            let h = if p.used.is_some() { lk.row + 6.0 * s } else { lk.row };
+            let rr = RectF::new(x0, y, w, h);
+            let on = active.as_ref() == Some(&p.path);
+            if on {
+                c.fill_round(rr.inset(0.0, 1.0), lk.radius, paint(&lk.cursor_inactive, false));
+                if lk.bar_w > 0.0 {
+                    c.fill(RectF::new(rr.x, rr.y + rr.h * 0.22, lk.bar_w, rr.h * 0.56), Paint::Solid(lk.bar));
+                }
+            }
+            let mut x = rr.x + 8.0 * s;
+            let ir = RectF::new(x, rr.y + (lk.row - lk.icon) / 2.0, lk.icon, lk.icon);
+            let img = match &p.icon {
+                Some(target) => icons.shell.for_path(c.g, target, lk.icon.round() as i32),
+                None => icons.get(c.g, &p.path, &Entry::folder(&p.label), lk.icon.round() as i32),
+            };
+            if let Some(img) = img {
+                c.image(&img, ir, 1.0);
+            }
+            x += lk.icon + 7.0 * s;
+            let mut right = rr.right() - 6.0 * s;
+            if !p.note.is_empty() {
+                let nw = c.g.measure(&p.note, &lk.f_info).0 + 4.0 * s;
+                c.text(&p.note, &lk.f_info, RectF::new(right - nw, rr.y, nw, lk.row), Paint::Solid(lk.faint), Align::Right);
+                right -= nw + 6.0 * s;
+            }
+            let tc = if on { lk.cursor_text } else { lk.text.alpha(0.88) };
+            c.text(&p.label, &lk.f_list, RectF::new(x, rr.y, (right - x).max(0.0), lk.row), Paint::Solid(tc), Align::Left);
+            if let Some(u) = p.used {
+                meter(c, lk, RectF::new(x, rr.y + lk.row - 2.0 * s, (rr.right() - 6.0 * s - x).max(0.0), 3.0 * s), u);
+            }
+            hits.push((rr, Hit::Place(p.path.clone())));
+            y += h;
+        }
+        y += lk.row * 0.4;
+    }
+    c.pop_clip();
+}
+
+/// The top of the preview of a folder or drive: its icon, name, and what is inside.
+/// Returns the height it took.
+fn draw_dir_head(c: &mut Canvas, lk: &Look, r: RectF, path: &Path, e: &Entry, list: Option<&[&Entry]>, icons: &mut FileIcons) -> f32 {
+    let s = lk.s;
+    let big = (32.0 * s).round();
+    let ir = RectF::new(r.x + 8.0 * s, r.y + 6.0 * s, big, big);
+    if let Some(img) = icons.get(c.g, path, e, big as i32) {
+        c.image(&img, ir, 1.0);
+    }
+    let tx = ir.right() + 10.0 * s;
+    let tw = (r.right() - tx - 4.0 * s).max(0.0);
+    let drive = e.size > 0 && e.name.len() == 3 && e.name.ends_with(":\\");
+    let name = if drive {
+        let l = drive_label(e);
+        if l.is_empty() { e.name.clone() } else { format!("{l} ({})", e.name.trim_end_matches('\\')) }
+    } else {
+        entry::name_of(Path::new(&e.name))
+    };
+    c.text(&name, &lk.f_list, RectF::new(tx, ir.y - 2.0 * s, tw, 20.0 * s), Paint::Solid(lk.text), Align::Left);
+    let meta = if drive {
+        format!("{} free of {}", entry::human_size(e.free), entry::human_size(e.size))
+    } else if let Some(list) = list {
+        let dirs = list.iter().filter(|x| x.dir).count();
+        let files = list.len() - dirs;
+        let bytes: u64 = list.iter().filter(|x| !x.dir).map(|x| x.size).sum();
+        let mut parts = vec![];
+        if dirs > 0 {
+            parts.push(super::model::plural(dirs, "folder", "folders"));
+        }
+        if files > 0 {
+            parts.push(super::model::plural(files, "file", "files"));
+            parts.push(entry::human_size(bytes));
+        }
+        if parts.is_empty() {
+            parts.push("empty".into());
+        }
+        let t = entry::format_time(e.modified);
+        if !t.is_empty() {
+            parts.push(t);
+        }
+        parts.join("  ·  ")
+    } else if !e.note.is_empty() {
+        e.note.clone()
+    } else {
+        "reading…".into()
+    };
+    c.text(&meta, &lk.f_info, RectF::new(tx, ir.y + 17.0 * s, tw, 17.0 * s), Paint::Solid(lk.dim), Align::Left);
+    let mut y0 = ir.bottom() + 10.0 * s;
+    if drive {
+        meter(c, lk, RectF::new(tx, ir.bottom() + 4.0 * s, tw, 4.0 * s), 1.0 - e.free as f32 / e.size.max(1) as f32);
+        y0 += 6.0 * s;
+    }
+    c.line(r.x, y0, r.right(), y0, 1.0, lk.sep);
+    y0 + 6.0 * s - r.y
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1447,7 +1771,18 @@ fn draw_status(c: &mut Canvas, lk: &Look, lay: &Layout, m: &Model, ui: &Ui) {
         segs.push((format!("filter: {}", t.filter), lk.mode_input));
     }
     if !t.selected.is_empty() {
-        segs.push((format!("{} selected", t.selected.len()), lk.marked));
+        let mut text = format!("{} selected", t.selected.len());
+        if ui.status.iter().any(|s| s == "selection") {
+            // the size of the selected files listed here (folders are not counted)
+            let here: u64 = m
+                .listing(m.cwd())
+                .map(|l| l.entries.iter().filter(|e| !e.dir && t.selected.contains(&entry::child(m.cwd(), &e.name))).map(|e| e.size).sum())
+                .unwrap_or(0);
+            if here > 0 {
+                text.push_str(&format!(" · {}", entry::human_size(here)));
+            }
+        }
+        segs.push((text, lk.marked));
     }
     if let Some(y) = &m.yank {
         segs.push((format!("{} {}", y.paths.len(), if y.cut { "cut" } else { "copied" }), if y.cut { lk.cut } else { lk.copied }));
@@ -1457,6 +1792,29 @@ fn draw_status(c: &mut Canvas, lk: &Look, lay: &Layout, m: &Model, ui: &Ui) {
     }
     if m.show_hidden {
         segs.push(("hidden shown".into(), lk.faint));
+    }
+    for item in ui.status {
+        match item.as_str() {
+            "free" => {
+                let cwd = m.cwd();
+                let drive = m.listing(Path::new("")).and_then(|l| l.entries.iter().find(|e| e.size > 0 && under(cwd, Path::new(&e.name))));
+                if let Some(d) = drive {
+                    segs.push((format!("{} {} free", d.name.trim_end_matches('\\'), entry::human_size(d.free)), lk.faint));
+                }
+            }
+            "counts" if m.listing(m.cwd()).is_some_and(|l| l.error.is_none()) && !m.cwd().as_os_str().is_empty() => {
+                let shown = m.shown();
+                let dirs = shown.iter().filter(|e| e.dir).count();
+                let files = shown.len() - dirs;
+                segs.push((format!("{} · {}", super::model::plural(dirs, "folder", "folders"), super::model::plural(files, "file", "files")), lk.faint));
+            }
+            "git" => {
+                if let Some(b) = ui.git {
+                    segs.push((format!("⎇ {b}"), lk.git));
+                }
+            }
+            _ => {}
+        }
     }
     let n = t.shown.len();
     segs.push((if n == 0 { "0/0".into() } else { format!("{}/{n}", t.cursor + 1) }, lk.dim));
@@ -1797,6 +2155,7 @@ pub fn run() -> i32 {
     m.sort = Sort { by: fcfg.sort, reverse: fcfg.sort_reverse };
     m.preview = fcfg.preview;
     m.confirm_trash = fcfg.confirm_trash;
+    apply_view(&mut m, &fcfg);
     m.marks = load_marks(&fcfg, &m);
     if let Launch::Find(q) = &launch {
         if q.is_empty() {
@@ -1855,6 +2214,8 @@ pub fn run() -> i32 {
         thumbs: HashMap::new(),
         inner_yank: None,
         bulk_file: None,
+        git: None,
+        ticks: 0,
     };
     if custom {
         app.set_custom(true);
@@ -1936,14 +2297,39 @@ mod tests {
     fn layout_columns() {
         let st = FilesStyle::default();
         let lk = Look::new(&st, &crate::theme::Theme::builtin(), 1.0);
-        let l = layout(&lk, 1000.0, 600.0, true);
+        let l = layout(&lk, 1000.0, 600.0, true, false);
         assert!(l.cols[1].w > l.cols[2].w && l.cols[2].w > l.cols[0].w);
         assert!((l.cols[2].right() - (1000.0 - lk.pad)).abs() < 0.5);
-        let l = layout(&lk, 1000.0, 600.0, false);
+        assert_eq!(l.side.w, 0.0);
+        let l = layout(&lk, 1000.0, 600.0, false, false);
         assert_eq!(l.cols[2].w, 0.0);
         assert!(l.rows >= 20);
+        // the places panel takes the left; the columns start after it and still end at the right edge
+        let l = layout(&lk, 1200.0, 600.0, true, true);
+        assert_eq!(l.side.w, lk.side_w.round());
+        assert!(l.cols[0].x >= l.side.right() && (l.cols[2].right() - (1200.0 - lk.pad)).abs() < 0.5);
         assert_eq!(side_top(Some(3), 10, 50), 0);
         assert_eq!(side_top(Some(30), 10, 50), 26);
         assert_eq!(side_top(Some(49), 10, 50), 40);
+    }
+
+    #[test]
+    fn places_drives_and_git() {
+        assert!(under(Path::new(r"C:\Users\Me\Docs"), Path::new(r"c:\users\me")));
+        assert!(under(Path::new(r"D:\"), Path::new(r"D:\")) && under(Path::new(r"D:\x"), Path::new(r"D:\")));
+        assert!(!under(Path::new(r"C:\Users\Mew"), Path::new(r"C:\Users\Me")));
+        let d = |note: &str| Entry { note: note.into(), ..Entry::folder("C:\\") };
+        assert_eq!(drive_label(&d("Data · 1 GB free of 2 GB")), "Data");
+        assert_eq!(drive_label(&d("1 GB free of 2 GB")), "");
+        assert_eq!(drive_label(&d("Backup")), "Backup");
+        let dir = std::env::temp_dir().join(format!("tessel-git-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".git")).unwrap();
+        std::fs::create_dir_all(dir.join("src").join("deep")).unwrap();
+        std::fs::write(dir.join(".git").join("HEAD"), "ref: refs/heads/feature/x\n").unwrap();
+        assert_eq!(git_branch(&dir.join("src").join("deep")).as_deref(), Some("feature/x"));
+        std::fs::write(dir.join(".git").join("HEAD"), "0123456789abcdef\n").unwrap();
+        assert_eq!(git_branch(&dir).as_deref(), Some("0123456"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

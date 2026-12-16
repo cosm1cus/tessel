@@ -9,6 +9,7 @@ pub mod custom;
 pub mod disk;
 pub mod gpu;
 pub mod media;
+pub mod notify;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -40,6 +41,7 @@ pub enum Kind {
     Disk,
     Gpu,
     Media,
+    Notify,
     Text,
     Spacer,
     Separator,
@@ -66,6 +68,7 @@ impl Kind {
             "disk" => Kind::Disk,
             "gpu" => Kind::Gpu,
             "media" | "mpris" => Kind::Media,
+            "notifications" | "notification" | "notify" => Kind::Notify,
             "text" | "label" => Kind::Text,
             "spacer" => Kind::Spacer,
             "separator" | "sep" => Kind::Separator,
@@ -104,6 +107,7 @@ impl Kind {
             Kind::Disk => "disk",
             Kind::Gpu => "gpu",
             Kind::Media => "media",
+            Kind::Notify => "notifications",
             Kind::Text => "text",
             Kind::Spacer => "spacer",
             Kind::Separator => "separator",
@@ -129,6 +133,7 @@ impl Kind {
             Kind::Disk => BASE_DISK,
             Kind::Gpu => BASE_GPU,
             Kind::Media => BASE_MEDIA,
+            Kind::Notify => BASE_NOTIFY,
             Kind::Text => "format = \"\"",
             Kind::Spacer => BASE_SPACER,
             Kind::Separator => BASE_SEPARATOR,
@@ -149,6 +154,7 @@ impl Kind {
                 | Kind::Disk
                 | Kind::Gpu
                 | Kind::Media
+                | Kind::Notify
                 | Kind::Text
                 | Kind::Custom
         )
@@ -405,6 +411,22 @@ on_scroll_up = "media-prev"
 on_scroll_down = "media-next"
 [state.paused]
 color = "ink_dim"
+"##;
+
+const BASE_NOTIFY: &str = r##"
+format = "{count}"
+icon = "\uEA8F"
+priority = 2
+on_click = "popup"
+on_right_click = "notifications"
+[state.empty]
+format = ""
+color = "ink_faint"
+[state.new]
+color = "accent"
+[state.denied]
+format = "!"
+color = "ink_faint"
 "##;
 
 const BASE_SPACER: &str = r##"
@@ -974,6 +996,29 @@ pub struct GpuHistory {
     pub util: std::collections::VecDeque<f32>,
 }
 
+/// A notification in Windows' notification center.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Note {
+    pub id: u32,
+    /// The app's display name, and its AppUserModelID (to open it).
+    pub app: String,
+    pub aumid: String,
+    /// FILETIME ticks (UTC).
+    pub time: i64,
+    pub title: String,
+    pub body: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Notes {
+    /// Newest first.
+    pub list: Vec<Note>,
+    /// The newest time already seen (the popup was opened after it): later ones are "new".
+    pub seen: i64,
+    /// Whether Windows lets Tessel read them (None: not asked yet).
+    pub allowed: Option<bool>,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct DiskInfo {
     pub total: u64,
@@ -988,6 +1033,7 @@ pub struct Store {
     pub gpu: HashMap<u32, GpuInfo>,
     pub gpu_hist: HashMap<u32, GpuHistory>,
     pub disk: HashMap<String, DiskInfo>,
+    pub notes: Notes,
 }
 
 static STORE: Mutex<Option<Store>> = Mutex::new(None);
@@ -1105,6 +1151,9 @@ pub fn sync(cfg: &BarCfg) {
                     let sig = format!("{job:?}");
                     want.push((format!("custom:{name}"), sig, Box::new(move |ctl| custom::worker(job, ctl))));
                 }
+                Kind::Notify => {
+                    want.push(("notify".into(), String::new(), Box::new(notify::worker)));
+                }
                 Kind::Media => {
                     let iv = secs(c.interval, 2.0, 0.5);
                     want.push(("media".into(), format!("{iv:?}"), Box::new(move |ctl| media::worker(ctl, iv))));
@@ -1163,6 +1212,8 @@ fn forget(key: &str) {
             s.custom.remove(n).is_some()
         } else if k == "media" {
             s.media.take().is_some()
+        } else if k == "notify" {
+            std::mem::take(&mut s.notes) != Notes::default()
         } else if let Some(d) = k.strip_prefix("gpu:") {
             s.gpu.remove(&d.parse().unwrap_or(0)).is_some()
         } else if let Some(p) = k.strip_prefix("disk:") {
@@ -1245,6 +1296,7 @@ mod tests {
             Kind::Disk,
             Kind::Gpu,
             Kind::Media,
+            Kind::Notify,
             Kind::Text,
             Kind::Spacer,
             Kind::Separator,

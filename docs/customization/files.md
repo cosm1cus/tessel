@@ -149,11 +149,34 @@ terminal = 'wt.exe -d "{dir}"' # for `!` and :term
 titlebar = "custom"            # "custom": the header is the title bar; "system": the standard one above it
 editor = 'notepad.exe "{file}"' # bulk rename; {file} is the list of names (e.g. 'code.exe --wait "{file}"')
 confirm_trash = true           # ask y / n before the Recycle Bin (dd, Delete); permanent delete always asks
+columns = ["type", "modified", "size"]  # after the name, left to right; [] shows names only
+dates = "short"                # "short": 14:32 today, 12 Dec this year, Mar 2024 before; "full": 2026-12-16 14:32
+sidebar = true                 # the places panel on the left
+sidebar_min_window = 900       # it hides in windows narrower than this (logical px)
+status = ["free", "counts", "git", "selection"]  # right side of the status line, most important last
 
 [files.bookmarks]              # 'p jumps to the folder
 p = "D:\\04_Projects"
 w = "%USERPROFILE%\\work"
 ```
+
+**Columns.** The current folder shows the type, the date and the size after each name. When the window
+is narrow the name keeps at least 35 % of the width: the first columns of the list give way first, so
+with the default order the type goes, then the date. Drives in This PC show their label and free space
+instead.
+
+**The places panel** on the left lists the home folders (Home, Desktop, Documents, Downloads,
+Pictures), your bookmarks (with their letter), the drives with a usage bar and their free space, and the
+SFTP hosts. A click goes there; the place you are in is highlighted. It is drawn only when the window is
+at least `sidebar_min_window` wide, and drives are read again every 20 s.
+
+**The status line** shows on the right, besides the position: the free space of the current drive
+(`free`), how many folders and files are here (`counts`), the git branch of the folder (`git`, read from
+`.git/HEAD`, no git needed) and, with a selection, the size of the selected files (`selection`). What
+does not fit is left out, from the first in the list.
+
+**The preview of a folder** starts with a header: its icon, name, how many folders and files it has,
+their size and the date it changed; for a drive, a usage bar and its free space.
 
 Bookmarks set at runtime with `m<letter>` are kept in `%LOCALAPPDATA%\tessel\files-state.toml`.
 Mistakes (an unknown action, a bookmark name longer than one letter) are shown in the status line and
@@ -215,6 +238,9 @@ built from its tokens.
 | `font_list`, `font_path`, `font_tab`, `font_status`, `font_mode`, `font_info`, `font_preview`, `font_input` | | fonts (`{ family, size, weight }`; `family` can be a theme font: `sans`, `mono`, `display`) |
 | `wave` | none | the XMB wave behind the columns (as in `[bar]`) |
 | `caption_glyph`, `caption_hover`, `caption_close`, `caption_button_width` | `ink_dim`, `white@0.07`, `crit`, 46 | the window buttons of the own title bar: glyphs, hover fill, the close button's hover fill, width |
+| `sidebar`, `sidebar_width`, `sidebar_heading` | `white@0.018`, 184, `ink_faint` | the places panel: background, width (logical px), section headings |
+| `meter`, `meter_track`, `meter_full` | `accent`, `white@0.08`, `crit` | drive usage bars; `meter_full` above 90 % |
+| `git` | `accent3` | the git branch in the status line |
 
 ```toml
 [style.files]

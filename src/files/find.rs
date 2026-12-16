@@ -81,6 +81,7 @@ fn stat(h: FolderHit) -> Option<Entry> {
         link: attrs & 0x400 != 0,
         name: h.path,
         note: String::new(),
+        free: 0,
     })
 }
 

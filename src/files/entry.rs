@@ -19,6 +19,8 @@ pub struct Entry {
     pub link: bool,
     /// Extra text: the label and free space of a drive.
     pub note: String,
+    /// A drive: its free bytes (`size` is its total).
+    pub free: u64,
 }
 
 impl Entry {
@@ -240,6 +242,7 @@ pub fn read_dir(path: &Path) -> Result<Vec<Entry>, String> {
             hidden: a & 0x6 != 0,
             link: a & 0x400 != 0,
             note: String::new(),
+            free: 0,
         });
     }
     Ok(out)
@@ -276,7 +279,7 @@ fn drives() -> Vec<Entry> {
             (false, false) => label,
             (true, false) => String::new(),
         };
-        out.push(Entry { name: root, dir: true, size: total, note, ..Default::default() });
+        out.push(Entry { name: root, dir: true, size: total, note, free: if space { free } else { 0 }, ..Default::default() });
     }
     out
 }
@@ -294,6 +297,41 @@ pub fn human_size(n: u64) -> String {
         u += 1;
     }
     if v < 10.0 { format!("{:.1} {}", v, UNITS[u]) } else { format!("{:.0} {}", v, UNITS[u]) }
+}
+
+/// FILETIME ticks in local time.
+fn local_ticks(ticks: u64) -> u64 {
+    use windows::Win32::Foundation::FILETIME;
+    let ft = FILETIME { dwLowDateTime: ticks as u32, dwHighDateTime: (ticks >> 32) as u32 };
+    let mut local = FILETIME::default();
+    match unsafe { windows::Win32::Storage::FileSystem::FileTimeToLocalFileTime(&ft, &mut local) } {
+        Ok(()) => (local.dwHighDateTime as u64) << 32 | local.dwLowDateTime as u64,
+        Err(_) => ticks,
+    }
+}
+
+/// FILETIME ticks now (UTC).
+pub fn now_ticks() -> u64 {
+    let ft = unsafe { windows::Win32::System::SystemInformation::GetSystemTimeAsFileTime() };
+    (ft.dwHighDateTime as u64) << 32 | ft.dwLowDateTime as u64
+}
+
+const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/// A short date for the list: "14:32" today, "12 Dec" this year, "Mar 2024" before.
+pub fn short_time(ticks: u64, now: u64) -> String {
+    if ticks == 0 {
+        return String::new();
+    }
+    let (y, m, d, h, mi) = civil(local_ticks(ticks));
+    let (ny, nm, nd, ..) = civil(local_ticks(now));
+    if (y, m, d) == (ny, nm, nd) {
+        format!("{h:02}:{mi:02}")
+    } else if y == ny {
+        format!("{d} {}", MONTHS[(m as usize).clamp(1, 12) - 1])
+    } else {
+        format!("{} {y}", MONTHS[(m as usize).clamp(1, 12) - 1])
+    }
 }
 
 /// Civil date and time from FILETIME ticks: (year, month, day, hour, minute).
@@ -369,6 +407,18 @@ pub fn valid_name(name: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_dates() {
+        // a fixed "now" and times relative to it (local time: noon avoids the date line moving)
+        let day = 864_000_000_000u64;
+        let now = now_ticks();
+        assert_eq!(short_time(0, now), "");
+        let today = short_time(now, now);
+        assert!(today.len() == 5 && today.contains(':'), "{today}");
+        let old = short_time(now - 800 * day, now);
+        assert!(old.chars().last().is_some_and(|c| c.is_ascii_digit()) && old.len() == 8, "{old}");
+    }
 
     #[test]
     fn natural_order() {

@@ -147,6 +147,7 @@ and default actions.
 | `clock` | strftime (see below) | — | `format` (`"%H:%M"`), `format_date` (`"%a, %-d %b"`, second line; empty — none), `lang` (`"en"` by default, `"uk"` for Ukrainian names), `tooltip` is strftime too. Click — [calendar](#popups), right click — notification center (Win+N). |
 | `disk` | `{free}`, `{total}`, `{used}`, `{used_pct}`, `{free_pct}`, `{path}` | by `states` on used % (default `warning = 90`) | `path` (default `"C:\\"`), `interval` 30 s. Polled in the background — a sleeping network drive does not stall the bar. |
 | `gpu` | `{util}`, `{mem_util}`, `{temp}`, `{mem_used}`, `{mem_total}`, `{mem_pct}`, `{name}`, `{power}` (W), `{clock}` (MHz), `{fan}` (%) | by `states` on `{util}` (default `warning = 85`) | NVIDIA only (nvml.dll from the driver); otherwise the module is hidden, so it is in the default `right` list. Click — the GPU popup, right click — Task Manager; the tooltip shows the name, temperature and VRAM. `device` (0…), `interval` 2 s. |
+| `notifications` | `{count}`, `{new}` (arrived since the popup was last opened) | `empty`, `new`, `read`, `denied` | The notifications in Windows' notification center. Click — [the notifications popup](#popups), right click — Windows' own center (Win+N). Woken by Windows when the count changes (no polling); without access (`denied`, `!`) the popup says where to allow it. |
 | `media` | `{title}`, `{artist}`, `{album}`, `{app}`, `{song}` ("artist — title"), `{status}` | `playing`, `paused` | What's playing (Windows SMTC: browsers, Spotify, players). Click — play/pause, right — next, scroll — previous/next. `hide_paused`, `max_width` (default 260), `interval` 2 s. |
 | `text` | — | — | Plain text: `format`, `label`, `icon`; actions are whatever you set. |
 | `spacer` | — | — | Empty space of `min_width` (default 12 px). |
@@ -341,7 +342,7 @@ The action string in `on_click`, `on_right_click`, `on_middle_click`, `on_scroll
 | `"volume-mute"` | Mute / unmute. |
 | `"media-toggle"`, `"media-next"`, `"media-prev"` | Control what's playing (SMTC). |
 | `"tray-toggle"` | Show / hide overflow tray icons. |
-| `"popup"` | The module's own [popup](#popups) (clock, volume, net, cpu, mem). |
+| `"popup"` | The module's own [popup](#popups) (clock, volume, net, cpu, mem, gpu, notifications). |
 | `"keys win+shift+s"` | Press a key combination: `win`, `ctrl`, `shift`, `alt`, letters, digits, `f1`–`f24`, `space`, `tab`, `enter`, `esc`, `backspace`, `delete`, arrows, `home`, `end`, `pageup`, `pagedown`, `print`, `mute`, `play`. |
 | `"exec <program> [arguments]"` | Launch a program, file, shortcut or URL (visible, without administrator rights). |
 | `"shell <command>"` | Run a command in a hidden console (`cmd.exe`), output is ignored; killed after 10 min. Programs it starts (`start …`) keep running. |
@@ -353,7 +354,7 @@ such command exists the action is ignored with a warning in the log.
 
 ## Popups
 
-A click on the clock, volume, network, CPU, memory or GPU module opens its popup under the module (over it
+A click on the clock, volume, network, CPU, memory, GPU or notifications module opens its popup under the module (over it
 when the bar is at the bottom). It is drawn with the launcher's look (`[style.launcher]` of the theme).
 Esc, a click elsewhere or a second click on the module closes it.
 
@@ -364,16 +365,21 @@ Esc, a click elsewhere or a second click on the module closes it.
 | Network | `net` | Download/upload over 2 min, every connected adapter (IPv4, IPv6, gateway, link speed), Wi-Fi networks: a click on a known one connects, an unknown one opens the Wi-Fi settings. |
 | CPU | `cpu` | Usage over 2 min, the model, processes and threads, uptime, the busiest apps (processes of one exe summed). |
 | Memory | `mem` | Usage over 2 min, in use / available / committed / cached, the largest apps (private working set). |
+| Notifications | `notifications` | Windows' notifications grouped by app, newest first, with the app's icon and the time; a bar marks the new ones. A click opens the app (its window, or starts it) and dismisses the notification, ✕ dismisses one, the ✕ of an app all of its, "Clear all" every one; the wheel scrolls. Buttons inside a notification ("Reply") are only in Windows' own center (right click on the module): Windows does not let other apps press them. |
 | GPU | `gpu` | Load over 2 min, the model, video memory, memory controller, temperature, power and its limit, clocks, fan, driver (NVIDIA, from the `gpu` module), and the apps that load the GPU most with their video memory (the "GPU Engine" counters Task Manager uses, any vendor). |
 
 The popup is an action like any other: `on_click = "popup"` is the default of those six modules, and
 you can move it to another button (`on_right_click = "popup"`) or replace it (`on_click = "task-manager"`).
-From a key or a script: the `popup calendar|sound|network|cpu|memory|gpu` command (e.g.
+From a key or a script: the `popup calendar|sound|network|cpu|memory|gpu|notifications` command (e.g.
 `"alt+c" = "popup calendar"`, or `tessel-msg popup sound`) opens it under that module on the focused
 monitor's bar.
 
 Processes (and the GPU counters) are only looked at while the CPU, memory or GPU popup is open (once a
 second); the graphs use the bar's own 2 s polling, so they cost nothing when no popup is open.
+
+Notifications are read with Windows' `UserNotificationListener` while the `notifications` module is in the
+bar. Windows asks nothing for a desktop app, but *Settings → Privacy & security → Notifications* must
+allow apps to access notifications; dismissing one here removes it from Windows' center too.
 
 Wi-Fi names: since Windows 11 24H2 desktop apps see them only when *Settings → Privacy & security →
 Location → Let desktop apps access your location* is on. Without it the popup says so and still shows

@@ -94,7 +94,11 @@ features = [
   "Win32_UI_WindowsAndMessaging",
   "Win32_System_JobObjects",
   "Foundation",
+  "Foundation_Collections",
+  "ApplicationModel",
   "Media_Control",
+  "UI_Notifications",
+  "UI_Notifications_Management",
 ]
 
 [dependencies.windows-core]

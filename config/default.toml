@@ -81,7 +81,7 @@ tray_max = 8
 # Modules on the left, centre and right (the right ones are listed left to right as well).
 # left = ["logo", "workspaces", "scratchpad"]
 # center = ["title"]
-# right = ["tray", "cpu", "mem", "gpu", "battery", "net", "volume", "kbd", "clock", "barcode"]
+# right = ["tray", "cpu", "mem", "gpu", "battery", "net", "volume", "kbd", "notifications", "clock", "barcode"]
 
 # A different module set on a specific monitor (number, "primary", "secondary" or name):
 # [bar.monitor."2"]
@@ -330,6 +330,11 @@ terminal = 'wt.exe -d "{dir}"' # `!` and :term
 titlebar = "custom"            # "custom": the header is the title bar (theme-drawn buttons); "system": the standard one
 editor = 'notepad.exe "{file}"' # bulk rename (R): {file} is the list of names
 confirm_trash = true           # ask y / n before the Recycle Bin (dd, Delete); permanent delete (D) always asks
+columns = ["type", "modified", "size"]  # after the name; the first ones give way in a narrow window
+dates = "short"                # "short": 14:32 today, 12 Dec, Mar 2024; "full": 2026-12-16 14:32
+sidebar = true                 # places on the left: home folders, bookmarks, drives, SFTP hosts
+sidebar_min_window = 900       # the panel hides in narrower windows
+status = ["free", "counts", "git", "selection"]  # on the right of the status line, most important last
 # Extra or changed keys: "sequence" = "action". "nothing" unbinds a key.
 # Actions: `?` shows the list; also "cd <path>", "exec <command>" ({path} {dir} {name} {paths}), "tab-3".
 [files.keys]
@@ -406,7 +411,7 @@ terminal = 'wt.exe ssh -t {host} "cd {path} && exec $SHELL -l"'   # ! and :term 
 "ctrl+space" = "launcher"
 # All the keys above on one screen (any key closes it).
 "$mod+/" = "cheatsheet"
-# Bar popups from the keyboard: calendar, sound, network, cpu, memory, gpu.
+# Bar popups from the keyboard: calendar, sound, network, cpu, memory, gpu, notifications.
 # "$mod+c" = "popup calendar"
 # Scratchpad (the special workspace in Hyprland): a hidden "bucket" of windows on top of everything.
 "$mod+s" = "scratchpad"

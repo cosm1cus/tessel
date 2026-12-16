@@ -81,6 +81,16 @@ pub struct FilesStyle {
     pub caption_hover: ColorRef,
     pub caption_close: ColorRef,
     pub caption_button_width: f32,
+    /// The places panel (`[files] sidebar`): its background, width, section headings.
+    pub sidebar: Fill,
+    pub sidebar_width: f32,
+    pub sidebar_heading: ColorRef,
+    /// Drive usage bars (sidebar, This PC preview); `meter_full` above 90 %.
+    pub meter: ColorRef,
+    pub meter_track: ColorRef,
+    pub meter_full: ColorRef,
+    /// The git branch in the status line.
+    pub git: ColorRef,
 }
 
 fn font(family: &str, size: f32, weight: u32) -> FontSpec {
@@ -151,6 +161,13 @@ impl Default for FilesStyle {
             caption_hover: "white@0.07".into(),
             caption_close: "crit".into(),
             caption_button_width: 46.0,
+            sidebar: "white@0.018".into(),
+            sidebar_width: 184.0,
+            sidebar_heading: "ink_faint".into(),
+            meter: "accent".into(),
+            meter_track: "white@0.08".into(),
+            meter_full: "crit".into(),
+            git: "accent3".into(),
         }
     }
 }
@@ -175,6 +192,7 @@ impl FilesStyle {
         fix(&mut self.cursor_bar_width, 0.0, 20.0, d.cursor_bar_width);
         fix(&mut self.hidden_alpha, 0.05, 1.0, d.hidden_alpha);
         fix(&mut self.caption_button_width, 24.0, 120.0, d.caption_button_width);
+        fix(&mut self.sidebar_width, 80.0, 600.0, d.sidebar_width);
         for c in &mut self.columns {
             fix(c, 0.0, 100.0, 1.0);
         }
@@ -274,6 +292,13 @@ pub struct Look {
     pub cap_hover: Color,
     pub cap_close: Color,
     pub cap_w: f32,
+    pub sidebar: Vec<(f32, Color)>,
+    pub side_w: f32,
+    pub side_head: Color,
+    pub meter: Color,
+    pub meter_track: Color,
+    pub meter_full: Color,
+    pub git: Color,
 }
 
 impl Look {
@@ -340,6 +365,13 @@ impl Look {
             cap_hover: col(&st.caption_hover),
             cap_close: col(&st.caption_close),
             cap_w: st.caption_button_width * s,
+            sidebar: gstops(th, &st.sidebar),
+            side_w: st.sidebar_width * s,
+            side_head: col(&st.sidebar_heading),
+            meter: col(&st.meter),
+            meter_track: col(&st.meter_track),
+            meter_full: col(&st.meter_full),
+            git: col(&st.git),
         }
     }
 

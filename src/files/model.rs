@@ -153,6 +153,11 @@ pub struct Model {
     pub preview: bool,
     /// Ask before moving to the Recycle Bin (`[files] confirm_trash`). Permanent delete always asks.
     pub confirm_trash: bool,
+    /// This PC (drives, SFTP hosts) stays loaded: for the places panel and the free space in the status line.
+    pub keep_drives: bool,
+    /// Columns after the name (`[files] columns`) and full dates in them (`dates = "full"`).
+    pub columns: Vec<String>,
+    pub full_dates: bool,
     pub mode: Mode,
     /// Keys typed so far of a longer sequence ("g" of "gg").
     pub seq: Vec<String>,
@@ -233,6 +238,9 @@ impl Model {
             show_hidden: false,
             preview: true,
             confirm_trash: true,
+            keep_drives: false,
+            columns: vec![],
+            full_dates: false,
             mode: Mode::Normal,
             seq: vec![],
             awaiting: None,
@@ -359,6 +367,9 @@ impl Model {
     /// Ask for whatever the screen needs and is not loaded yet.
     fn request(&mut self) {
         let mut need: Vec<PathBuf> = self.tabs.iter().map(|t| t.cwd.clone()).collect();
+        if self.keep_drives {
+            need.push(PathBuf::new());
+        }
         let cwd = self.cwd().to_path_buf();
         if let Some(p) = entry::parent(&cwd) {
             need.push(p);
@@ -1403,6 +1414,15 @@ impl Model {
         } else {
             self.cd(par, Some(name.to_string()), true);
         }
+        self.request();
+    }
+
+    /// A click on a place of the places panel.
+    pub fn click_place(&mut self, p: PathBuf) {
+        if self.in_input() {
+            return;
+        }
+        self.cd(p, None, true);
         self.request();
     }
 

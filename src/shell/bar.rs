@@ -703,6 +703,24 @@ impl Bar {
                 vals.insert("status", if m.playing { "playing" } else { "paused" }.into());
                 classes.push(if m.playing { "playing" } else { "paused" }.into());
             }
+            Kind::Notify => {
+                let n = &store.notes;
+                let (count, new) = modules::notify::summary(n);
+                vals.insert("count", count.to_string());
+                vals.insert("new", new.to_string());
+                classes.push(
+                    if n.allowed == Some(false) {
+                        "denied"
+                    } else if count == 0 {
+                        "empty"
+                    } else if new > 0 {
+                        "new"
+                    } else {
+                        "read"
+                    }
+                    .into(),
+                );
+            }
             Kind::Text => {}
             Kind::Custom => {
                 let Some(o) = store.custom.get(&it.name) else { return hidden() };

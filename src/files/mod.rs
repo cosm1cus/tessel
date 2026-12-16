@@ -58,7 +58,22 @@ pub struct FilesCfg {
     pub confirm_trash: bool,
     /// SFTP servers as folders (`[files.sftp]`).
     pub sftp: sftp::SftpCfg,
+    /// Columns after the name in the current folder, left to right: "type", "modified", "size".
+    /// When the window is narrow the first ones give way first.
+    pub columns: Vec<String>,
+    /// Dates in the list: "short" ("14:32" today, "12 Dec", "Mar 2024") or "full" ("2026-12-16 14:32").
+    pub dates: String,
+    /// The places panel on the left: home folders, bookmarks, drives, SFTP hosts.
+    pub sidebar: bool,
+    /// The panel hides in windows narrower than this (logical pixels).
+    pub sidebar_min_window: f32,
+    /// What the status line shows on the right besides the position, most important last:
+    /// "free" (space on the drive), "counts" (folders and files), "git" (the branch), "selection" (size).
+    pub status: Vec<String>,
 }
+
+pub const COLUMNS: [&str; 3] = ["type", "modified", "size"];
+pub const STATUS: [&str; 4] = ["free", "counts", "git", "selection"];
 
 impl Default for FilesCfg {
     fn default() -> Self {
@@ -75,6 +90,11 @@ impl Default for FilesCfg {
             editor: "notepad.exe \"{file}\"".into(),
             confirm_trash: true,
             sftp: sftp::SftpCfg::default(),
+            columns: COLUMNS.iter().map(|s| s.to_string()).collect(),
+            dates: "short".into(),
+            sidebar: true,
+            sidebar_min_window: 900.0,
+            status: STATUS.iter().map(|s| s.to_string()).collect(),
         }
     }
 }
@@ -89,6 +109,19 @@ impl FilesCfg {
         let (_, mut w) = keys::Keymap::build(&self.keys);
         if !matches!(self.titlebar.as_str(), "custom" | "system") {
             w.push(format!("[files] titlebar = \"{}\": use \"custom\" or \"system\"", self.titlebar));
+        }
+        for c in &self.columns {
+            if !COLUMNS.contains(&c.as_str()) {
+                w.push(format!("[files] columns: \"{c}\": use {}", COLUMNS.join(", ")));
+            }
+        }
+        for c in &self.status {
+            if !STATUS.contains(&c.as_str()) {
+                w.push(format!("[files] status: \"{c}\": use {}", STATUS.join(", ")));
+            }
+        }
+        if !matches!(self.dates.as_str(), "short" | "full") {
+            w.push(format!("[files] dates = \"{}\": use \"short\" or \"full\"", self.dates));
         }
         for k in self.bookmarks.keys() {
             if k.chars().count() != 1 {
@@ -109,6 +142,7 @@ mod tests {
             r#"
             show_hidden = true
             sort = "modified"
+            columns = ["size", "owner"]
             [keys]
             "gw" = "cd D:\\work"
             "zz" = "bogus"
@@ -121,7 +155,7 @@ mod tests {
         assert!(c.show_hidden);
         assert_eq!(c.sort, entry::SortBy::Modified);
         assert!(c.preview, "missing fields keep their defaults");
-        assert_eq!(c.validate().len(), 2);
+        assert_eq!(c.validate().len(), 3);
         assert!(FilesCfg::default().validate().is_empty());
     }
 }
