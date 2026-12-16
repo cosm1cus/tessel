@@ -1362,13 +1362,13 @@ fn shell_test(root: &Path, exe: &Path) {
     };
     fs_check(&mut t, a, "A", "fullscreen_a.png", true);
 
-    // a console configured like the miner's window (buffer and window 130x52)
+    // a console with a big buffer and window (130x52), as long-running console tools set
     let ps = "$Host.UI.RawUI.WindowTitle='TESSEL-E2E CON'; $ui=$Host.UI.RawUI; \
               $w=[math]::Min(130,$ui.MaxPhysicalWindowSize.Width); $h=[math]::Min(52,$ui.MaxPhysicalWindowSize.Height); \
               if($ui.BufferSize.Width -lt $w -or $ui.BufferSize.Height -lt $h){$ui.BufferSize=New-Object Management.Automation.Host.Size([math]::Max($ui.BufferSize.Width,$w),[math]::Max($ui.BufferSize.Height,$h))}; \
-              $ui.WindowSize=New-Object Management.Automation.Host.Size($w,$h); 'console like the miner'; Start-Sleep 300";
+              $ui.WindowSize=New-Object Management.Automation.Host.Size($w,$h); 'console 130x52'; Start-Sleep 300";
     use std::os::windows::process::CommandExt;
-    // specifically classic conhost (like the miner), not Windows Terminal
+    // specifically classic conhost, not Windows Terminal
     let con_proc = std::process::Command::new("conhost.exe")
         .args(["powershell.exe", "-NoProfile", "-NoLogo", "-Command", ps])
         .creation_flags(0x10) // CREATE_NEW_CONSOLE

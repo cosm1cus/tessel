@@ -718,7 +718,7 @@ mod tests {
             padding = [2, 3]
             [module.cpu.state.critical]
             color = "crit"
-            [module."custom/miner"]
+            [module."custom/temp"]
             exec = "echo hi"
             interval = "soon"
             "##,
@@ -735,8 +735,8 @@ mod tests {
         assert_eq!(cpu.look.padding.unwrap().lr(), (2.0, 3.0));
         assert_eq!(cpu.look.state["critical"].color, Some("crit".into()));
         // a broken field doesn't lose the module: only interval falls back to the default
-        let miner = c.module_cfg("custom/miner").unwrap();
-        assert_eq!((miner.exec.as_deref(), miner.interval), (Some("echo hi"), None));
+        let temp = c.module_cfg("custom/temp").unwrap();
+        assert_eq!((temp.exec.as_deref(), temp.interval), (Some("echo hi"), None));
     }
 
     #[test]
@@ -831,7 +831,7 @@ mod tests {
             assert!(cfg.bar.enabled);
         }
         let (cfg, _) = crate::config::Config::parse(&open).unwrap();
-        assert_eq!(cfg.bar.module_cfg("custom/miner").unwrap().output.as_deref(), Some("json"));
+        assert_eq!(cfg.bar.module_cfg("custom/temp").unwrap().output.as_deref(), Some("json"));
         assert_eq!(cfg.bar.monitor.len(), 2);
         let mut t = crate::theme::Theme::builtin();
         t.sections = cfg.style.clone();

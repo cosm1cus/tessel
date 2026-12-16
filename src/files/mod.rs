@@ -147,7 +147,7 @@ mod tests {
             "gw" = "cd D:\\work"
             "zz" = "bogus"
             [bookmarks]
-            p = "D:\\04_Projects"
+            p = "D:\\Projects"
             pp = "x"
         "#,
         )

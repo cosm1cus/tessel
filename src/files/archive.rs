@@ -328,15 +328,16 @@ pub fn read_dir(archive: &Path, inner: &str) -> Result<Vec<Entry>, String> {
 pub fn cat(archive: &Path, inner: &str, max: usize) -> Result<Vec<u8>, String> {
     let m = members(archive)?;
     let raw = m.iter().find(|x| x.path.eq_ignore_ascii_case(inner)).map(|x| x.raw.clone()).ok_or("no such file in the archive")?;
+    check_members(std::slice::from_ref(&raw))?;
     let mut c = match tool().ok_or("no archiver")? {
         Tool::SevenZip(z) => {
             let mut c = command(z);
-            c.args(["e", "-so", "-spd", NO_PASSWORD]).arg(archive).arg(&raw);
+            c.args(["e", "-so", "-spd", NO_PASSWORD]).arg(archive).arg("--").arg(&raw);
             c
         }
         Tool::Tar(t) => {
             let mut c = command(t);
-            c.arg("-xOf").arg(archive).arg(&raw);
+            c.arg("-xOf").arg(archive).arg("--").arg(&raw);
             c
         }
     };
@@ -358,21 +359,60 @@ pub fn cat(archive: &Path, inner: &str, max: usize) -> Result<Vec<u8>, String> {
     Ok(buf)
 }
 
+/// Member names passed to the archiver must be names, not switches or paths out of the folder:
+/// a member called "-spf" (7-Zip: keep full paths) or "-P" (tar: allow "..") next to
+/// "x/../../../Startup/evil.bat" would write outside the folder it extracts into.
+fn check_members(raws: &[String]) -> Result<(), String> {
+    for r in raws {
+        let parts: Vec<&str> = r.split(['/', '\\']).collect();
+        let bad = r.starts_with('-')
+            || r.starts_with(['/', '\\'])
+            || r.contains(':')
+            || r.contains('\0')
+            || parts.contains(&"..");
+        if bad {
+            return Err(format!("not extracted: the archive has an unsafe name \"{r}\""));
+        }
+    }
+    Ok(())
+}
+
+/// Files that came out of a downloaded archive keep its Mark of the Web (the Zone.Identifier
+/// stream), so SmartScreen, Office's Protected View and macro blocking still see them.
+fn mark_of_the_web(archive: &Path, dir: &Path) {
+    let Ok(zone) = std::fs::read(format!("{}:Zone.Identifier", archive.display())) else { return };
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&d) else { continue };
+        for e in rd.flatten() {
+            let Ok(t) = e.file_type() else { continue };
+            if t.is_dir() {
+                stack.push(e.path());
+            } else if t.is_file() {
+                let _ = std::fs::write(format!("{}:Zone.Identifier", e.path().display()), &zone);
+            }
+        }
+    }
+}
+
 fn extract_into(archive: &Path, raws: &[String], dir: &Path) -> Result<(), String> {
+    check_members(raws)?;
     std::fs::create_dir_all(dir).map_err(|e| entry::short_error(&e))?;
     let c = match tool().ok_or("no archiver: install 7-Zip")? {
         Tool::SevenZip(z) => {
             let mut c = command(z);
-            c.args(["x", "-y", "-spd", "-bso0", "-bsp0", NO_PASSWORD]).arg(format!("-o{}", dir.display())).arg(archive).args(raws);
+            c.args(["x", "-y", "-spd", "-bso0", "-bsp0", NO_PASSWORD]).arg(format!("-o{}", dir.display())).arg(archive).arg("--").args(raws);
             c
         }
         Tool::Tar(t) => {
             let mut c = command(t);
-            c.arg("-xf").arg(archive).arg("-C").arg(dir).args(raws);
+            c.arg("-xf").arg(archive).arg("-C").arg(dir).arg("--").args(raws);
             c
         }
     };
-    run(c).map(|_| ())
+    run(c)?;
+    mark_of_the_web(archive, dir);
+    Ok(())
 }
 
 static SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -492,6 +532,14 @@ pub fn stamp(path: &Path) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unsafe_member_names() {
+        assert!(check_members(&["docs/readme.md".into(), r"src\main.rs".into(), "a..b".into()]).is_ok());
+        for bad in ["-spf", "-P", "../x", r"a\..\..\x", "/etc/passwd", r"\x", "C:/x", "file:stream"] {
+            assert!(check_members(&[bad.into()]).is_err(), "{bad}");
+        }
+    }
 
     #[test]
     fn names_and_members() {

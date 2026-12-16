@@ -209,6 +209,30 @@ cargo run --release --example wallpaper
 The files appear in `assets\wallpapers\` (2560×1440 and 1080×1920; for other sizes use
 `cargo run --release --example wallpaper -- 3840x2160`).
 
+## Privacy and security
+
+- **Nothing leaves the computer.** Tessel has no telemetry, no update checks and no network code; the web
+  search row only opens your browser when you pick it. SFTP folders talk to the servers you configured,
+  through Windows' own `ssh.exe`.
+- **Logs** (`%LOCALAPPDATA%\tessel\*.log`, at most 4 MB each plus one older file) record what Tessel did:
+  window classes and programs, launched commands, errors. They do not record what you type in the
+  launcher, notification texts or the titles of the window that turned game mode on.
+- **Files it keeps** in `%LOCALAPPDATA%\tessel`: the window journal for crash recovery, the launcher's
+  ranking history (at most 1000 entries, none older than a year), the folder index of your drives
+  (`folders-*.bin`, folder names only unless file search is on), bookmarks of tessel-files.
+- **Administrator rights.** The core runs elevated so its hotkeys work over elevated windows. Programs it
+  starts (keys, hooks, the bar) get your normal rights from Explorer; when Explorer is not running they
+  are not started at all rather than started as administrator. The control pipe accepts only your own
+  processes at normal integrity (not a sandboxed browser tab, not other users, not the network), and an
+  elevated core ignores junctions planted in its data folder, test-only environment variables and
+  config includes from outside the config folder.
+- **Untrusted files.** tessel-files never runs a program from the folder you browse by a bare name,
+  refuses archive members that would land outside their folder, keeps the *Mark of the Web* on files from
+  downloaded archives and servers, and treats names sent by an SFTP server as plain names only.
+
+Found a problem? Please open an issue (or, for something that should not be public, a private security
+advisory on GitHub).
+
 ## Building
 ```
 cargo build --release
@@ -255,3 +279,8 @@ drag and drop into Explorer. The theme is optional. Report: `out\files\report.md
 ```
 .\target\release\tessel-e2e.exe --files nocturne
 ```
+
+## License
+
+MIT, see [LICENSE](LICENSE). The fonts in `assets/fonts` are under the SIL Open Font License 1.1
+(`assets/fonts/OFL-*.txt`).

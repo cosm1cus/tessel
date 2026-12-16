@@ -4,7 +4,7 @@
 //! (non-elevated) shell process write to the pipe of an elevated core.
 
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -257,8 +257,9 @@ impl Conn {
                     }
                 }
             }
-            if acc.len() > 16 * 1024 * 1024 {
-                acc.clear(); // broken client: don't eat memory
+            if acc.len() > MAX_LINE {
+                crate::log::warn(format!("IPC: a line longer than {} MB, closing the connection", MAX_LINE >> 20));
+                return;
             }
         }
     }
@@ -275,7 +276,8 @@ impl Conn {
                     FILE_SHARE_NONE,
                     None,
                     OPEN_EXISTING,
-                    FILE_FLAG_OVERLAPPED,
+                    // a server that is not the core cannot act as this client
+                    FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION,
                     None,
                 )
             };
@@ -321,18 +323,25 @@ impl Conn {
 
 struct Client {
     id: u64,
-    tx: Sender<Arc<str>>,
+    tx: SyncSender<Arc<str>>,
     /// Hook event subscription: None = none, Some(empty) = all, otherwise only these names.
     events: Option<Vec<String>>,
 }
 
 static CLIENTS: Mutex<Vec<Client>> = Mutex::new(Vec::new());
+/// The longest line either side accepts (a found-files reply is the largest, well under this).
+const MAX_LINE: usize = 4 * 1024 * 1024;
+/// More clients than this are turned away (the shell and a few scripts are normal).
+const MAX_CLIENTS: usize = 32;
+/// Lines waiting for a client that does not read; beyond this it is dropped.
+const QUEUE: usize = 512;
 static LAST_STATE: Mutex<Option<Arc<str>>> = Mutex::new(None);
 static NEXT_CLIENT: AtomicU64 = AtomicU64::new(1);
 /// How many clients are subscribed to hook events (so nothing is serialized without subscribers).
 static SUBSCRIBERS: AtomicUsize = AtomicUsize::new(0);
 
-/// SDDL: full access for SYSTEM and the current user, Medium label (see the module docs).
+/// SDDL: full access for SYSTEM and the current user, Medium label: lower-integrity processes (a
+/// sandboxed browser tab) can neither write nor read (see the module docs).
 fn security_attributes() -> Option<(SECURITY_ATTRIBUTES, PSECURITY_DESCRIPTOR)> {
     unsafe {
         let mut token = HANDLE::default();
@@ -348,7 +357,7 @@ fn security_attributes() -> Option<(SECURITY_ATTRIBUTES, PSECURITY_DESCRIPTOR)> 
         ConvertSidToStringSidW(user.User.Sid, &mut sid_str).ok()?;
         let sid = sid_str.to_string().ok()?;
         let _ = LocalFree(Some(HLOCAL(sid_str.0 as _)));
-        let sddl = wide(&format!("D:P(A;;GA;;;SY)(A;;GA;;;{sid})S:(ML;;NW;;;ME)"));
+        let sddl = wide(&format!("D:P(A;;GA;;;SY)(A;;GA;;;{sid})S:(ML;;NWNR;;;ME)"));
         let mut sd = PSECURITY_DESCRIPTOR::default();
         ConvertStringSecurityDescriptorToSecurityDescriptorW(PCWSTR(sddl.as_ptr()), SDDL_REVISION_1, &mut sd, None)
             .ok()?;
@@ -372,11 +381,15 @@ pub fn start_server(on_request: impl Fn(Request) + Send + Sync + 'static) {
                 return;
             };
             let name = wide(PIPE);
+            // The first instance must be ours: if another process created the pipe first it could
+            // pose as the core to the shell and tessel-msg.
+            let mut first = true;
             loop {
+                let flags = if first { FILE_FLAG_FIRST_PIPE_INSTANCE } else { FILE_FLAGS_AND_ATTRIBUTES(0) };
                 let h = unsafe {
                     CreateNamedPipeW(
                         PCWSTR(name.as_ptr()),
-                        PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
+                        PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | flags,
                         PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
                         PIPE_UNLIMITED_INSTANCES,
                         64 * 1024,
@@ -386,7 +399,12 @@ pub fn start_server(on_request: impl Fn(Request) + Send + Sync + 'static) {
                     )
                 };
                 if h.is_invalid() {
-                    crate::log::error(format!("IPC: CreateNamedPipe: {:?}", windows::core::Error::from_thread()));
+                    let e = windows::core::Error::from_thread();
+                    if first && e.code() == windows::Win32::Foundation::E_ACCESSDENIED {
+                        crate::log::error("IPC: another process already owns the pipe \\.\\pipe\\tessel-ipc; the bar and tessel-msg will not connect");
+                        return;
+                    }
+                    crate::log::error(format!("IPC: CreateNamedPipe: {e:?}"));
                     std::thread::sleep(std::time::Duration::from_secs(2));
                     continue;
                 }
@@ -396,10 +414,19 @@ pub fn start_server(on_request: impl Fn(Request) + Send + Sync + 'static) {
                     }
                     continue;
                 }
+                first = false;
+                if CLIENTS.lock().unwrap().len() >= MAX_CLIENTS {
+                    crate::log::warn(format!("IPC: more than {MAX_CLIENTS} clients, turning one away"));
+                    unsafe {
+                        let _ = DisconnectNamedPipe(h);
+                        let _ = CloseHandle(h);
+                    }
+                    continue;
+                }
                 let conn = Arc::new(Conn { h });
-                let (tx, rx) = channel::<Arc<str>>();
+                let (tx, rx) = sync_channel::<Arc<str>>(QUEUE);
                 if let Some(s) = LAST_STATE.lock().unwrap().clone() {
-                    let _ = tx.send(s);
+                    let _ = tx.try_send(s);
                 }
                 let id = NEXT_CLIENT.fetch_add(1, Ordering::Relaxed);
                 CLIENTS.lock().unwrap().push(Client { id, tx, events: None });
@@ -414,7 +441,10 @@ pub fn start_server(on_request: impl Fn(Request) + Send + Sync + 'static) {
                             f(Request::FindFiles { id: rid, query, scope, limit, client: id })
                         }
                         Ok(r) => f(r),
-                        Err(e) => crate::log::warn(format!("IPC: unrecognized request \"{line}\": {e}")),
+                        Err(e) => {
+                            let head: String = line.chars().take(200).collect();
+                            crate::log::warn(format!("IPC: unrecognized request ({} bytes) \"{head}\": {e}", line.len()))
+                        }
                     });
                     remove_client(id);
                     unsafe {
@@ -459,7 +489,14 @@ pub fn broadcast(ev: &Event) {
     if matches!(ev, Event::State(_)) {
         *LAST_STATE.lock().unwrap() = Some(s.clone());
     }
-    CLIENTS.lock().unwrap().retain(|c| c.tx.send(s.clone()).is_ok());
+    // a client that stopped reading (its queue is full) is dropped instead of growing without bound
+    CLIENTS.lock().unwrap().retain(|c| {
+        let ok = c.tx.try_send(s.clone()).is_ok();
+        if !ok && c.events.is_some() {
+            SUBSCRIBERS.fetch_sub(1, Ordering::SeqCst);
+        }
+        ok
+    });
 }
 
 pub fn clients() -> usize {
@@ -502,7 +539,7 @@ pub fn broadcast_hook(name: &str, ev: &Event) {
         if let Some(f) = &c.events
             && wants(f, name)
         {
-            let _ = c.tx.send(s.clone());
+            let _ = c.tx.try_send(s.clone());
         }
     }
 }
@@ -511,7 +548,7 @@ pub fn broadcast_hook(name: &str, ev: &Event) {
 pub fn send_to(client: u64, ev: &Event) {
     let Ok(s) = serde_json::to_string(ev) else { return };
     if let Some(c) = CLIENTS.lock().unwrap().iter().find(|c| c.id == client) {
-        let _ = c.tx.send(s.into());
+        let _ = c.tx.try_send(s.into());
     }
 }
 

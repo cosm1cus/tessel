@@ -7,7 +7,7 @@ use std::mem::ManuallyDrop;
 use windows::Win32::System::Com::*;
 use windows::Win32::System::Variant::*;
 use windows::Win32::UI::Shell::*;
-use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use windows::Win32::UI::WindowsAndMessaging::{GetShellWindow, SW_SHOWNORMAL};
 use windows::core::{BSTR, Interface, PCWSTR};
 
 use crate::win::wide;
@@ -81,13 +81,19 @@ fn via_explorer(file: &str, args: &str) -> windows::core::Result<()> {
 }
 
 fn direct(file: &str, args: &str) -> Result<(), String> {
+    direct_in(file, args, None)
+}
+
+fn direct_in(file: &str, args: &str, dir: Option<&std::path::Path>) -> Result<(), String> {
     let f = wide(file);
     let a = wide(args);
+    let d = dir.map(|d| wide(&d.display().to_string()));
     let mut info = SHELLEXECUTEINFOW {
         cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
         fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
         lpFile: PCWSTR(f.as_ptr()),
         lpParameters: if args.is_empty() { PCWSTR::null() } else { PCWSTR(a.as_ptr()) },
+        lpDirectory: d.as_ref().map(|d| PCWSTR(d.as_ptr())).unwrap_or(PCWSTR::null()),
         nShow: SW_SHOWNORMAL.0,
         ..Default::default()
     };
@@ -117,13 +123,28 @@ pub fn spawn(cmd: String, elevated: bool) {
         let (file, args) = split_command(&cmd);
         let file = resolve_own(&file);
         if elevated {
-            match via_explorer(&file, &args) {
-                Ok(()) => {
-                    crate::log::info(format!("launched via Explorer: {cmd}"));
-                    return;
+            // Never fall back to a direct launch here: it would run the program with the core's admin
+            // rights (anyone who can kill Explorer and talk to the pipe would get them). Explorer may
+            // be starting (logon) or restarting: wait for its desktop, then try again.
+            let mut last = String::new();
+            for attempt in 0..40 {
+                if attempt > 0 {
+                    std::thread::sleep(std::time::Duration::from_millis(500));
                 }
-                Err(e) => crate::log::warn(format!("launch via Explorer failed ({e}), launching directly: {cmd}")),
+                if unsafe { GetShellWindow() }.is_invalid() {
+                    last = "Explorer's desktop is not running".into();
+                    continue;
+                }
+                match via_explorer(&file, &args) {
+                    Ok(()) => {
+                        crate::log::info(format!("launched via Explorer: {cmd}"));
+                        return;
+                    }
+                    Err(e) => last = e.to_string(),
+                }
             }
+            crate::log::error(format!("not launched (Tessel runs as administrator and starts programs only through Explorer, {last}): {cmd}"));
+            return;
         }
         match direct(&file, &args) {
             Ok(()) => crate::log::info(format!("launched: {cmd}")),
@@ -132,9 +153,83 @@ pub fn spawn(cmd: String, elevated: bool) {
     });
 }
 
+/// A bare program name ("wt.exe", "code") resolved through PATH to a full path. Windows would also
+/// look in the current or working folder first, so a `wt.exe` planted in the folder being browsed
+/// (a downloaded archive, a git clone) would run instead. Errors when only that folder has it.
+pub fn resolve_program(file: &str, dir: Option<&std::path::Path>) -> Result<String, String> {
+    if file.is_empty() || file.contains(['\\', '/', ':']) {
+        return Ok(file.to_string());
+    }
+    let exts: Vec<String> = std::env::var("PATHEXT")
+        .unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into())
+        .split(';')
+        .filter(|e| !e.is_empty())
+        .map(|e| e.to_ascii_lowercase())
+        .collect();
+    let has_ext = std::path::Path::new(file).extension().is_some_and(|e| exts.contains(&format!(".{}", e.to_string_lossy().to_ascii_lowercase())));
+    let names: Vec<String> = if has_ext { vec![file.to_string()] } else { exts.iter().map(|e| format!("{file}{e}")).collect() };
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    for d in std::env::split_paths(&path) {
+        // a relative PATH entry ("." or "bin") would mean the current folder again
+        if !d.is_absolute() {
+            continue;
+        }
+        for n in &names {
+            let p = d.join(n);
+            if p.is_file() {
+                return Ok(p.display().to_string());
+            }
+        }
+    }
+    if let Some(dir) = dir
+        && names.iter().any(|n| dir.join(n).exists())
+    {
+        return Err(format!("{file} is not in PATH and there is one in this folder: not started (give its full path)"));
+    }
+    // App Paths and other shell lookups (no file of that name here to be confused with)
+    Ok(file.to_string())
+}
+
+/// Runs a command as the current (non-elevated) user with `dir` as its working folder, without
+/// changing this process's current folder. Bare program names are found through PATH only.
+pub fn spawn_in(cmd: String, dir: Option<std::path::PathBuf>) -> std::thread::JoinHandle<Result<(), String>> {
+    std::thread::spawn(move || {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        }
+        let (file, args) = split_command(&cmd);
+        let file = resolve_program(&resolve_own(&file), dir.as_deref())?;
+        match direct_in(&file, &args, dir.as_deref()) {
+            Ok(()) => {
+                crate::log::info(format!("launched: {cmd}"));
+                Ok(())
+            }
+            Err(e) => {
+                crate::log::error(format!("failed to launch \"{cmd}\": {e}"));
+                Err(e)
+            }
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn programs_only_from_path() {
+        let dir = std::env::temp_dir().join(format!("tessel-plant-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("tessel-nowhere-xyz.exe"), b"").unwrap();
+        // a program only the browsed folder has is refused; one in PATH resolves to its full path
+        assert!(resolve_program("tessel-nowhere-xyz.exe", Some(&dir)).is_err());
+        assert!(resolve_program("tessel-nowhere-xyz", Some(&dir)).is_err());
+        let cmd = resolve_program("cmd", Some(&dir)).unwrap();
+        assert!(cmd.to_lowercase().ends_with(r"\cmd.exe"), "{cmd}");
+        assert_eq!(resolve_program(r"C:\x\y.exe", Some(&dir)).unwrap(), r"C:\x\y.exe");
+        assert_eq!(resolve_program("https://example.com", Some(&dir)).unwrap(), "https://example.com");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn own_programs() {

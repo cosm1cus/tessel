@@ -1,4 +1,4 @@
-﻿# Copies the real Tessel config into the project folder and back (Claude only sees a virtual copy of AppData).
+﻿# Copies the real Tessel config into the project folder and back (for tools that run in a sandbox and only see a virtual copy of AppData).
 #   config-sync.ps1 pull: %APPDATA%\tessel\config.toml -> out\user-config.toml
 #   config-sync.ps1 push: out\user-config.merged.toml -> %APPDATA%\tessel\config.toml (the old copy goes to .bak)
 param([Parameter(Mandatory)][ValidateSet('pull', 'push')] [string]$Mode)

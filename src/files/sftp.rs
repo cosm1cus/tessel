@@ -24,6 +24,10 @@ use super::entry::{self, Entry};
 pub const PREFIX: &str = "sftp:";
 /// The first component of a path in the home folder.
 const HOME: &str = "~";
+/// The most entries one folder may list (a broken or hostile server could send them forever).
+const MAX_ENTRIES: usize = 500_000;
+/// The deepest folder a copy from a server goes into.
+const MAX_DEPTH: usize = 64;
 
 // ---------- config ----------
 
@@ -210,8 +214,13 @@ pub fn shell_quote(s: &str) -> String {
 }
 
 /// The terminal command for a server folder (`[files.sftp] terminal`).
+/// None for a path a command line cannot carry safely: a server name may contain `"` (which ends
+/// the quoted ssh command), `;` (Windows Terminal starts a new tab there) or control characters.
 pub fn terminal_cmd(p: &Path) -> Option<String> {
     let (host, r) = split(p)?;
+    if r.contains(['"', ';', '%', '`']) || r.chars().any(char::is_control) {
+        return None;
+    }
     Some(cfg().terminal.replace("{host}", &host).replace("{path}", &shell_quote(&r)))
 }
 
@@ -619,9 +628,15 @@ impl Sftp {
                     let name = r.string()?;
                     r.bytes()?; // the `ls -l` line
                     let a = r.attrs()?;
-                    if name != "." && name != ".." {
+                    // A server could send "C:\\x" or "\\\\evil\\share": joined to a folder that becomes a
+                    // local or network path, and every later step (preview, open, delete) would act
+                    // there. Only plain names are kept.
+                    if entry::plain_name(&name) {
                         out.push((name, a));
                     }
+                }
+                if out.len() > MAX_ENTRIES {
+                    break Err(Fail::Gone(format!("more than {MAX_ENTRIES} entries in one folder")));
                 }
                 continue;
             }
@@ -726,6 +741,9 @@ impl Sftp {
             if t == DATA {
                 let data = Rd::new(&b).bytes()?.to_vec();
                 let n = data.len() as u64;
+                if n > len as u64 {
+                    return Err(Fail::Gone("the server sent more data than asked for".into()));
+                }
                 if n == 0 {
                     eof = true;
                     continue;
@@ -986,6 +1004,13 @@ fn get_file(s: &mut Sftp, remote: &str, local_path: &Path, a: &Attrs) -> Result<
 
 /// A remote file or folder (with everything inside) to `local_path`. Returns the file count.
 fn get_tree(s: &mut Sftp, remote: &str, local_path: &Path, a: &Attrs) -> Result<usize, Fail> {
+    get_tree_at(s, remote, local_path, a, 0)
+}
+
+fn get_tree_at(s: &mut Sftp, remote: &str, local_path: &Path, a: &Attrs, depth: usize) -> Result<usize, Fail> {
+    if depth > MAX_DEPTH {
+        return Err(Fail::Gone(format!("folders nested deeper than {MAX_DEPTH} levels")));
+    }
     if !a.is_dir() {
         get_file(s, remote, local_path, a)?;
         return Ok(1);
@@ -1003,7 +1028,7 @@ fn get_tree(s: &mut Sftp, remote: &str, local_path: &Path, a: &Attrs) -> Result<
         } else {
             ca
         };
-        n += get_tree(s, &child, &local_path.join(local_name(&name)), &ca)?;
+        n += get_tree_at(s, &child, &local_path.join(local_name(&name)), &ca, depth + 1)?;
     }
     Ok(n)
 }
@@ -1050,7 +1075,14 @@ fn remove_tree(s: &mut Sftp, remote: &str) -> Result<(), Fail> {
 fn local_name(name: &str) -> String {
     let n: String = name.chars().map(|c| if "<>:\"/\\|?*".contains(c) || (c as u32) < 32 { '_' } else { c }).collect();
     let n = n.trim_end_matches(['.', ' ']).to_string();
-    if n.is_empty() { "_".into() } else { n }
+    if n.is_empty() {
+        return "_".into();
+    }
+    // CON, NUL, COM1… (with any extension) are devices on Windows, not files
+    let stem = n.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
+    let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
+        || (stem.len() == 4 && (stem.starts_with("COM") || stem.starts_with("LPT")) && stem.as_bytes()[3].is_ascii_digit());
+    if device { format!("_{n}") } else { n }
 }
 
 fn count(n: usize) -> String {
@@ -1244,10 +1276,16 @@ fn mtime_of(p: &Path) -> Option<SystemTime> {
 /// A server file → a local copy to open (`%TEMP%\tessel-files\sftp\<host>\<path>`).
 pub fn local_copy(p: &Path) -> Result<PathBuf, String> {
     let (host, remote) = split(p).ok_or("not a server path")?;
-    let mut local_path = std::env::temp_dir().join("tessel-files").join("sftp").join(local_name(&host));
-    for c in remote.split('/').filter(|c| !c.is_empty() && *c != ".") {
-        local_path.push(local_name(c));
-    }
+    // one folder per remote path: "README" and "readme", or "a:b" and "a_b", must not share a
+    // local copy (its edits would be sent back to the other file)
+    let key = {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (&host, &remote).hash(&mut h);
+        format!("{:016x}", h.finish())
+    };
+    let name = remote.rsplit('/').find(|c| !c.is_empty() && *c != ".").unwrap_or("file");
+    let local_path = std::env::temp_dir().join("tessel-files").join("sftp").join(local_name(&host)).join(key).join(local_name(name));
     if let Some(d) = local_path.parent() {
         std::fs::create_dir_all(d).map_err(|e| entry::short_error(&e))?;
     }
@@ -1258,6 +1296,8 @@ pub fn local_copy(p: &Path) -> Result<PathBuf, String> {
         }
         get_file(s, &remote, &local_path, &a)
     })?;
+    // from another machine: Windows treats it like a download (SmartScreen, Protected View)
+    let _ = std::fs::write(format!("{}:Zone.Identifier", local_path.display()), "[ZoneTransfer]\r\nZoneId=3\r\n");
     if let Some(m) = mtime_of(&local_path) {
         watched().lock().unwrap().insert(local_path.clone(), m);
     }
@@ -1300,6 +1340,17 @@ pub fn watch(local_path: PathBuf, remote: PathBuf, tell: impl Fn(String, bool) +
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_names_and_terminal_paths() {
+        assert_eq!(local_name("CON"), "_CON");
+        assert_eq!(local_name("nul.txt"), "_nul.txt");
+        assert_eq!(local_name("com7.log"), "_com7.log");
+        assert_eq!(local_name("console"), "console");
+        assert_eq!(local_name(".."), "_");
+        assert!(terminal_cmd(&PathBuf::from(r"sftp:h\~\a; calc")).is_none());
+        assert!(terminal_cmd(&PathBuf::from("sftp:h\\~\\x\"y")).is_none());
+    }
 
     #[test]
     fn paths() {

@@ -484,6 +484,24 @@ pub fn pcwstr(v: &[u16]) -> PCWSTR {
     PCWSTR(v.as_ptr())
 }
 
+/// Process-wide hardening, first thing in every program:
+/// - DLLs load only from the program's folder and System32, never from the current folder;
+/// - an elevated process ignores junctions and symlinks made by non-admins (Windows 11+), so a
+///   user-writable folder it writes to (%LOCALAPPDATA%\tessel) cannot redirect a write or delete
+///   to a system file.
+pub fn harden_process() {
+    use windows::Win32::System::LibraryLoader::{LOAD_LIBRARY_SEARCH_DEFAULT_DIRS, SetDefaultDllDirectories};
+    use windows::Win32::System::Threading::{ProcessRedirectionTrustPolicy, SetProcessMitigationPolicy};
+    unsafe {
+        let _ = SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+        if self_elevated() {
+            // PROCESS_MITIGATION_REDIRECTION_TRUST_POLICY: bit 0 is EnforceRedirectionTrust
+            let flags: u32 = 1;
+            let _ = SetProcessMitigationPolicy(ProcessRedirectionTrustPolicy, &flags as *const u32 as *const c_void, 4);
+        }
+    }
+}
+
 pub fn self_elevated() -> bool {
     use windows::Win32::Security::*;
     unsafe {

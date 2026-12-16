@@ -125,6 +125,8 @@ pub struct History {
     pub runs: HashMap<String, (u32, u64)>,
 }
 
+const HISTORY_MAX: usize = 1000;
+
 fn history_path() -> std::path::PathBuf {
     crate::log::data_dir().join("launcher-history.json")
 }
@@ -143,12 +145,26 @@ impl History {
         let e = self.runs.entry(key.to_string()).or_insert((0, 0));
         e.0 += 1;
         e.1 = now_secs();
+        self.prune(now_secs());
         if let Ok(s) = serde_json::to_string(self) {
             let p = history_path();
             let tmp = p.with_extension("tmp");
             if std::fs::write(&tmp, s).is_ok() {
                 let _ = std::fs::rename(&tmp, &p);
             }
+        }
+    }
+
+    /// The history is for ranking, not a record of what was opened: entries unused for a year go,
+    /// and at most `HISTORY_MAX` of the most recent stay.
+    fn prune(&mut self, now: u64) {
+        const YEAR: u64 = 365 * 24 * 3600;
+        self.runs.retain(|_, (_, last)| now.saturating_sub(*last) < YEAR);
+        if self.runs.len() > HISTORY_MAX {
+            let mut lasts: Vec<u64> = self.runs.values().map(|(_, l)| *l).collect();
+            lasts.sort_unstable_by(|a, b| b.cmp(a));
+            let cut = lasts[HISTORY_MAX - 1];
+            self.runs.retain(|_, (_, l)| *l >= cut);
         }
     }
 
@@ -167,5 +183,24 @@ impl History {
             0
         };
         freq + recent
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn history_is_pruned() {
+        let mut h = History::default();
+        let now = 2_000_000_000u64;
+        h.runs.insert("old".into(), (5, now - 400 * 24 * 3600));
+        for i in 0..(HISTORY_MAX + 50) {
+            h.runs.insert(format!("app{i}"), (1, now - i as u64));
+        }
+        h.prune(now);
+        assert!(!h.runs.contains_key("old"));
+        assert_eq!(h.runs.len(), HISTORY_MAX);
+        assert!(h.runs.contains_key("app0") && !h.runs.contains_key(&format!("app{}", HISTORY_MAX + 10)));
     }
 }

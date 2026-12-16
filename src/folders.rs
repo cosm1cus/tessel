@@ -338,7 +338,8 @@ fn query_loop(rx: Receiver<Query>) {
                     let hits = search(&idx, &Find { q: &q, kind: Kind::Dirs, scope: None }, 40);
                     drop(idx);
                     if t.elapsed() > Duration::from_millis(80) {
-                        log::info(format!("folders: \"{q}\": {} in {} ms", hits.len(), t.elapsed().as_millis()));
+                        // what was typed stays out of the log
+                        log::info(format!("folders: {} characters: {} in {} ms", q.chars().count(), hits.len(), t.elapsed().as_millis()));
                     }
                     ipc::broadcast(&Event::Folders { id, hits, status });
                 }
@@ -361,7 +362,7 @@ fn query_loop(rx: Receiver<Query>) {
                     };
                     drop(idx);
                     if t.elapsed() > Duration::from_millis(150) {
-                        log::info(format!("files: \"{q}\": {} in {} ms", hits.len(), t.elapsed().as_millis()));
+                        log::info(format!("files: {} characters: {} in {} ms", q.chars().count(), hits.len(), t.elapsed().as_millis()));
                     }
                     ipc::send_to(client, &Event::Files { id, hits, status });
                 }
@@ -795,8 +796,8 @@ mod tests {
             extra: HashMap::new(),
             names: String::new(),
         };
-        // 5 = volume root; 10 04_Projects → 11 tessel → 12 src; 20 node_modules → 21 src
-        for (frn, parent, name) in [(10, 5, "04_Projects"), (11, 10, "tessel"), (12, 11, "src"), (20, 11, "node_modules"), (21, 20, "src")] {
+        // 5 = volume root; 10 Projects → 11 tessel → 12 src; 20 node_modules → 21 src
+        for (frn, parent, name) in [(10, 5, "Projects"), (11, 10, "tessel"), (12, 11, "src"), (20, 11, "node_modules"), (21, 20, "src")] {
             let (off, len) = v.add_name(name);
             v.ents.push(Ent { frn, parent, off, len, flags: DIR });
         }
@@ -837,10 +838,10 @@ mod tests {
             println!("{q:>14}: {:>4} hits in {:>4} ms", h.len(), t.elapsed().as_millis());
         }
         let t = Instant::now();
-        let h = search(&idx, &Find { q: "report", kind: Kind::All, scope: Some("d:\\04_projects\\tessel\\src\\dir7") }, 300);
+        let h = search(&idx, &Find { q: "report", kind: Kind::All, scope: Some("d:\\projects\\tessel\\src\\dir7") }, 300);
         println!("scoped report: {} hits in {} ms", h.len(), t.elapsed().as_millis());
         let t = Instant::now();
-        let h = search(&idx, &Find { q: "report", kind: Kind::All, scope: Some("d:\\04_projects\\tessel\\src") }, 300);
+        let h = search(&idx, &Find { q: "report", kind: Kind::All, scope: Some("d:\\projects\\tessel\\src") }, 300);
         println!("scoped report: {} hits in {} ms", h.len(), t.elapsed().as_millis());
     }
 
@@ -850,29 +851,29 @@ mod tests {
         let all = |q, scope| search(&idx, &Find { q, kind: Kind::All, scope }, 10);
         let h = all("main", None);
         assert_eq!(h.len(), 1);
-        assert_eq!(h[0].path, "D:\\04_Projects\\tessel\\src\\main.rs");
+        assert_eq!(h[0].path, "D:\\Projects\\tessel\\src\\main.rs");
         assert!(!h[0].dir);
         assert!(search(&idx, &dirs("main"), 10).is_empty(), "the launcher sees folders only");
         let h = all("src", None);
         assert!(h[0].dir && h[0].path.ends_with("tessel\\src"), "folders first: {h:?}");
         assert!(h.iter().any(|x| x.path.ends_with("srcfile.js")));
-        assert_eq!(all("readme", Some("d:\\04_projects\\tessel")).len(), 1);
-        assert!(all("readme", Some("d:\\04_projects\\tessel\\src")).is_empty(), "outside the scope");
-        assert!(all("src", Some("d:\\04_projects\\tes")).is_empty(), "a scope is a folder, not a prefix");
+        assert_eq!(all("readme", Some("d:\\projects\\tessel")).len(), 1);
+        assert!(all("readme", Some("d:\\projects\\tessel\\src")).is_empty(), "outside the scope");
+        assert!(all("src", Some("d:\\projects\\tes")).is_empty(), "a scope is a folder, not a prefix");
         assert!(all("r", None).is_empty(), "one letter over the whole index: nothing");
-        assert_eq!(all("m", Some("d:\\04_projects\\tessel\\src")).len(), 1, "one letter inside a folder is fine");
+        assert_eq!(all("m", Some("d:\\projects\\tessel\\src")).len(), 1, "one letter inside a folder is fine");
     }
 
     #[test]
     fn paths_and_ranking() {
         let idx = idx(vol());
         let h = search(&idx, &dirs("src"), 10);
-        assert_eq!(h[0].path, "D:\\04_Projects\\tessel\\src");
+        assert_eq!(h[0].path, "D:\\Projects\\tessel\\src");
         assert_eq!(h.len(), 2);
         let h = search(&idx, &dirs("tessel src"), 10);
         assert!(h.iter().all(|x| x.path.contains("tessel")));
         let h = search(&idx, &dirs("ЕУЫЫУД"), 10); // "tessel" typed in the Cyrillic keyboard layout
-        assert_eq!(h[0].path, "D:\\04_Projects\\tessel");
+        assert_eq!(h[0].path, "D:\\Projects\\tessel");
     }
 
     #[test]
@@ -880,10 +881,10 @@ mod tests {
         let mut idx = Index { exclude: vec!["node_modules".into()], ..idx(vol()) };
         let h = search(&idx, &dirs("src"), 10);
         assert_eq!(h.len(), 1);
-        assert_eq!(h[0].path, "D:\\04_Projects\\tessel\\src");
-        idx.exclude = vec!["d:\\04_projects\\tessel".into()];
+        assert_eq!(h[0].path, "D:\\Projects\\tessel\\src");
+        idx.exclude = vec!["d:\\projects\\tessel".into()];
         assert!(search(&idx, &dirs("src"), 10).is_empty());
-        assert_eq!(search(&idx, &dirs("04_projects"), 10).len(), 1);
+        assert_eq!(search(&idx, &dirs("projects"), 10).len(), 1);
     }
 
     #[test]
@@ -899,8 +900,8 @@ mod tests {
         assert_eq!((c.serial, c.journal, c.next_usn, c.ents.len()), (42, 77, 123_456, 7));
         let w = Vol { drive: 'D', files: true, h: HANDLE::default(), journal: Some(c.journal), next_usn: c.next_usn, ents: c.ents, extra: HashMap::new(), names: c.names };
         let idx = idx(w);
-        assert_eq!(search(&idx, &dirs("джерело"), 10)[0].path, "D:\\04_Projects\\tessel\\джерело");
-        assert_eq!(search(&idx, &Find { q: "main.rs", kind: Kind::All, scope: None }, 10)[0].path, "D:\\04_Projects\\tessel\\джерело\\main.rs");
+        assert_eq!(search(&idx, &dirs("джерело"), 10)[0].path, "D:\\Projects\\tessel\\джерело");
+        assert_eq!(search(&idx, &Find { q: "main.rs", kind: Kind::All, scope: None }, 10)[0].path, "D:\\Projects\\tessel\\джерело\\main.rs");
         assert!(search(&idx, &dirs("src"), 10).is_empty());
         // a corrupted file is rejected
         let mut b = v.encode(42);
@@ -916,7 +917,7 @@ mod tests {
         v.upsert(40, 11, "docs", DIR);
         let idx = idx(v);
         assert!(search(&idx, &dirs("src"), 10).is_empty()); // node_modules deleted → its src is orphaned and not shown
-        assert_eq!(search(&idx, &dirs("source"), 10)[0].path, "D:\\04_Projects\\tessel\\source");
-        assert_eq!(search(&idx, &dirs("docs"), 10)[0].path, "D:\\04_Projects\\tessel\\docs");
+        assert_eq!(search(&idx, &dirs("source"), 10)[0].path, "D:\\Projects\\tessel\\source");
+        assert_eq!(search(&idx, &dirs("docs"), 10)[0].path, "D:\\Projects\\tessel\\docs");
     }
 }

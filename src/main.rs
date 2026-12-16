@@ -59,6 +59,7 @@ fn spawn_shell(elevated: bool) {
 }
 
 fn main() {
+    tessel::win::harden_process();
     log::init("tessel");
     std::panic::set_hook(Box::new(|p| {
         log::error(format!("PANIC: {p}"));

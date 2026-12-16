@@ -143,6 +143,10 @@ fn swap_layout(c: char) -> char {
 /// Evaluate an expression: + - * / % ^, parentheses, decimals (comma too). None — not an expression.
 pub fn calc(expr: &str) -> Option<f64> {
     let e = expr.trim().trim_start_matches('=').replace(',', ".").replace('×', "*").replace('÷', "/");
+    // the parser is recursive: a pasted "((((…" must not overflow the stack
+    if e.len() > 256 {
+        return None;
+    }
     if !e.chars().any(|c| "+-*/%^".contains(c)) || !e.chars().any(|c| c.is_ascii_digit()) {
         return None;
     }
@@ -250,6 +254,12 @@ pub fn fmt_num(v: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn calc_input_is_bounded() {
+        assert_eq!(calc("(1+2)*3"), Some(9.0));
+        assert_eq!(calc(&format!("{}1+1{}", "(".repeat(100_000), ")".repeat(100_000))), None);
+    }
 
     #[test]
     fn fuzzy_prefers_word_starts_and_prefix() {

@@ -77,7 +77,7 @@ impl Kind {
         })
     }
 
-    /// Module type by its name in the layout: "cpu", "clock#utc", "custom/miner", or `type = …` in the config.
+    /// Module type by its name in the layout: "cpu", "clock#utc", "custom/temp", or `type = …` in the config.
     pub fn of(name: &str, cfg: Option<&ModCfg>) -> Option<Kind> {
         if let Some(k) = cfg.and_then(|c| c.kind.as_deref()) {
             return Kind::parse(k);
@@ -748,7 +748,7 @@ pub enum Icon {
     Png(String),
 }
 
-/// "\uE774", "wifi", "U+E774", "0xE774", "icons\\miner.png" (relative to the config folder).
+/// "\uE774", "wifi", "U+E774", "0xE774", "icons\\temp.png" (relative to the config folder).
 pub fn icon(spec: &str) -> Option<Icon> {
     let s = spec.trim();
     if s.is_empty() || s.eq_ignore_ascii_case("none") {
@@ -1318,7 +1318,7 @@ mod tests {
     #[test]
     fn kinds() {
         assert_eq!(Kind::of("clock#utc", None), Some(Kind::Clock));
-        assert_eq!(Kind::of("custom/miner", None), Some(Kind::Custom));
+        assert_eq!(Kind::of("custom/temp", None), Some(Kind::Custom));
         assert_eq!(Kind::of("memory", None), Some(Kind::Mem));
         assert_eq!(Kind::of("nope", None), None);
         let c = ModCfg { kind: Some("text".into()), ..Default::default() };
@@ -1400,7 +1400,7 @@ mod tests {
         assert_eq!(icon("wifi"), Some(Icon::Glyph("\u{E701}".into())));
         assert_eq!(icon("U+E774"), Some(Icon::Glyph("\u{E774}".into())));
         assert_eq!(icon("★"), Some(Icon::Glyph("★".into())));
-        assert!(matches!(icon("icons\\miner.PNG"), Some(Icon::Png(p)) if p.ends_with("miner.PNG")));
+        assert!(matches!(icon("icons\\temp.PNG"), Some(Icon::Png(p)) if p.ends_with("temp.PNG")));
         assert_eq!(icon(""), None);
         assert_eq!(bytes(5 * 1024 * 1024 * 1024 / 2), "2.5G");
     }

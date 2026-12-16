@@ -205,7 +205,7 @@ Actions:
 | `terminal` | Windows Terminal in the item's folder (for a file — in its folder); where there is no folder — `open`. |
 | `reveal` | Show in Explorer (select the file / folder). |
 | `none` | Nothing. |
-| `exec:COMMAND` | Run a command with substitutions `{path}` (path / target), `{name}` (name), `{q}` (query), `{data}` (script row data). |
+| `exec:COMMAND` | Run a command with substitutions `{path}` (path / target), `{name}` (name), `{q}` (query), `{data}` (script row data). `"` and `%` are dropped from `{name}`, `{q}` and `{data}` (a window title is set by whatever program owns the window), so quote them: `"{name}"`. |
 
 Default actions (this is how the launcher has always worked):
 
@@ -486,7 +486,7 @@ From cmd: `dir /b | tessel-dmenu -p "file"`. To bind it to a key, use `[keys]`:
 name = "projects"
 title = "Projects"
 icon = "\uE8B7"
-dirs = ["D:\\04_Projects", "~\\source\\repos"]
+dirs = ["D:\\Projects", "~\\source\\repos"]
 depth = 1
 show = "dirs"
 exclude = [".*", "node_modules"]

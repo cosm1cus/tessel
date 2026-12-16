@@ -38,6 +38,7 @@ fn restore_now(expect_pid: Option<u32>) {
 }
 
 fn main() {
+    tessel::win::harden_process();
     log::init("tessel-guard");
     cloak::com_init_mta();
     let arg = std::env::args().nth(1).unwrap_or_default();

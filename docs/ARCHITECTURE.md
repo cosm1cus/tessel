@@ -2,7 +2,7 @@
 
 The working name is **Tessel** (from *tessellation*). It can be changed at any time.
 
-This document is based on two sources: the research report `reports/Дослідження тайлінгової оболонки Windows.md` and the experiment results in `probes/RESULTS.md`.
+This document is based on a study of existing Windows tiling managers and on experiments with the Win32 APIs ("test N" below refers to those experiments).
 
 ## Processes
 

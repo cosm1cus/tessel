@@ -209,10 +209,10 @@ A `custom/<name>` module runs a command and shows its output.
 
 ```toml
 [bar]
-right = ["custom/miner", "tray", "cpu", "mem", "clock"]
+right = ["custom/temp", "tray", "cpu", "mem", "clock"]
 
-[bar.module."custom/miner"]
-exec = "powershell -NoProfile -ExecutionPolicy Bypass -File scripts\\miner.ps1"
+[bar.module."custom/temp"]
+exec = "powershell -NoProfile -ExecutionPolicy Bypass -File scripts\\temp.ps1"
 return = "json"          # "text" (default) or "json"
 mode = "interval"        # "interval" (default) or "stream"
 interval = 10            # seconds between runs; 0 — once (and after clicks)
@@ -221,7 +221,7 @@ restart_max = 60         # stream: longest pause between restarts, seconds
 format = "{text}"
 states = { warning = 70, critical = 90 }   # from percentage
 meter = true
-on_click = "exec notepad.exe scripts\\miner.ps1"
+on_click = "exec notepad.exe scripts\\temp.ps1"
 ```
 
 | Key | Default | Description |
@@ -239,8 +239,8 @@ In `stream` mode every line is text only.
 **`json` output** — a single object (in `stream` mode, one object **per line**):
 
 ```json
-{"text": "61 MH/s", "tooltip": "2 GPUs, 140 W", "class": ["ok"], "percentage": 61,
- "icon": "flash", "color": "#7fe9ff", "alt": "mining"}
+{"text": "61°C", "tooltip": "CPU package, fan 1200 RPM", "class": ["ok"], "percentage": 61,
+ "icon": "flash", "color": "#7fe9ff", "alt": "normal"}
 ```
 
 | Field | Description |
@@ -344,7 +344,7 @@ The action string in `on_click`, `on_right_click`, `on_middle_click`, `on_scroll
 | `"tray-toggle"` | Show / hide overflow tray icons. |
 | `"popup"` | The module's own [popup](#popups) (clock, volume, net, cpu, mem, gpu, notifications). |
 | `"keys win+shift+s"` | Press a key combination: `win`, `ctrl`, `shift`, `alt`, letters, digits, `f1`–`f24`, `space`, `tab`, `enter`, `esc`, `backspace`, `delete`, arrows, `home`, `end`, `pageup`, `pagedown`, `print`, `mute`, `play`. |
-| `"exec <program> [arguments]"` | Launch a program, file, shortcut or URL (visible, without administrator rights). |
+| `"exec <program> [arguments]"` | Launch a program, file, shortcut or URL (visible, without administrator rights: an elevated core asks Explorer to start it, and while Explorer is not running nothing starts). |
 | `"shell <command>"` | Run a command in a hidden console (`cmd.exe`), output is ignored; killed after 10 min. Programs it starts (`start …`) keep running. |
 | any Tessel command | `"workspace next"`, `"workspace 3"`, `"scratchpad"`, `"focus left"`… — as in `[keys]`. |
 | `""` or `"none"` | Nothing (disables the default action). |
@@ -442,7 +442,7 @@ The `icon` field (and `icons`, `format_icons`, `icon` from a script) accepts:
   `next`, `no-network`, `pause`, `people`, `phone`, `pin`, `play`, `power`, `prev`, `print`,
   `refresh`, `save`, `search`, `settings`, `share`, `shield`, `speaker`, `star`, `sun`, `terminal`,
   `upload`, `user`, `video`, `volume`, `warning`, `web`, `wifi`;
-- a path to a PNG (ending in `.png`): absolute or relative to the config folder (`"icons\\miner.png"`).
+- a path to a PNG (ending in `.png`): absolute or relative to the config folder (`"icons\\temp.png"`).
   The PNG is scaled into an `icon_size` square.
 
 `"none"` or `""` — no icon. Glyphs are drawn with `icon_font` (default: the theme's `icons` token —

@@ -130,6 +130,15 @@ fn apply_view(m: &mut Model, c: &FilesCfg) {
 }
 
 /// The branch checked out in the repository `dir` is in ("main", or a short commit when detached).
+/// The start of a small text file (a `.git` file or HEAD in a folder anyone could have made: never
+/// read a huge one whole).
+fn read_small(p: &Path) -> Option<String> {
+    use std::io::Read;
+    let mut buf = Vec::with_capacity(512);
+    std::fs::File::open(p).ok()?.take(4096).read_to_end(&mut buf).ok()?;
+    Some(String::from_utf8_lossy(&buf).into_owned())
+}
+
 fn git_branch(dir: &Path) -> Option<String> {
     let mut d = Some(dir);
     while let Some(p) = d {
@@ -138,15 +147,21 @@ fn git_branch(dir: &Path) -> Option<String> {
             Some(dot.join("HEAD"))
         } else if dot.is_file() {
             // a worktree or submodule: "gitdir: <path>"
-            let t = std::fs::read_to_string(&dot).ok()?;
-            let g = PathBuf::from(t.trim().strip_prefix("gitdir:")?.trim());
+            let t = read_small(&dot)?;
+            let g = t.lines().next()?.trim().strip_prefix("gitdir:")?.trim().to_string();
+            // a network or device path here would make Windows connect to another machine (and send
+            // the user's credentials) just because a folder was opened
+            if g.starts_with("\\\\") || g.starts_with("//") {
+                return None;
+            }
+            let g = PathBuf::from(g);
             Some(if g.is_absolute() { g } else { p.join(g) }.join("HEAD"))
         } else {
             None
         };
         if let Some(h) = head {
-            let t = std::fs::read_to_string(h).ok()?;
-            let t = t.trim();
+            let t = read_small(&h)?;
+            let t = t.lines().next().unwrap_or("").trim();
             return Some(match t.strip_prefix("ref:") {
                 Some(r) => r.trim().trim_start_matches("refs/heads/").to_string(),
                 None => t.chars().take(7).collect(),
@@ -798,10 +813,15 @@ impl App {
     }
 
     fn exec(&self, cmd: String, dir: &Path) {
-        if !dir.as_os_str().is_empty() {
-            let _ = std::env::set_current_dir(real_dir(dir));
-        }
-        crate::launch::spawn(cmd, false);
+        // the folder is the program's working folder only: this process's current folder never
+        // changes (Windows would look for programs and DLLs there)
+        let dir = (!dir.as_os_str().is_empty()).then(|| real_dir(dir));
+        let job = crate::launch::spawn_in(cmd, dir);
+        std::thread::spawn(move || {
+            if let Ok(Err(e)) = job.join() {
+                post(Done::Status(e, true));
+            }
+        });
     }
 
     fn start_op(&mut self, op: Op, label: &str) {
@@ -841,13 +861,17 @@ impl App {
                 }
                 Effect::Terminal(dir) if sftp::is_remote(&dir) => match sftp::terminal_cmd(&dir) {
                     Some(cmd) => self.exec(cmd, &dir),
-                    None => self.m.set_status("not a server folder", true),
+                    None => self.m.set_status("no terminal here: the path has characters a command line cannot carry safely", true),
                 },
                 Effect::Terminal(dir) => {
                     let dir = real_dir(&dir);
                     let d = dir.display().to_string();
                     // a quoted root `D:\` would escape the closing quote
                     let d = if d.ends_with('\\') { format!("{d}.") } else { d };
+                    // Windows Terminal splits its command line at `;` even inside quotes: a folder
+                    // named "x; cmd /c calc" would start a second command. `\;` is a plain `;` to it.
+                    let wt = self.cfg.terminal.trim_start_matches('"').to_ascii_lowercase().starts_with("wt");
+                    let d = if wt { d.replace(';', "\\;") } else { d };
                     let cmd = self.cfg.terminal.replace("{dir}", &d);
                     self.exec(cmd, &dir);
                 }

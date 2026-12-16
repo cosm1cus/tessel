@@ -17,6 +17,7 @@ const CONNECT_WAIT: Duration = Duration::from_secs(1);
 const REPLY_WAIT: Duration = Duration::from_secs(5);
 
 fn main() -> ExitCode {
+    tessel::win::harden_process();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let opts = match ctl::parse_args(&args) {
         Ok(o) => o,

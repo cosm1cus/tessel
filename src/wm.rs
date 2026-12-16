@@ -1427,10 +1427,8 @@ impl Wm {
             hooks::emit(&self.cfg.hooks, HookEvent::Game(game));
             if game {
                 let i = win::info(fg);
-                log::info(format!(
-                    "game mode: hotkeys passed through ([{}] {} \"{}\", state {state})",
-                    i.exe, i.class, i.title
-                ));
+                // the program, not its title (a video or a document name)
+                log::info(format!("game mode: hotkeys passed through ([{}] {}, state {state})", i.exe, i.class));
             } else {
                 log::info("game mode off");
             }
@@ -1993,7 +1991,7 @@ impl Wm {
 
     /// For automated tests: TESSEL_STATE_DUMP=path; after every batch the state is written there.
     fn dump_state(&self) {
-        let Some(path) = std::env::var_os("TESSEL_STATE_DUMP") else { return };
+        let Some(path) = crate::config::test_var("TESSEL_STATE_DUMP") else { return };
         let mons: Vec<serde_json::Value> = self
             .mons
             .iter()

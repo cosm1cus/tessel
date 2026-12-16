@@ -3,6 +3,8 @@ name = "tessel"
 version = "0.1.0"
 edition = "2024"
 description = "A tiling window manager for Windows 11"
+license = "MIT"
+repository = "https://github.com/cosm1cus/tessel"
 
 [lib]
 path = "src/lib.rs"

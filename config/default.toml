@@ -115,12 +115,12 @@ tray_max = 8
 # path = "D:\\"
 # format = "{free}"
 
-# A custom module from a script (PowerShell that prints JSON); add it to left/center/right as "custom/miner".
-# [bar.module."custom/miner"]
-# exec = "powershell -NoProfile -ExecutionPolicy Bypass -File scripts\\miner.ps1"
+# A custom module from a script (PowerShell that prints JSON); add it to left/center/right as "custom/temp".
+# [bar.module."custom/temp"]
+# exec = "powershell -NoProfile -ExecutionPolicy Bypass -File scripts\\temp.ps1"
 # return = "json"
 # interval = 10
-# on_click = "exec notepad.exe scripts\\miner.ps1"
+# on_click = "exec notepad.exe scripts\\temp.ps1"
 
 # The look of the panel itself (the defaults are the current bar):
 # [style.bar]
@@ -342,7 +342,7 @@ status = ["free", "counts", "git", "selection"]  # on the right of the status li
 # "<C-e>" = "exec code {dir}"
 # Bookmarks: `'p` jumps, `mp` sets one at runtime (those are kept in files-state.toml).
 [files.bookmarks]
-# p = "D:\\04_Projects"
+# p = "D:\\Projects"
 # SFTP servers as folders, through Windows' ssh.exe and ~/.ssh/config (sign-in by key / ssh-agent).
 # The hosts of ~/.ssh/config are listed in This PC; or :cd sftp://host/path.
 [files.sftp]

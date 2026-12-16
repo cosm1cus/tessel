@@ -933,7 +933,14 @@ impl Launcher {
             },
             Action::Exec(t) => {
                 let data = if let Kind::Script { data, .. } = &it.kind { data.clone() } else { String::new() };
-                let cmd = t.replace("{path}", &Self::path_of(&it)).replace("{name}", &it.title).replace("{q}", self.query.trim()).replace("{data}", &data);
+                // Titles (any program or web page sets its window title), script data and the query
+                // must not end a quoted argument: `"` and `%` (expanded by cmd) are dropped from them.
+                let clean = |s: &str| s.replace(['"', '%'], "");
+                let cmd = t
+                    .replace("{path}", &Self::path_of(&it))
+                    .replace("{name}", &clean(&it.title))
+                    .replace("{q}", &clean(self.query.trim()))
+                    .replace("{data}", &clean(&data));
                 self.hide();
                 super::run_target(&cmd, false);
             }
@@ -1496,8 +1503,10 @@ pub(crate) fn get_clipboard() -> Option<String> {
             if p.is_null() {
                 return None;
             }
+            // another program owns this memory: never read past its end, even without a final 0
+            let max = GlobalSize(HGLOBAL(h.0)) / 2;
             let mut n = 0;
-            while *p.add(n) != 0 {
+            while n < max && *p.add(n) != 0 {
                 n += 1;
             }
             let s = String::from_utf16_lossy(std::slice::from_raw_parts(p, n));

@@ -136,6 +136,11 @@ shows the Windows 11 snap layouts.
 Placeholders in `exec`: `{path}` the hovered entry, `{dir}` the current folder, `{name}` its name,
 `{paths}` all selected entries (each in quotes).
 
+Commands (`exec`, `terminal`, `editor`) start with the current folder as their working folder, but a bare
+program name (`code`, `wt.exe`) is looked up in `PATH` only: a `wt.exe` lying in the folder you are
+browsing (a downloaded archive, a cloned repository) is never started instead. A program that is only in
+that folder is refused; give its full path.
+
 ## `[files]`: settings
 
 ```toml
@@ -156,7 +161,7 @@ sidebar_min_window = 900       # it hides in windows narrower than this (logical
 status = ["free", "counts", "git", "selection"]  # right side of the status line, most important last
 
 [files.bookmarks]              # 'p jumps to the folder
-p = "D:\\04_Projects"
+p = "D:\\Projects"
 w = "%USERPROFILE%\\work"
 ```
 

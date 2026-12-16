@@ -329,8 +329,8 @@ mod tests {
 
     #[test]
     fn parse_text_and_json() {
-        let o = parse("42%\r\nCPU in the miner\r\nwarning hot\r\n", false).unwrap();
-        assert_eq!((o.text.as_str(), o.tooltip.as_str()), ("42%", "CPU in the miner"));
+        let o = parse("42%\r\nCPU package temperature\r\nwarning hot\r\n", false).unwrap();
+        assert_eq!((o.text.as_str(), o.tooltip.as_str()), ("42%", "CPU package temperature"));
         assert_eq!(o.classes, vec!["warning", "hot"]);
         let o = parse(r##"{"text": "61 MH/s", "tooltip": "2 GPU", "class": ["ok"], "percentage": 61, "icon": "flash", "color": "#ff0"}"##, true).unwrap();
         assert_eq!(o.text, "61 MH/s");

@@ -871,9 +871,20 @@ fn parse_submaps(v: &toml::Value, m: &str, warnings: &mut Vec<String>) -> HashMa
     out
 }
 
+/// A test-only environment variable. An elevated process ignores them: any program of the user can
+/// set variables (HKCU\Environment), and these name files an admin process would read or write.
+pub fn test_var(name: &str) -> Option<std::ffi::OsString> {
+    let v = std::env::var_os(name)?;
+    if crate::win::self_elevated() {
+        crate::log::warn(format!("{name} is ignored: Tessel runs as administrator"));
+        return None;
+    }
+    Some(v)
+}
+
 pub fn config_path() -> PathBuf {
     // for automated tests: TESSEL_CONFIG=path to another config
-    if let Some(p) = std::env::var_os("TESSEL_CONFIG") {
+    if let Some(p) = test_var("TESSEL_CONFIG") {
         return PathBuf::from(p);
     }
     let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
@@ -925,9 +936,15 @@ fn expand_includes(
         return table;
     };
     let mut merged = toml::Table::new();
+    let base = std::fs::canonicalize(dir).ok();
     for name in names {
         let p = dir.join(name.trim());
         let key = std::fs::canonicalize(&p).unwrap_or_else(|_| p.clone());
+        // An elevated core reads files the user may not; a TOML error would quote them into the log.
+        if crate::win::self_elevated() && !base.as_ref().is_some_and(|b| key.starts_with(b)) {
+            warnings.push(format!("include \"{name}\": only files in the config folder can be included, skipped"));
+            continue;
+        }
         if stack.contains(&key) {
             warnings.push(format!("include \"{name}\": cycle ({} is already included above), skipped", p.display()));
             continue;

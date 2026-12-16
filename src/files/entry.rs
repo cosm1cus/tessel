@@ -160,13 +160,30 @@ pub fn parent(p: &Path) -> Option<PathBuf> {
     }
 }
 
+/// Whether `name` is one plain path component: not empty, not "." or "..", no slashes, no drive
+/// or UNC prefix (names from a server or an archive are not to be trusted).
+pub fn plain_name(name: &str) -> bool {
+    !name.contains(['/', '\\', '\0']) && matches!(Path::new(name).components().collect::<Vec<_>>()[..], [std::path::Component::Normal(_)])
+}
+
 /// Path of an entry inside `dir` ("This PC" entries are drive roots).
 pub fn child(dir: &Path, name: &str) -> PathBuf {
     if dir.as_os_str().is_empty() {
         // an SSH host of This PC opens in its home folder
         return super::sftp::host_entry(name).unwrap_or_else(|| PathBuf::from(name));
     }
-    dir.join(name)
+    // search results are named by their full path (our own walk, not a server's names)
+    if super::find::is_find(dir) {
+        return PathBuf::from(name);
+    }
+    if plain_name(name) {
+        dir.join(name)
+    } else {
+        // never let a name leave its folder (`dir.join("C:\\x")` is "C:\\x")
+        let safe: String = name.chars().map(|c| if matches!(c, '/' | '\\' | ':' | '\0') { '_' } else { c }).collect();
+        let safe = if safe.trim_matches('.').is_empty() { "_".to_string() } else { safe };
+        dir.join(safe)
+    }
 }
 
 /// Name of a path as shown in its parent folder: "C:\" for a drive root, "This PC" for the empty path.
@@ -407,6 +424,18 @@ pub fn valid_name(name: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_stay_in_their_folder() {
+        let d = Path::new(r"sftp:host\home");
+        assert!(plain_name("notes.txt") && plain_name("ab:c") && plain_name(".bashrc"));
+        assert!(!plain_name("a:b"), "a drive-relative path");
+        for bad in ["", ".", "..", r"C:\x", "C:", r"\\evil\s\x.lnk", "a/b", r"a\b", "x\0y"] {
+            assert!(!plain_name(bad), "{bad:?}");
+            assert!(child(d, bad).starts_with(d) && child(d, bad) != d, "{bad:?}");
+        }
+        assert_eq!(child(d, r"C:\Users"), d.join("C__Users"));
+    }
 
     #[test]
     fn short_dates() {

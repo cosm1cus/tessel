@@ -84,7 +84,7 @@ pub fn refresh(done: impl FnOnce() + Send + 'static) {
     std::thread::spawn(move || {
         let t = std::time::Instant::now();
         let ok = std::process::Command::new("powershell.exe")
-            .args(["-NoProfile", "-NonInteractive", "-Command", &format!("Export-StartLayout -Path '{}'", json.display())])
+            .args(["-NoProfile", "-NonInteractive", "-Command", &format!("Export-StartLayout -Path '{}'", json.display().to_string().replace('\'', "''"))])
             .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
             .status()
             .map(|s| s.success())
