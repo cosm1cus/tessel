@@ -1747,6 +1747,7 @@ pub fn run() -> i32 {
     m.show_hidden = fcfg.show_hidden;
     m.sort = Sort { by: fcfg.sort, reverse: fcfg.sort_reverse };
     m.preview = fcfg.preview;
+    m.confirm_trash = fcfg.confirm_trash;
     m.marks = load_marks(&fcfg, &m);
     if let Launch::Find(q) = &launch {
         if q.is_empty() {

@@ -3028,9 +3028,9 @@ fn files_test(root: &Path, exe: &Path) {
     std::thread::sleep(Duration::from_millis(600));
     shot(&mut t, "archive.png", "Inside archive.zip: a Cyrillic file name, its text in the preview");
     let size = std::fs::metadata(tree.join("archive.zip")).map(|m| m.len()).unwrap_or(0);
-    vim("d");
+    vim("dd");
     std::thread::sleep(Duration::from_millis(600));
-    t.check(std::fs::metadata(tree.join("archive.zip")).map(|m| m.len()).unwrap_or(0) == size, "d inside an archive changes nothing (read-only)");
+    t.check(std::fs::metadata(tree.join("archive.zip")).map(|m| m.len()).unwrap_or(0) == size, "dd inside an archive changes nothing (read-only)");
     vim("y");
     vim("h");
     std::thread::sleep(Duration::from_millis(400));
@@ -3145,7 +3145,16 @@ fn files_test(root: &Path, exe: &Path) {
     t.section("Recycle Bin and undo");
     files_go("report");
     vim("d");
-    t.check(poll(5000, || !tree.join("report.pdf").exists()), "d moves the file to the Recycle Bin");
+    std::thread::sleep(Duration::from_millis(500));
+    t.check(tree.join("report.pdf").is_file(), "a single d does nothing");
+    vim("dd");
+    std::thread::sleep(Duration::from_millis(500));
+    t.check(tree.join("report.pdf").is_file(), "dd only asks first");
+    vim("n");
+    std::thread::sleep(Duration::from_millis(400));
+    t.check(tree.join("report.pdf").is_file(), "n keeps the file");
+    vim("ddy");
+    t.check(poll(5000, || !tree.join("report.pdf").exists()), "dd, y moves the file to the Recycle Bin");
     vim("u");
     t.check(poll(5000, || tree.join("report.pdf").is_file()), "u restores it from the Recycle Bin");
 

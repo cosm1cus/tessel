@@ -53,6 +53,8 @@ pub struct FilesCfg {
     pub titlebar: String,
     /// Editor for bulk rename; {file} is the list of names.
     pub editor: String,
+    /// Ask "y / n" before moving to the Recycle Bin (`dd`, Delete). Permanent delete always asks.
+    pub confirm_trash: bool,
 }
 
 impl Default for FilesCfg {
@@ -68,6 +70,7 @@ impl Default for FilesCfg {
             bookmarks: BTreeMap::new(),
             titlebar: "custom".into(),
             editor: "notepad.exe \"{file}\"".into(),
+            confirm_trash: true,
         }
     }
 }

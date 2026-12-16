@@ -67,7 +67,7 @@ so they work the same with the Ukrainian layout switched on.
 | `p` / Ctrl+V | paste here; name collisions get " - Copy" names |
 | `P` | paste, overwriting files with the same names (cannot be undone) |
 | `X` `Y` | forget what was copied / cut |
-| `d` / Delete | move to the Recycle Bin |
+| `dd` / Delete | move to the Recycle Bin (asks `y / n`; `u` brings it back) |
 | `D` / Shift+Delete | delete permanently (asks `y / n`) |
 | `a` | create: `name.txt` is a file, `name\` a folder, `a\b\c.txt` creates the folders too |
 | `r` / F2 | rename (the name without the extension is selected); with a selection: bulk rename |
@@ -145,6 +145,7 @@ preview = true                 # the third column
 terminal = 'wt.exe -d "{dir}"' # for `!` and :term
 titlebar = "custom"            # "custom": the header is the title bar; "system": the standard one above it
 editor = 'notepad.exe "{file}"' # bulk rename; {file} is the list of names (e.g. 'code.exe --wait "{file}"')
+confirm_trash = true           # ask y / n before the Recycle Bin (dd, Delete); permanent delete always asks
 
 [files.bookmarks]              # 'p jumps to the folder
 p = "D:\\04_Projects"
@@ -166,7 +167,7 @@ A sequence is a string of keys: `"gw"`, `"<C-e>"` (Ctrl+E), `"<A-x>"` (Alt+X), `
 "gw" = "cd D:\\work"
 "<C-e>" = "exec code {dir}"          # VS Code in the current folder
 "zz" = "exec 7zG.exe a -tzip archive.zip {paths}"
-"d" = "nothing"                      # no Recycle Bin on d
+"dd" = "nothing"                     # no Recycle Bin on dd
 "<Del>" = "trash"
 ```
 

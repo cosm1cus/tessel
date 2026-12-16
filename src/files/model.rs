@@ -88,6 +88,9 @@ pub struct Input {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Confirm {
+    /// Move to the Recycle Bin: y / Enter.
+    Trash(Vec<PathBuf>),
+    /// Delete permanently: y / Enter.
     Delete(Vec<PathBuf>),
     /// Names are being edited in an editor: Enter applies, Esc cancels.
     BulkRename(Vec<PathBuf>),
@@ -147,6 +150,8 @@ pub struct Model {
     pub sort: Sort,
     pub show_hidden: bool,
     pub preview: bool,
+    /// Ask before moving to the Recycle Bin (`[files] confirm_trash`). Permanent delete always asks.
+    pub confirm_trash: bool,
     pub mode: Mode,
     /// Keys typed so far of a longer sequence ("g" of "gg").
     pub seq: Vec<String>,
@@ -226,6 +231,7 @@ impl Model {
             sort: Sort::default(),
             show_hidden: false,
             preview: true,
+            confirm_trash: true,
             mode: Mode::Normal,
             seq: vec![],
             awaiting: None,
@@ -673,6 +679,10 @@ impl Model {
                 self.mode = Mode::Normal;
                 if matches!(p.key, Key::Char('y') | Key::Char('Y') | Key::Enter) {
                     match c {
+                        Confirm::Trash(paths) => {
+                            self.effects.push(Effect::Trash(paths));
+                            self.clear_selection();
+                        }
                         Confirm::Delete(paths) => {
                             self.effects.push(Effect::Delete(paths));
                             self.clear_selection();
@@ -843,11 +853,13 @@ impl Model {
                 if paths.is_empty() {
                     return self.set_status("nothing to delete", true);
                 }
-                if a == Action::Trash {
+                if a == Action::Delete {
+                    self.mode = Mode::Confirm(Confirm::Delete(paths));
+                } else if self.confirm_trash {
+                    self.mode = Mode::Confirm(Confirm::Trash(paths));
+                } else {
                     self.effects.push(Effect::Trash(paths));
                     self.clear_selection();
-                } else {
-                    self.mode = Mode::Confirm(Confirm::Delete(paths));
                 }
             }
             Action::Create => {
@@ -1429,11 +1441,28 @@ impl Model {
         }
     }
 
+    /// "the folder" / "the file", from the listing it was picked in: a folder takes everything inside with it.
+    fn kind_of(&self, p: &Path) -> &'static str {
+        let dir = entry::parent(p)
+            .and_then(|d| self.cache.get(&d))
+            .and_then(|l| l.entries.iter().find(|e| e.name.eq_ignore_ascii_case(&entry::name_of(p))))
+            .map(|e| e.dir);
+        match dir {
+            Some(true) => "the folder",
+            Some(false) => "the file",
+            None => "",
+        }
+    }
+
     /// Question for the confirmation mode.
     pub fn confirm_text(&self) -> Option<String> {
         match &self.mode {
+            Mode::Confirm(Confirm::Trash(p)) => Some(match p.as_slice() {
+                [one] => format!("Move {} \"{}\" to the Recycle Bin? y / n", self.kind_of(one), entry::name_of(one)),
+                v => format!("Move {} to the Recycle Bin? y / n", plural(v.len(), "item", "items")),
+            }),
             Mode::Confirm(Confirm::Delete(p)) => Some(match p.as_slice() {
-                [one] => format!("Delete \"{}\" permanently? y / n", entry::name_of(one)),
+                [one] => format!("Delete {} \"{}\" permanently? y / n", self.kind_of(one), entry::name_of(one)),
                 v => format!("Delete {} permanently? y / n", plural(v.len(), "item", "items")),
             }),
             Mode::Confirm(Confirm::BulkRename(p)) => Some(match &self.status {
@@ -1743,7 +1772,21 @@ mod tests {
         assert!(m.take_effects().is_empty());
         keys(&mut m, "Dy");
         assert_eq!(m.take_effects(), vec![Effect::Delete(vec![p("C:\\w\\a.md")])]);
+        // a single d does nothing; dd asks first, n / Esc keep the file
         keys(&mut m, "d");
+        assert!(m.take_effects().is_empty());
+        assert_eq!(m.mode_label(), "NORMAL");
+        keys(&mut m, "d");
+        assert_eq!(m.mode_label(), "CONFIRM");
+        assert!(m.confirm_text().is_some_and(|t| t.contains("Recycle Bin")));
+        assert!(m.take_effects().is_empty());
+        keys(&mut m, "n");
+        assert!(m.take_effects().is_empty());
+        keys(&mut m, "ddy");
+        assert_eq!(m.take_effects(), vec![Effect::Trash(vec![p("C:\\w\\a.md")])]);
+        // Del asks too; without confirm_trash it goes straight to the Recycle Bin
+        m.confirm_trash = false;
+        keys(&mut m, "dd");
         assert_eq!(m.take_effects(), vec![Effect::Trash(vec![p("C:\\w\\a.md")])]);
         keys(&mut m, "u");
         assert_eq!(m.take_effects(), vec![Effect::Undo]);

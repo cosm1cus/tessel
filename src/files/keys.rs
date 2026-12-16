@@ -370,7 +370,8 @@ pub const DEFAULT_KEYS: &[(&str, &str)] = &[
     ("P", "paste-force"),
     ("Y", "unyank"),
     ("X", "unyank"),
-    ("d", "trash"),
+    // two keys, as vim's dd: a single stray d must not throw files away (and it asks anyway)
+    ("dd", "trash"),
     ("<Del>", "trash"),
     ("D", "delete"),
     ("<S-Del>", "delete"),
@@ -567,13 +568,15 @@ mod tests {
     fn keymap_overrides() {
         let mut o = HashMap::new();
         o.insert("<C-e>".to_string(), "down".to_string());
-        o.insert("d".to_string(), "nothing".to_string());
+        o.insert("dd".to_string(), "nothing".to_string());
         o.insert("gw".to_string(), "cd D:\\work".to_string());
         o.insert("zz".to_string(), "bogus".to_string());
         let (k, w) = Keymap::build(&o);
         assert_eq!(w.len(), 1);
         assert!(matches!(k.lookup(&["<C-e>".into()]), Lookup::Action(Action::Down)));
+        // dd unbound: d is no longer the start of anything
         assert!(matches!(k.lookup(&["d".into()]), Lookup::None));
+        assert!(matches!(Keymap::build(&HashMap::new()).0.lookup(&["d".into()]), Lookup::Prefix));
         assert!(matches!(k.lookup(&["g".into()]), Lookup::Prefix));
         assert!(matches!(k.lookup(&["g".into(), "w".into()]), Lookup::Action(Action::Cd(p)) if p == "D:\\work"));
         assert!(k.help().iter().any(|(keys, d)| keys.contains("gg") && d == "first entry"));
