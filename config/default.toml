@@ -338,6 +338,14 @@ confirm_trash = true           # ask y / n before the Recycle Bin (dd, Delete); 
 # Bookmarks: `'p` jumps, `mp` sets one at runtime (those are kept in files-state.toml).
 [files.bookmarks]
 # p = "D:\\04_Projects"
+# SFTP servers as folders, through Windows' ssh.exe and ~/.ssh/config (sign-in by key / ssh-agent).
+# The hosts of ~/.ssh/config are listed in This PC; or :cd sftp://host/path.
+[files.sftp]
+ssh = "ssh.exe"
+args = []                      # extra ssh arguments, e.g. ["-o", "ConnectTimeout=5"]
+hosts = []                     # more hosts for This PC: ["me@example.com"]
+ssh_config_hosts = true
+terminal = 'wt.exe ssh -t {host} "cd {path} && exec $SHELL -l"'   # ! and :term in a server folder
 
 # Keys: "$mod" is the modifier from [general] mod (the LEFT Alt by default); write "win+…",
 # "ctrl+alt+…" directly where you want a fixed one ("ctrl+space"). This list is the whole set:

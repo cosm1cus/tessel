@@ -9,6 +9,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 use super::archive;
 use super::find;
+use super::sftp;
 use super::entry::{self, Entry, Sort, SortBy};
 use super::keys::{Action, Key, Keymap, Lookup, Press, token};
 use crate::shell::textedit::{Edit, Outcome};
@@ -288,7 +289,7 @@ impl Model {
 
     /// An archive file that can be opened as a folder from here (archives inside archives cannot).
     pub fn is_archive_here(&self, e: &Entry) -> bool {
-        !e.dir && archive::is_archive_name(&e.name) && !self.in_archive(self.cwd())
+        !e.dir && archive::is_archive_name(&e.name) && !self.in_archive(self.cwd()) && !sftp::is_remote(self.cwd())
     }
 
     /// The folder that holds the archive `p` is in.
@@ -550,6 +551,9 @@ impl Model {
 
     /// `~`, `%VAR%`, relative paths and `..` → an absolute path.
     pub fn expand_path(&self, s: &str) -> PathBuf {
+        if let Some(p) = sftp::parse(s) {
+            return p;
+        }
         let s = s.trim().trim_matches('"');
         let s = match (s.strip_prefix('~'), self.places.get("home")) {
             (Some(r), Some(h)) if r.is_empty() || r.starts_with(['\\', '/']) => format!("{}{r}", h.display()),
@@ -752,6 +756,9 @@ impl Model {
         {
             return self.set_status("search results: open, copy, cut, rename and delete work here; gf goes to the folder", true);
         }
+        if sftp::is_remote(self.cwd()) && matches!(a, Action::BulkRename | Action::Compress | Action::Extract | Action::FindHere) {
+            return self.set_status("on a server: bulk rename, packing, unpacking and file search are not available", true);
+        }
         if self.in_archive(self.cwd())
             && matches!(
                 a,
@@ -849,11 +856,16 @@ impl Model {
                 }
             }
             Action::Trash | Action::Delete => {
-                let paths: Vec<PathBuf> = self.targets().into_iter().filter(|p| entry::parent(p).is_some_and(|x| !x.as_os_str().is_empty())).collect();
+                let paths: Vec<PathBuf> = self
+                    .targets()
+                    .into_iter()
+                    .filter(|p| entry::parent(p).is_some_and(|x| !x.as_os_str().is_empty()) && !sftp::is_home(p))
+                    .collect();
                 if paths.is_empty() {
                     return self.set_status("nothing to delete", true);
                 }
-                if a == Action::Delete {
+                // a server has no Recycle Bin: dd there deletes for good, so it always asks as D does
+                if a == Action::Delete || paths.iter().any(|p| sftp::is_remote(p)) {
                     self.mode = Mode::Confirm(Confirm::Delete(paths));
                 } else if self.confirm_trash {
                     self.mode = Mode::Confirm(Confirm::Trash(paths));
@@ -1461,10 +1473,14 @@ impl Model {
                 [one] => format!("Move {} \"{}\" to the Recycle Bin? y / n", self.kind_of(one), entry::name_of(one)),
                 v => format!("Move {} to the Recycle Bin? y / n", plural(v.len(), "item", "items")),
             }),
-            Mode::Confirm(Confirm::Delete(p)) => Some(match p.as_slice() {
-                [one] => format!("Delete {} \"{}\" permanently? y / n", self.kind_of(one), entry::name_of(one)),
-                v => format!("Delete {} permanently? y / n", plural(v.len(), "item", "items")),
-            }),
+            Mode::Confirm(Confirm::Delete(p)) => {
+                let what = match p.as_slice() {
+                    [one] => format!("{} \"{}\"", self.kind_of(one), entry::name_of(one)),
+                    v => plural(v.len(), "item", "items"),
+                };
+                let server = if p.iter().any(|x| sftp::is_remote(x)) { " (a server has no Recycle Bin)" } else { "" };
+                Some(format!("Delete {what} permanently{server}? y / n"))
+            }
             Mode::Confirm(Confirm::BulkRename(p)) => Some(match &self.status {
                 Some(st) if st.error => format!("{} · fix the file and press Enter again, Esc cancels", st.text),
                 _ => format!("edit the {} in the editor and save it, then Enter here renames · Esc cancels", plural(p.len(), "name", "names")),
@@ -1503,6 +1519,32 @@ mod tests {
         m.listed(p("C:\\"), Ok(vec![Entry::folder("w"), Entry::folder("Windows")]));
         m.take_effects();
         m
+    }
+
+    #[test]
+    fn server_folders() {
+        let (k, _) = Keymap::build(&HashMap::new());
+        let home = sftp::home("rpi");
+        let mut m = Model::new(home.clone(), None, k);
+        m.listed(home.clone(), Ok(vec![Entry::folder("docs"), Entry::file("notes.txt", 5)]));
+        m.take_effects();
+        // dd there deletes for good: it asks as D does, even without confirm_trash
+        m.confirm_trash = false;
+        keys(&mut m, "jdd");
+        assert_eq!(m.mode_label(), "CONFIRM");
+        assert!(m.confirm_text().is_some_and(|t| t.contains("permanently") && t.contains("no Recycle Bin")), "{:?}", m.confirm_text());
+        keys(&mut m, "y");
+        assert!(m.take_effects().contains(&Effect::Delete(vec![home.join("notes.txt")])));
+        // things a server cannot do are refused with a message
+        m.act(Action::BulkRename);
+        assert!(m.status.as_ref().is_some_and(|s| s.error && s.text.contains("server")));
+        // a typed server path
+        assert_eq!(m.expand_path("sftp://rpi/var/log"), PathBuf::from(r"sftp:rpi\var\log"));
+        // an archive on a server opens as a file (a local copy), not as a folder
+        assert!(!m.is_archive_here(&Entry::file("backup.zip", 10)));
+        let root = sftp::root("rpi");
+        m.listed(root.clone(), Ok(vec![Entry::folder("etc")]));
+        assert!(entry::parent(&root).is_some_and(|p| p.as_os_str().is_empty()), "the root's parent is This PC");
     }
 
     fn keys(m: &mut Model, s: &str) {

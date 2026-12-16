@@ -21,6 +21,7 @@ pub mod find;
 pub mod keys;
 pub mod model;
 pub mod ops;
+pub mod sftp;
 pub mod style;
 pub mod worker;
 
@@ -55,6 +56,8 @@ pub struct FilesCfg {
     pub editor: String,
     /// Ask "y / n" before moving to the Recycle Bin (`dd`, Delete). Permanent delete always asks.
     pub confirm_trash: bool,
+    /// SFTP servers as folders (`[files.sftp]`).
+    pub sftp: sftp::SftpCfg,
 }
 
 impl Default for FilesCfg {
@@ -71,6 +74,7 @@ impl Default for FilesCfg {
             titlebar: "custom".into(),
             editor: "notepad.exe \"{file}\"".into(),
             confirm_trash: true,
+            sftp: sftp::SftpCfg::default(),
         }
     }
 }

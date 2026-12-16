@@ -15,6 +15,8 @@ the Tessel core too.
 - deleting goes to the Recycle Bin; `u` / Ctrl+Z undoes the last operation (also restores from the Recycle Bin);
 - **archives are folders**: zip, 7z, rar, tar(.gz/.xz/.zst), iso, cab… open with `l`, previews work inside,
   `y` + `p` copies out, `E` unpacks, `Z` packs;
+- **SFTP servers are folders**: the hosts of your `~/.ssh/config` are in This PC; browse, preview, copy both
+  ways, rename, delete, and edit files in place (saving sends them back);
 - picture previews (the shell's thumbnails: photos, videos, PDFs);
 - bulk rename in your text editor;
 - **file search on all drives** in milliseconds (the core's NTFS index), or in the current folder;
@@ -38,9 +40,10 @@ Explorer for folders (see [Default file manager](#default-file-manager)).
 7. [Opening folders from the launcher](#opening-folders-from-the-launcher)
 8. [File search](#file-search)
 9. [Archives](#archives)
-10. [Bulk rename](#bulk-rename)
-11. [Default file manager](#default-file-manager)
-12. [How it works](#how-it-works)
+10. [SFTP servers](#sftp-servers)
+11. [Bulk rename](#bulk-rename)
+12. [Default file manager](#default-file-manager)
+13. [How it works](#how-it-works)
 
 ## Keys
 
@@ -276,6 +279,48 @@ moving, search, filter, sorting, previews of text files, copying names and paths
 The work is done by **7-Zip** (`7z.exe` in Program Files) when it is installed: every format, any file
 names. Without it Windows' own `tar.exe` is used: the same formats, but names outside the system code
 page (Cyrillic on an English system, for example) fail. Encrypted archives are not supported yet.
+
+## SFTP servers
+
+A server is a folder. The hosts of `~/.ssh/config` are listed in This PC after the drives; `l` on one
+opens its home folder. Or type a path: `:cd sftp:rpi` (home), `:cd sftp://rpi/var/log`, or start
+`tessel-files sftp://rpi/etc`. The path bar shows `rpi:~/docs` / `rpi:/etc`.
+
+The connection is Windows' own OpenSSH client (`ssh.exe`, built into Windows 10/11), so everything in
+`~/.ssh/config` works as in a terminal: host aliases, users, ports, keys, ssh-agent, ProxyJump. The host key
+is checked against `known_hosts` as usual. **Sign-in is by key only** (a key file or ssh-agent): ssh runs
+in batch mode, there is no password prompt. A key with a passphrase works through ssh-agent
+(`ssh-add`). A host Tessel has never seen asks nothing: connect once with `ssh <host>` in a terminal to
+check and accept its key.
+
+What works on a server:
+
+| | |
+|---|---|
+| `l` / Enter on a file | opens a local copy (in `%TEMP%\tessel-files\sftp`); **saving it sends it back** to the server (the status line says so) |
+| previews | the beginning of text files, folder contents |
+| `y` + `p` | server → PC downloads, PC → server uploads (files copied in Explorer paste too), server → server copies |
+| `x` + `p` | moves; on the same server it is a rename, instant |
+| `r`, `a` | rename, new file or folder (`a` + `x/y.txt` makes the folders on the way) |
+| `dd`, `D` | **delete permanently**, always with a `y / n` question: a server has no Recycle Bin |
+| `!`, `:term` | a terminal with `ssh` in this folder (`[files.sftp] terminal`) |
+
+Not on a server: bulk rename, packing / unpacking, file search, Properties, dragging out, undo (`u` says
+that the last change was on a server). Server folders are not watched for changes: after changes made
+elsewhere, F5 reads them again.
+
+```toml
+[files.sftp]
+ssh = "ssh.exe"                  # the OpenSSH client
+args = []                        # extra ssh arguments, e.g. ["-o", "ConnectTimeout=5"] (they win over Tessel's)
+hosts = []                       # more hosts for This PC: ["me@example.com"]
+ssh_config_hosts = true          # list the Host entries of ~/.ssh/config in This PC
+terminal = 'wt.exe ssh -t {host} "cd {path} && exec $SHELL -l"'   # ! and :term; {path} is quoted for the shell
+```
+
+Errors are in plain words in the status line: an unknown host key, a refused key, an unknown host, a
+timeout. Two connections per host at most: one for browsing, one for copying, so a long copy does not
+freeze the window. A broken connection is opened again on the next action.
 
 ## Bulk rename
 

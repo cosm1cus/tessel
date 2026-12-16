@@ -146,6 +146,12 @@ pub fn parent(p: &Path) -> Option<PathBuf> {
     if let Some((_, scope)) = super::find::get(p) {
         return Some(scope.unwrap_or_default());
     }
+    // the home folder on a server: its real parent once the server told where home is
+    if super::sftp::is_home(p)
+        && let Some(abs) = super::sftp::absolute(p)
+    {
+        return parent(&abs);
+    }
     match p.parent() {
         Some(par) if !par.as_os_str().is_empty() => Some(par.to_path_buf()),
         _ => Some(PathBuf::new()),
@@ -154,7 +160,11 @@ pub fn parent(p: &Path) -> Option<PathBuf> {
 
 /// Path of an entry inside `dir` ("This PC" entries are drive roots).
 pub fn child(dir: &Path, name: &str) -> PathBuf {
-    if dir.as_os_str().is_empty() { PathBuf::from(name) } else { dir.join(name) }
+    if dir.as_os_str().is_empty() {
+        // an SSH host of This PC opens in its home folder
+        return super::sftp::host_entry(name).unwrap_or_else(|| PathBuf::from(name));
+    }
+    dir.join(name)
 }
 
 /// Name of a path as shown in its parent folder: "C:\" for a drive root, "This PC" for the empty path.
@@ -164,6 +174,11 @@ pub fn name_of(p: &Path) -> String {
     }
     if let Some(l) = super::find::label(p) {
         return l;
+    }
+    if super::sftp::is_home(p)
+        && let Some(abs) = super::sftp::absolute(p)
+    {
+        return name_of(&abs);
     }
     match p.file_name() {
         Some(n) => n.to_string_lossy().into_owned(),
@@ -180,7 +195,8 @@ pub fn stamp(p: &Path) -> u64 {
     if p.as_os_str().is_empty() {
         return unsafe { windows::Win32::Storage::FileSystem::GetLogicalDrives() } as u64;
     }
-    if super::find::is_find(p) {
+    // search results and servers are read again only on request (no polling over the network)
+    if super::find::is_find(p) || super::sftp::is_remote(p) {
         return 0;
     }
     match std::fs::metadata(p) {
@@ -194,10 +210,15 @@ pub fn stamp(p: &Path) -> u64 {
 pub fn read_dir(path: &Path) -> Result<Vec<Entry>, String> {
     use std::os::windows::fs::MetadataExt;
     if path.as_os_str().is_empty() {
-        return Ok(drives());
+        let mut v = drives();
+        v.extend(super::sftp::hosts());
+        return Ok(v);
     }
     if super::find::is_find(path) {
         return super::find::read_dir(path);
+    }
+    if super::sftp::is_remote(path) {
+        return super::sftp::read_dir(path);
     }
     if !path.is_dir()
         && let Some((archive, inner)) = super::archive::split(path)

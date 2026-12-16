@@ -263,6 +263,8 @@ pub enum Undo {
     Trashed(Vec<PathBuf>),
     /// (from, to) of a bulk rename.
     BulkRenamed(Vec<(PathBuf, PathBuf)>),
+    /// A change on a server: it cannot be undone, but `u` says so instead of undoing an older change.
+    Server,
 }
 
 #[derive(Clone, Debug)]
@@ -533,6 +535,9 @@ fn perform(op: &IFileOperation) -> Result<bool, String> {
 }
 
 fn paste(srcs: &[PathBuf], dst: &Path, cut: bool, force: bool, owner: HWND) -> OpResult {
+    if super::sftp::is_remote(dst) || srcs.iter().any(|p| super::sftp::is_remote(p)) {
+        return paste_server(srcs, dst, cut, force, owner);
+    }
     let srcs: Vec<PathBuf> = srcs.iter().filter(|p| p.exists()).cloned().collect();
     if srcs.is_empty() {
         return res("the copied files no longer exist", true);
@@ -591,6 +596,28 @@ fn paste(srcs: &[PathBuf], dst: &Path, cut: bool, force: bool, owner: HWND) -> O
     OpResult { message, error: false, undo, touched, moved_cut: cut && !done.is_empty() }
 }
 
+/// A paste to, from or on a server (see `sftp::paste`); cut local files go to the Recycle Bin afterwards.
+fn paste_server(srcs: &[PathBuf], dst: &Path, cut: bool, force: bool, owner: HWND) -> OpResult {
+    let remote_dst = super::sftp::is_remote(dst);
+    let exists = |p: &Path| if remote_dst { super::sftp::exists(p) } else { p.exists() };
+    let plan = match plan_paste(srcs, dst, cut, force, exists) {
+        Ok(p) => p,
+        Err(e) => return res(e, true),
+    };
+    if plan.is_empty() {
+        return res("already here", false);
+    }
+    let mut p = super::sftp::paste(&plan, dst, cut);
+    if !p.trash_local.is_empty() {
+        if let Err(e) = delete_items(&p.trash_local, owner, true) {
+            p.result.message.push_str(&format!("; the originals stay: {e}"));
+            p.result.error = true;
+        }
+        p.result.touched.extend(parents(&p.trash_local));
+    }
+    p.result
+}
+
 fn delete_items(paths: &[PathBuf], owner: HWND, recycle: bool) -> Result<bool, String> {
     let flags = if recycle { FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_WANTNUKEWARNING | FOFX_RECYCLEONDELETE } else { FOF_NOCONFIRMATION };
     let op = file_op(owner, flags)?;
@@ -602,6 +629,10 @@ fn delete_items(paths: &[PathBuf], owner: HWND, recycle: bool) -> Result<bool, S
 }
 
 fn trash(paths: &[PathBuf], owner: HWND) -> OpResult {
+    // no Recycle Bin on a server (the model asked "permanently?" for these)
+    if paths.iter().any(|p| super::sftp::is_remote(p)) {
+        return super::sftp::delete(paths);
+    }
     let touched = parents(paths);
     if let Err(e) = delete_items(paths, owner, true) {
         return OpResult { message: e, error: true, touched, ..Default::default() };
@@ -616,6 +647,9 @@ fn trash(paths: &[PathBuf], owner: HWND) -> OpResult {
 }
 
 fn delete(paths: &[PathBuf], owner: HWND) -> OpResult {
+    if paths.iter().any(|p| super::sftp::is_remote(p)) {
+        return super::sftp::delete(paths);
+    }
     let touched = parents(paths);
     if let Err(e) = delete_items(paths, owner, false) {
         return OpResult { message: e, error: true, touched, ..Default::default() };
@@ -625,6 +659,9 @@ fn delete(paths: &[PathBuf], owner: HWND) -> OpResult {
 }
 
 fn rename(from: &Path, to: &Path) -> OpResult {
+    if super::sftp::is_remote(from) || super::sftp::is_remote(to) {
+        return super::sftp::rename(from, to);
+    }
     let touched = parents(&[from.to_path_buf()]);
     // only the case changes: the "target" is the same file
     if to.exists() && !same(from, to) {
@@ -642,6 +679,9 @@ fn rename(from: &Path, to: &Path) -> OpResult {
 }
 
 fn create(path: &Path, dir: bool) -> OpResult {
+    if super::sftp::is_remote(path) {
+        return super::sftp::create(path, dir);
+    }
     if path.exists() {
         return res(format!("\"{}\" already exists", name_of(path)), true);
     }
@@ -667,6 +707,15 @@ fn create(path: &Path, dir: bool) -> OpResult {
 
 fn undo(u: Undo, owner: HWND) -> OpResult {
     match u {
+        Undo::Server => res("the last change was on a server: it cannot be undone (a server has no Recycle Bin)", true),
+        Undo::Renamed { from, to } if super::sftp::is_remote(&from) => {
+            let mut r = super::sftp::rename(&to, &from);
+            r.undo = None;
+            if !r.error {
+                r.message = format!("undone: rename back to {}", name_of(&from));
+            }
+            r
+        }
         Undo::Renamed { from, to } => {
             let mut r = rename(&to, &from);
             r.undo = None;
@@ -830,7 +879,16 @@ fn notify_dir(dir: &str) {
 pub fn peek_file(p: &Path, max_lines: usize) -> Peek {
     use std::io::Read;
     let mut buf = vec![0u8; 64 * 1024];
-    let n = match std::fs::File::open(p).and_then(|mut f| f.read(&mut buf)) {
+    if super::sftp::is_remote(p) {
+        match super::sftp::cat(p, buf.len()) {
+            Ok(b) => buf = b,
+            Err(e) => return Peek::Error(e),
+        }
+    }
+    let n = if super::sftp::is_remote(p) {
+        buf.len()
+    } else {
+        match std::fs::File::open(p).and_then(|mut f| f.read(&mut buf)) {
         Ok(n) => n,
         Err(e) => match super::archive::split(p).filter(|(a, _)| a != p) {
             Some((a, inner)) => match super::archive::cat(&a, &inner, buf.len()) {
@@ -842,6 +900,7 @@ pub fn peek_file(p: &Path, max_lines: usize) -> Peek {
             },
             None => return Peek::Error(entry::short_error(&e)),
         },
+        }
     };
     buf.truncate(n);
     let text = if buf.starts_with(&[0xFF, 0xFE]) {

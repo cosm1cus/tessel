@@ -52,6 +52,9 @@ pub fn read_dir(p: &Path) -> Result<Vec<Entry>, String> {
     if scope.as_deref().is_some_and(super::archive::is_virtual) {
         return Err("search does not look inside archives".into());
     }
+    if scope.as_deref().is_some_and(super::sftp::is_remote) {
+        return Err("search does not look on servers".into());
+    }
     let (hits, why) = match ask(&q, scope.as_deref()) {
         Ok((hits, status)) if status.is_empty() || !hits.is_empty() => (hits, None),
         Ok((_, status)) => (vec![], Some(status)),

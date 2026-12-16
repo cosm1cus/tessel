@@ -27,6 +27,7 @@ use windows::core::{GUID, PCWSTR, w};
 use super::FilesCfg;
 use super::archive;
 use super::find;
+use super::sftp;
 use super::entry::{self, Entry, Sort};
 use super::keys::{Action, Key, Keymap, Press};
 use super::model::{Confirm, Input, Mode, Model, Peek};
@@ -84,7 +85,7 @@ impl FileIcons {
     fn get(&mut self, g: &Gfx, path: &Path, e: &Entry, px: i32) -> Option<IWICBitmapSource> {
         let ext = e.ext();
         let drive = path.parent().is_none();
-        if drive || matches!(ext.as_str(), "exe" | "lnk" | "ico" | "url" | "msc" | "cpl" | "scr" | "appref-ms") {
+        if (drive || matches!(ext.as_str(), "exe" | "lnk" | "ico" | "url" | "msc" | "cpl" | "scr" | "appref-ms")) && !sftp::is_remote(path) {
             return self.shell.for_path(g, &path.to_string_lossy(), px);
         }
         let key = if e.dir { format!("<dir>:{px}") } else { format!(".{ext}:{px}") };
@@ -205,7 +206,8 @@ struct App {
     /// Pictures shown in the preview column.
     thumbs: HashMap<PathBuf, IWICBitmapSource>,
     /// Entries copied inside an archive (y): they never go to the system clipboard; p extracts them.
-    inner_yank: Option<Vec<PathBuf>>,
+    /// Files yanked where the Windows clipboard cannot hold them (inside an archive, on a server), and cut.
+    inner_yank: Option<(Vec<PathBuf>, bool)>,
     /// The list of names being edited for a bulk rename.
     bulk_file: Option<PathBuf>,
 }
@@ -267,8 +269,11 @@ fn caption_index(code: usize) -> Option<usize> {
     }
 }
 
-/// A path to run things in: the folder of the archive for paths inside one.
+/// A path to run things in: the folder of the archive for paths inside one, the user's folder on a server.
 fn real_dir(p: &Path) -> PathBuf {
+    if sftp::is_remote(p) {
+        return std::env::var_os("USERPROFILE").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    }
     archive::split(p).and_then(|(a, _)| entry::parent(&a)).unwrap_or_else(|| p.to_path_buf())
 }
 
@@ -277,6 +282,7 @@ fn thumbable(p: &Path) -> bool {
     let ext = entry::ext_of(&entry::name_of(p));
     (super::style::kind_of(&ext) == super::style::Kind::Media || matches!(ext.as_str(), "pdf" | "jxl" | "dds" | "tga" | "raw" | "cr2" | "nef" | "dng" | "arw"))
         && !archive::is_virtual(p)
+        && !sftp::is_remote(p)
 }
 
 fn lparam_xy(lp: LPARAM) -> (f32, f32) {
@@ -566,6 +572,10 @@ impl App {
             self.m.set_status("files inside an archive cannot be dragged out: y, then p extracts them", true);
             return;
         }
+        if paths.iter().any(|p| sftp::is_remote(p)) {
+            self.m.set_status("files on a server cannot be dragged out: y, then p in a folder downloads them", true);
+            return;
+        }
         let n = paths.len();
         match ops::drag_files(self.hwnd, &paths) {
             Ok(ops::Dropped::Nothing) => {}
@@ -739,7 +749,7 @@ impl App {
                     }
                 }
                 Effect::Open(p) => ops::spawn_com(move || {
-                    let r = out_of_archive(p).and_then(|p| ops::shell_open(&p));
+                    let r = local_file(p).and_then(|p| ops::shell_open(&p));
                     if let Err(e) = r {
                         post(Done::Status(e, true));
                     }
@@ -747,12 +757,16 @@ impl App {
                 Effect::OpenWith(p) => {
                     let h = self.hwnd.0 as isize;
                     ops::spawn_com(move || {
-                        let r = out_of_archive(p).and_then(|p| ops::open_with(h, &p));
+                        let r = local_file(p).and_then(|p| ops::open_with(h, &p));
                         if let Err(e) = r {
                             post(Done::Status(e, true));
                         }
                     });
                 }
+                Effect::Terminal(dir) if sftp::is_remote(&dir) => match sftp::terminal_cmd(&dir) {
+                    Some(cmd) => self.exec(cmd, &dir),
+                    None => self.m.set_status("not a server folder", true),
+                },
                 Effect::Terminal(dir) => {
                     let dir = real_dir(&dir);
                     let d = dir.display().to_string();
@@ -762,11 +776,19 @@ impl App {
                     self.exec(cmd, &dir);
                 }
                 Effect::Properties(p) if archive::is_virtual(&p) => self.m.set_status("no properties for files inside an archive", true),
+                Effect::Properties(p) if sftp::is_remote(&p) => self.m.set_status("no properties for files on a server", true),
                 Effect::Properties(p) => ops::properties(self.hwnd, &p),
                 Effect::Yank { paths, .. } if paths.iter().any(|p| archive::is_virtual(p)) => {
                     let n = paths.len();
-                    self.inner_yank = Some(paths);
+                    self.inner_yank = Some((paths, false));
                     self.m.set_status(format!("{} copied from the archive: p extracts {}", n, if n == 1 { "it" } else { "them" }), false);
+                }
+                // files on a server cannot go on the Windows clipboard: they stay in tessel-files
+                Effect::Yank { paths, cut } if paths.iter().any(|p| sftp::is_remote(p)) => {
+                    let n = paths.len();
+                    self.inner_yank = Some((paths, cut));
+                    let verb = if cut { "cut" } else { "copied" };
+                    self.m.set_status(format!("{} {verb} on the server: p in a folder pastes {}", n, if n == 1 { "it" } else { "them" }), false);
                 }
                 Effect::Yank { paths, cut } => {
                     self.inner_yank = None;
@@ -778,12 +800,23 @@ impl App {
                     self.inner_yank = None;
                     ops::clear_clipboard_files();
                 }
-                Effect::Paste { dst, .. } if self.inner_yank.is_some() => {
-                    let paths = self.inner_yank.clone().unwrap_or_default();
-                    self.start_op(Op::Extract { paths, dst }, "extracting…");
+                Effect::Paste { dst, force } if self.inner_yank.is_some() => {
+                    let (paths, cut) = self.inner_yank.clone().unwrap_or_default();
+                    if paths.iter().any(|p| sftp::is_remote(p)) {
+                        if cut {
+                            self.inner_yank = None;
+                        }
+                        let label = if cut { "moving…" } else if sftp::is_remote(&dst) { "copying…" } else { "downloading…" };
+                        self.start_op(Op::Paste { srcs: paths, dst, cut, force }, label);
+                    } else {
+                        self.start_op(Op::Extract { paths, dst }, "extracting…");
+                    }
                 }
                 Effect::Paste { dst, force } => match ops::clipboard_files() {
-                    Some((srcs, cut)) => self.start_op(Op::Paste { srcs, dst, cut, force }, if cut { "moving…" } else { "copying…" }),
+                    Some((srcs, cut)) => {
+                        let label = if sftp::is_remote(&dst) { "uploading…" } else if cut { "moving…" } else { "copying…" };
+                        self.start_op(Op::Paste { srcs, dst, cut, force }, label)
+                    }
                     None => self.m.set_status("no files on the clipboard (y / x copies, Explorer's Ctrl+C works too)", true),
                 },
                 Effect::Trash(v) => self.start_op(Op::Trash(v), "moving to the Recycle Bin…"),
@@ -927,6 +960,8 @@ impl App {
         warns.extend(kw);
         self.m.keymap = k;
         self.m.preview = self.cfg.preview;
+        self.m.confirm_trash = self.cfg.confirm_trash;
+        sftp::configure(&self.cfg.sftp);
         self.icons = FileIcons::default();
         match warns.first() {
             Some(w) => self.m.set_status(w.clone(), true),
@@ -1018,7 +1053,14 @@ struct Ui<'a> {
 }
 
 /// A file inside an archive is opened through a temporary copy.
-fn out_of_archive(p: PathBuf) -> Result<PathBuf, String> {
+/// A file to hand to Windows: a temporary copy for one inside an archive or on a server; a server copy is
+/// sent back whenever it is saved.
+fn local_file(p: PathBuf) -> Result<PathBuf, String> {
+    if sftp::is_remote(&p) {
+        let local = sftp::local_copy(&p)?;
+        sftp::watch(local.clone(), p, |t, e| post(Done::Status(t, e)));
+        return Ok(local);
+    }
     if archive::is_virtual(&p) { archive::temp_copy(&p) } else { Ok(p) }
 }
 
@@ -1264,6 +1306,9 @@ fn path_parts(cwd: &Path, home: Option<&Path>) -> (String, String) {
     }
     if let Some(l) = find::label(cwd) {
         return ("search ".into(), l);
+    }
+    if let Some(l) = sftp::label(cwd) {
+        return ("sftp ".into(), l);
     }
     let full = cwd.display().to_string();
     let shown = match home.map(|h| h.display().to_string()) {
@@ -1593,6 +1638,9 @@ fn raw_args(args: &[String]) -> String {
 fn start_path(arg: Option<&str>, cfg: &FilesCfg, home: &Path) -> (PathBuf, Option<String>, Option<String>) {
     let raw = arg.map(str::to_string).filter(|s| !s.trim().is_empty()).or_else(|| (!cfg.start.trim().is_empty()).then(|| cfg.start.clone()));
     let Some(raw) = raw else { return (home.to_path_buf(), None, None) };
+    if let Some(p) = sftp::parse(&raw) {
+        return (p, None, None);
+    }
     let s = crate::shell::launcher_cfg::expand(raw.trim().trim_matches('"'));
     let s = if s.len() == 2 && s.ends_with(':') { format!("{s}\\") } else { s };
     let p = super::model::normalize(&std::path::absolute(&s).unwrap_or_else(|_| PathBuf::from(&s)));
@@ -1740,6 +1788,7 @@ pub fn run() -> i32 {
         Launch::Open(arg) => start_path(arg.as_deref(), &fcfg, &home),
         _ => start_path(None, &fcfg, &home),
     };
+    sftp::configure(&fcfg.sftp);
     let (keymap, kw) = Keymap::build(&fcfg.keys);
     warns.extend(kw);
     let mut m = Model::new(start, select, keymap);

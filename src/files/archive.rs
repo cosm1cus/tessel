@@ -32,6 +32,10 @@ pub fn is_archive_name(name: &str) -> bool {
 /// The archive file and the path inside it (with `\`, "" for its root), if `path` is inside an archive
 /// (or is an archive file itself).
 pub fn split(path: &Path) -> Option<(PathBuf, String)> {
+    // an archive on a server is a file like any other (it opens through a local copy)
+    if super::sftp::is_remote(path) {
+        return None;
+    }
     for a in path.ancestors() {
         let Some(name) = a.file_name() else { break };
         if is_archive_name(&name.to_string_lossy()) && a.is_file() {
