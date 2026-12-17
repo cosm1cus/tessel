@@ -19,7 +19,7 @@ jobs:
       - name: Build the setup and the zip
         run: |
           if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
-          .\packaging\make-release.ps1 -NoBuild
+          .\packaging\make-release.ps1
       - uses: actions/upload-artifact@v7
         with:
           name: tessel-builds
