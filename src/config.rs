@@ -940,7 +940,13 @@ fn expand_includes(
     let mut merged = toml::Table::new();
     for name in names {
         let p = dir.join(name.trim());
-        let key = std::fs::canonicalize(&p).unwrap_or_else(|_| p.clone());
+        // a missing file has no canonical path: take its folder's, so it still counts as in the config folder
+        let key = std::fs::canonicalize(&p)
+            .or_else(|e| match (p.parent(), p.file_name()) {
+                (Some(dir), Some(file)) => std::fs::canonicalize(dir).map(|d| d.join(file)),
+                _ => Err(e),
+            })
+            .unwrap_or_else(|_| p.clone());
         // An elevated core reads files the user may not; a TOML error would quote them into the log.
         if crate::win::self_elevated() && !root.is_some_and(|r| key.starts_with(r)) {
             warnings.push(format!("include \"{name}\": only files in the config folder can be included, skipped"));
