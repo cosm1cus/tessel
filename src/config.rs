@@ -906,9 +906,11 @@ pub fn deep_merge(base: &mut toml::Table, over: toml::Table) {
 /// Expand `include = ["a.toml", …]` in a config table: the files (paths relative to `dir`) are merged
 /// in order, each over the previous one, and the table itself goes last (it wins).
 /// Nested includes work; cycles and missing or broken files produce a warning and are skipped.
+/// `root` is the folder of the config itself (canonical): an elevated core includes only files in it.
 fn expand_includes(
     mut table: toml::Table,
     dir: Option<&Path>,
+    root: Option<&Path>,
     stack: &mut Vec<PathBuf>,
     files: &mut Vec<PathBuf>,
     warnings: &mut Vec<String>,
@@ -936,12 +938,11 @@ fn expand_includes(
         return table;
     };
     let mut merged = toml::Table::new();
-    let base = std::fs::canonicalize(dir).ok();
     for name in names {
         let p = dir.join(name.trim());
         let key = std::fs::canonicalize(&p).unwrap_or_else(|_| p.clone());
         // An elevated core reads files the user may not; a TOML error would quote them into the log.
-        if crate::win::self_elevated() && !base.as_ref().is_some_and(|b| key.starts_with(b)) {
+        if crate::win::self_elevated() && !root.is_some_and(|r| key.starts_with(r)) {
             warnings.push(format!("include \"{name}\": only files in the config folder can be included, skipped"));
             continue;
         }
@@ -964,7 +965,7 @@ fn expand_includes(
         }
         let Ok(t) = toml::from_str::<toml::Table>(&text) else { continue };
         stack.push(key);
-        let t = expand_includes(t, p.parent(), stack, files, warnings);
+        let t = expand_includes(t, p.parent(), root, stack, files, warnings);
         stack.pop();
         deep_merge(&mut merged, t);
     }
@@ -987,7 +988,9 @@ impl Config {
         if table.contains_key("include") {
             let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
             let mut stack: Vec<PathBuf> = path.map(canon).into_iter().collect();
-            let merged = expand_includes(table, path.and_then(Path::parent), &mut stack, &mut files, &mut warnings);
+            let dir = path.and_then(Path::parent);
+            let root = dir.and_then(|d| std::fs::canonicalize(d).ok());
+            let merged = expand_includes(table, dir, root.as_deref(), &mut stack, &mut files, &mut warnings);
             raw = toml::Value::Table(merged).try_into().map_err(|e| format!("config error after include: {e}"))?;
         }
         warnings.extend(raw.bar.warnings.iter().cloned());
