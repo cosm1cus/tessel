@@ -1,0 +1,46 @@
+name: Bug report
+description: A key, window, bar module or tessel-files does the wrong thing, or nothing.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did (keys, clicks), what you expected, and what happened instead.
+      placeholder: |
+        Pressed Alt+Shift+2 on a Chrome window. Expected it to move to workspace 2; it stayed where it was.
+    validations:
+      required: true
+  - type: input
+    id: app
+    attributes:
+      label: App
+      description: The program involved, if any (its exe name is enough).
+      placeholder: chrome.exe, Telegram.exe…
+  - type: input
+    id: version
+    attributes:
+      label: Tessel version
+      description: The output of tessel-msg --version.
+      placeholder: 0.3.0
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      placeholder: Windows 11 24H2 (26100)
+  - type: input
+    id: monitors
+    attributes:
+      label: Monitors
+      description: How many, their resolution and scaling, if it is about layout or the bar.
+      placeholder: 2560x1440 at 100% + 1920x1080 at 125%
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: |
+        The end of %LOCALAPPDATA%\tessel\tessel.log (or tessel-shell.log, tessel-files.log). Window titles are
+        in it: remove anything private before pasting.
+      render: text

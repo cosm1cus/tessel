@@ -1,58 +1,118 @@
-# Tessel v0.3: a tiling WM and shell for Windows 11
+<p align="center">
+  <img src="docs/images/icon.png" width="96" alt="Tessel icon">
+</p>
 
-Two processes:
-- **core** `tessel.exe`: tiling, 9 workspaces, scratchpad, focus border, hidden taskbar;
-- **shell** `tessel-shell.exe` (starts the core, no admin rights needed): bar with tray, launcher and dock (off by default).
-  It talks to the core over the named pipe `\\.\pipe\tessel-ipc` (JSON lines).
+<h1 align="center">Tessel</h1>
 
-Architecture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+<p align="center">
+  <b>A Hyprland-style tiling window manager and shell for Windows 11.</b><br>
+  Tiling, workspaces, a bar, a launcher, notifications and a keyboard-first file manager, in Rust.
+</p>
 
-## Installing (autostart with admin rights)
+<p align="center">
+  <a href="https://github.com/cosm1cus/tessel/actions/workflows/ci.yml"><img src="https://github.com/cosm1cus/tessel/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/cosm1cus/tessel/releases/latest"><img src="https://img.shields.io/github/v/release/cosm1cus/tessel?color=8b5cf6" alt="Latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-8b5cf6" alt="MIT license"></a>
+  <img src="https://img.shields.io/badge/Windows-11-27272a?logo=windows11&logoColor=white" alt="Windows 11">
+  <img src="https://img.shields.io/badge/Rust-2024-27272a?logo=rust&logoColor=white" alt="Rust 2024">
+  <a href="https://ko-fi.com/cosm1cus"><img src="https://img.shields.io/badge/Ko--fi-support-7c3aed?logo=kofi&logoColor=white" alt="Support on Ko-fi"></a>
+</p>
+
+<p align="center">
+  <img src="docs/images/desktop-nocturne.png" width="860" alt="Tessel with the nocturne theme: tessel-files and two terminals tiled under the bar">
+</p>
+
+## Highlights
+
+- **Tiling that stays out of the way.** Dwindle and master layouts, nine workspaces that live on their own
+  monitors (as in i3), a scratchpad, floating and fullscreen windows, resize mode and key submaps. Win and
+  all standard Windows shortcuts keep working; Tessel uses the left Alt (or Win, with one line of config).
+- **A bar like waybar.** Workspaces, the focused window, tray, CPU / memory / GPU, network, volume,
+  keyboard layout, clock, media, battery, disk, and your own script modules. Clicks open popups: a
+  calendar, the sound mixer, networks, graphs. A notification center keeps Windows toasts.
+- **A launcher like rofi** (Ctrl+Space). It finds apps by fuzzy search, even typed in the wrong keyboard
+  layout. It also lists open windows, has a calculator, and searches folders on every NTFS drive in
+  milliseconds (it reads the MFT, like Everything). Custom entries, prefixes and tabs are a few lines
+  of config.
+- **tessel-files** (Alt+E), a file manager in the spirit of yazi: three columns, vim keys, tabs and a
+  clipboard shared with Explorer. Archives and SFTP servers open as folders. It previews files,
+  searches every drive, renames in bulk and asks before every delete.
+- **Smooth, and light on resources.** Animations follow each display's refresh rate. The core needs
+  about 12 MB of memory. A guard process restores every window and the taskbar if Tessel ever
+  crashes, and fullscreen games are left alone.
+- **Everything is configurable.** One TOML file with hot reload, four themes, `[style.*]` overrides,
+  window rules, hooks and `tessel-msg` for scripts. Start with the
+  [customization guide](docs/customization/README.md).
+
+## A closer look
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/files.png" alt="tessel-files with a project open"></td>
+    <td width="50%"><img src="docs/images/cheatsheet.png" alt="The key cheatsheet"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>tessel-files</b>: columns, places, previews and git status</td>
+    <td align="center"><b>Alt+/</b>: every key of your config on one screen</td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/images/launcher-calc.png" alt="The launcher computing 12*(7+5)"></td>
+    <td width="50%"><img src="docs/images/calendar.png" alt="The calendar popup of the clock"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Launcher</b>: apps, windows, folders, a calculator</td>
+    <td align="center"><b>Bar popups</b>: calendar, sound, network, CPU, memory, GPU</td>
+  </tr>
+</table>
+
+### Themes
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/desktop-neon.png" alt="The neon theme"></td>
+    <td width="50%"><img src="docs/images/desktop-nord.png" alt="The nord theme"></td>
+  </tr>
+  <tr>
+    <td align="center"><code>neon</code> (the default)</td>
+    <td align="center"><code>nord</code></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/images/desktop-paper.png" alt="The paper theme"></td>
+    <td width="50%"><img src="docs/images/desktop-nocturne.png" alt="The nocturne theme"></td>
+  </tr>
+  <tr>
+    <td align="center"><code>paper</code></td>
+    <td align="center"><code>nocturne</code></td>
+  </tr>
+</table>
+
+## Install
+
+Windows 11, 64-bit. From the [latest release](https://github.com/cosm1cus/tessel/releases/latest):
+
+- **`Tessel-<version>-setup.exe`**: run it. It installs into `C:\Program Files\Tessel`, starts Tessel at
+  logon with admin rights (one scheduled task, so there is no UAC prompt each time), and adds Start menu
+  shortcuts. It can also make tessel-files open folders and Win+E. Uninstall it from *Settings → Apps*.
+- **`Tessel-<version>-x64.zip`**: unpack it anywhere and run `Install.cmd`; `Uninstall.cmd` removes it.
+
+The programs are not signed yet, so SmartScreen asks once: *More info → Run anyway*. The SHA-256 of every
+file is in `SHA256SUMS.txt`. Your config lives in `%APPDATA%\tessel` and stays when you uninstall.
+
+Why admin rights: Windows does not let a program without them move, or send keys to, windows of programs
+that run as administrator (Task Manager, an admin console). The programs Tessel starts for you still get
+your normal rights.
+
+### From source
 
 ```powershell
+git clone https://github.com/cosm1cus/tessel.git
+cd tessel
 cargo build --release
-.\tools\install.ps1             # one UAC prompt
+.\tools\install.ps1             # one UAC prompt; -Uninstall removes it
 ```
 
-`install.ps1` copies the programs to `C:\Program Files\Tessel`, adds Start menu shortcuts and registers
-the scheduled task **Tessel** that starts it at logon **with admin rights and no UAC prompt** (normal
-priority, no time limit). Afterwards:
-
-- `update.cmd`: build and install the new version, restart Tessel (cargo can build while it runs, since
-  the running copy lives in Program Files);
-- `.\tools\install.ps1 -Uninstall`: remove the task, the shortcuts and the folder (the config stays);
-- `.\tools\set-default-files.ps1` (`-Undo`): open folders and Win+E in tessel-files instead of Explorer.
-
-`tessel.exe` started without admin rights restarts itself with them: through the task when it is the
-installed copy (no prompt), otherwise through a UAC prompt. `--no-elevate` (as in `run.cmd`) keeps it as it is.
-
-## Starting and stopping
-
-| File | What it does |
-|---|---|
-| `list.cmd` | **Changes nothing.** Shows the monitors and which windows Tessel would manage |
-| `run.cmd` | Start without admin rights: hotkeys do not work over Task Manager and other elevated windows |
-| `run-admin.cmd` | Start with admin rights (a UAC prompt appears) |
-| `update.cmd` | Build and install into Program Files, restart (see above) |
-| `stop.cmd` or **Alt+Shift+E** | Clean shutdown: all windows and the taskbar come back |
-| `restart.cmd` | After code changes: stop, build (`cargo build --release`) and start with admin rights |
-| `zz-restore.cmd` | **Emergency:** kill Tessel and show everything it has hidden |
-| `logs.cmd` | Open the log and the config |
-
-If Tessel crashes, a separate guard process (`tessel-guard.exe`) restores hidden windows and the taskbar on its own.
-
-Files:
-- config: `%APPDATA%\tessel\config.toml` (created on first start, reloaded with Alt+Shift+R);
-- logs: `%LOCALAPPDATA%\tessel\tessel.log` (core), `tessel-shell.log` (shell), `tessel-files.log`;
-  every line has the date and time; at 4 MB a log becomes `*.old.log` and a new one starts.
-  The core also writes `slow:` / `stuck:` lines when it handles something for too long
-  and a `stats:` line (memory, handles) every 30 minutes;
-- launcher history: `%LOCALAPPDATA%\tessel\launcher-history.json`.
-
-- themes: `%APPDATA%\tessel\themes\*.toml` (neon, nord, paper and nocturne are copied there on first start; your own files are never overwritten).
-
-The shell reloads the config, `include` files and the theme by itself as soon as they change on disk (~2 s).
-The core (rules, keys, window decoration, OSD) reloads on Alt+Shift+R. To validate the config: `tessel.exe --check`.
+**First steps:** Alt+H/J/K/L moves the focus, Alt+1…9 switches workspaces, Ctrl+Space opens the launcher,
+Alt+/ shows every key, Alt+Shift+E quits (everything comes back as it was).
 
 ## Keys (**left** Alt only; keyboard layout does not matter)
 
@@ -178,8 +238,9 @@ its own theme-drawn title bar, bookmarks and a command line, and **file search o
 
 ## Customization
 
-Everything is configured in `config.toml` (defaults are in `config\default.toml`, full references
-in `docs\customization\`). Without new keys everything looks and works as before.
+Everything is configured in `config.toml`. **Start with the [customization guide](docs/customization/README.md)**:
+where the files are, how changes apply, and recipes for the common changes. The references below cover
+every key.
 
 | What | Where | Reference |
 |---|---|---|
@@ -233,11 +294,47 @@ The files appear in `assets\wallpapers\` (2560×1440 and 1080×1920; for other s
 Found a problem? Please open an issue (or, for something that should not be public, a private security
 advisory on GitHub).
 
-## Building
-```
+## Develop
+
+```powershell
 cargo build --release
 cargo test --release
+.\packaging\make-release.ps1      # dist\: the setup (needs Inno Setup 6), the zip and SHA256SUMS.txt
 ```
+
+Pushing a tag `v<version>` (the version in `Cargo.toml`, with a section in [CHANGELOG.md](CHANGELOG.md))
+builds the release on GitHub Actions and publishes it. Architecture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+Scripts in the repo:
+
+| File | What it does |
+|---|---|
+| `list.cmd` | **Changes nothing.** Shows the monitors and which windows Tessel would manage |
+| `run.cmd` | Start without admin rights: hotkeys do not work over Task Manager and other elevated windows |
+| `run-admin.cmd` | Start with admin rights (a UAC prompt appears) |
+| `update.cmd` | Build, install into Program Files and restart (cargo can build while the installed copy runs) |
+| `stop.cmd` or **Alt+Shift+E** | Clean shutdown: all windows and the taskbar come back |
+| `restart.cmd` | After code changes: stop, build (`cargo build --release`) and start with admin rights |
+| `zz-restore.cmd` | **Emergency:** kill Tessel and show everything it has hidden |
+| `logs.cmd` | Open the log and the config |
+
+If Tessel crashes, a separate guard process (`tessel-guard.exe`) restores hidden windows and the taskbar on its own.
+
+Files:
+- config: `%APPDATA%\tessel\config.toml` (created on first start, reloaded with Alt+Shift+R);
+- logs: `%LOCALAPPDATA%\tessel\tessel.log` (core), `tessel-shell.log` (shell), `tessel-files.log`;
+  every line has the date and time; at 4 MB a log becomes `*.old.log` and a new one starts.
+  The core also writes `slow:` / `stuck:` lines when it handles something for too long
+  and a `stats:` line (memory, handles) every 30 minutes;
+- launcher history: `%LOCALAPPDATA%\tessel\launcher-history.json`.
+
+- themes: `%APPDATA%\tessel\themes\*.toml` (neon, nord, paper and nocturne are copied there on first start; your own files are never overwritten).
+
+The shell reloads the config, `include` files and the theme by itself as soon as they change on disk (~2 s).
+The core (rules, keys, window decoration, OSD) reloads on Alt+Shift+R. To validate the config: `tessel.exe --check`.
+
+`update.cmd` builds and installs the new version and restarts Tessel. `.\tools\set-default-files.ps1`
+(`-Undo`) opens folders and Win+E in tessel-files instead of Explorer.
 
 All live-desktop suites in one go (~8 min; do not touch the keyboard or mouse). The script asks a running
 Tessel to quit, runs the core, shell, customization and tessel-files suites, starts Tessel again and writes
@@ -246,6 +343,10 @@ a summary to `out\e2e-summary.md` (the failed checks are listed there too):
 ```
 .\tools\e2e-all.ps1            # -Suites shell,files for a subset, -Build to build first
 ```
+
+The README screenshots come from `-Suites showcase` (a made-up demo project on an empty workspace, one
+desktop per theme, into `out\showcase`). `-Suites showcase -One` takes only the first frame, to check the
+screen before the whole run.
 
 Keep windows of elevated apps (an admin console) out of the foreground meanwhile: they swallow the keys the
 test sends. The suites one by one:
@@ -279,6 +380,12 @@ drag and drop into Explorer. The theme is optional. Report: `out\files\report.md
 ```
 .\target\release\tessel-e2e.exe --files nocturne
 ```
+
+## Support
+
+Tessel is free, with no ads and no tracking. If it makes your desktop nicer, you can
+[buy me a coffee on Ko-fi](https://ko-fi.com/cosm1cus). Bug reports and ideas in
+[issues](https://github.com/cosm1cus/tessel/issues) help just as much.
 
 ## License
 

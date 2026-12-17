@@ -593,6 +593,14 @@ fn main() {
         custom_test(&root, &exe);
         return;
     }
+    if let Some(i) = std::env::args().position(|a| a == "--showcase") {
+        let mut themes: Vec<String> = std::env::args().skip(i + 1).filter(|a| !a.starts_with('-')).collect();
+        if themes.is_empty() {
+            themes.push("nocturne".into());
+        }
+        showcase(&root, &exe, &themes);
+        return;
+    }
     if let Some(i) = std::env::args().position(|a| a == "--look") {
         let theme = std::env::args().nth(i + 1).unwrap_or_else(|| "neon".into());
         look_test(&root, &exe, &theme);
@@ -2805,6 +2813,349 @@ fn look_test(root: &Path, exe: &Path, theme: &str) {
     }
     std::fs::write(out.join("report.md"), &t.report).unwrap();
     println!("Done: {} failures. Screenshots: {}", t.fails, out.display());
+}
+
+// ---------- README screenshots ----------
+
+const DEMO: &str = r"C:\Users\Public\aurora";
+
+/// A small made-up project for the screenshots (nothing of the user's).
+fn demo_tree(root: &Path) -> PathBuf {
+    let d = PathBuf::from(DEMO);
+    let _ = std::fs::remove_dir_all(&d);
+    let w = |rel: &str, text: &str| {
+        let p = d.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    };
+    w("README.md", "# aurora\n\nA tiny weather widget for the desktop.\n\n## Build\n\n```\ncargo build --release\n```\n\n## Features\n\n- current conditions and a 24 h forecast\n- works offline with the last data\n- themes: dark, light, high contrast\n\n## License\n\nMIT\n");
+    w("Cargo.toml", "[package]\nname = \"aurora\"\nversion = \"0.4.2\"\nedition = \"2024\"\n\n[dependencies]\nserde = \"1\"\n");
+    w("src/main.rs", "mod forecast;\nmod render;\n\nfn main() {\n    let data = forecast::load().unwrap_or_default();\n    render::draw(&data);\n}\n");
+    w("src/forecast.rs", "#[derive(Default)]\npub struct Forecast {\n    pub hours: Vec<f32>,\n}\n\npub fn load() -> Option<Forecast> {\n    None\n}\n");
+    w("src/render.rs", "use crate::forecast::Forecast;\n\npub fn draw(f: &Forecast) {\n    for (i, t) in f.hours.iter().enumerate() {\n        println!(\"{i:02}:00  {t:>5.1}°\");\n    }\n}\n");
+    w("docs/guide.md", "# Guide\n\nStart aurora and pin it to a corner.\n");
+    w("docs/changelog.md", "## 0.4.2\n\n- smoother graph\n");
+    w("tests/forecast.rs", "#[test]\nfn empty() {}\n");
+    w(".gitignore", "/target\n");
+    w("LICENSE", "MIT License\n");
+    w("notes.txt", "ideas:\n- hourly rain bars\n- a tray icon\n");
+    w(".git/HEAD", "ref: refs/heads/main\n");
+    for (name, src) in [("assets/wallpaper.png", "nocturne-2560x1440.png"), ("assets/wallpaper-tall.png", "nocturne-1080x1920.png")] {
+        let from = root.join("assets").join("wallpapers").join(src);
+        if from.exists() {
+            std::fs::create_dir_all(d.join("assets")).unwrap();
+            let _ = std::fs::copy(from, d.join(name));
+        }
+    }
+    let _ = std::fs::copy(root.join("assets").join("icons").join("tessel.ico"), d.join("assets").join("icon.ico"));
+    d
+}
+
+/// The launcher shows only standard Windows tools in the screenshots, never the apps, windows or
+/// history of whoever runs the test.
+const SHOWCASE_LAUNCHER: &str = r#"[general]
+focus_new_windows = "all"
+
+# the demo workspace is on the monitor that is photographed, whichever one has the focus. The
+# monitor starts on 1, so the windows already open there (the core takes them onto its start
+# workspace) stay off the demo workspace.
+[workspaces]
+"1" = "primary"
+"6" = "primary"
+
+[launcher.sources]
+apps = false
+windows = false
+web = false
+
+[[launcher.entry]]
+name = "Settings"
+exec = "ms-settings:"
+icon = "settings"
+sub = "Windows"
+
+[[launcher.entry]]
+name = "Task Manager"
+exec = "taskmgr.exe"
+
+[[launcher.entry]]
+name = "Snipping Tool"
+exec = "snippingtool.exe"
+
+[[launcher.entry]]
+name = "Windows PowerShell"
+exec = "powershell.exe"
+
+[[launcher.entry]]
+name = "System Information"
+exec = "msinfo32.exe"
+
+[[launcher.entry]]
+name = "Services"
+exec = "services.msc"
+icon = "settings"
+
+[[launcher.entry]]
+name = "Notepad"
+exec = "notepad.exe"
+"#;
+
+/// Is the demo workspace the one on screen? A window that keeps taking the focus (a game, its
+/// launcher) pulls Tessel to its own workspace, and the screenshots would show it instead.
+fn demo_on_screen(files: isize, mon: Rect) -> bool {
+    for _ in 0..3 {
+        let on = msg_state().is_some_and(|st| {
+            st["monitors"].as_array().is_some_and(|ms| {
+                ms.iter().any(|m| m["ws"] == 6 && m["rect"]["x"] == mon.x && m["rect"]["y"] == mon.y && m["rect"]["w"] == mon.w)
+            })
+        });
+        if on && win::foreground() == files {
+            return true;
+        }
+        // the core may take the foreground (a test process may not): it focuses the window and
+        // shows its workspace
+        let _ = tmsg(&["focus-window", &files.to_string()]);
+        std::thread::sleep(Duration::from_millis(900));
+    }
+    false
+}
+
+/// A classic console running a PowerShell script (UTF-8 with BOM, so PowerShell 5 reads it right).
+fn demo_console(dir: &Path, name: &str, script: &str) -> std::process::Child {
+    let p = dir.join(format!("{name}.ps1"));
+    let mut b = vec![0xEF, 0xBB, 0xBF];
+    b.extend_from_slice(script.as_bytes());
+    std::fs::write(&p, b).unwrap();
+    std::process::Command::new("conhost.exe")
+        .args(["powershell.exe", "-NoProfile", "-NoLogo", "-ExecutionPolicy", "Bypass", "-File"])
+        .arg(&p)
+        .spawn()
+        .expect("conhost")
+}
+
+/// `--showcase [theme…]`: the README screenshots, out/showcase/<theme>/. Only made-up content is on
+/// screen: an empty workspace, a demo project in tessel-files (no bookmarks, no SSH hosts of yours),
+/// two consoles with fixed text, a bar without the tray. Popups that list your apps or networks are
+/// not taken.
+fn showcase(root: &Path, exe: &Path, themes: &[String]) {
+    let base = root.join("out").join("showcase");
+    let bin = exe.parent().unwrap().to_path_buf();
+    let _ = MSG_EXE.set(bin.join("tessel-msg.exe"));
+    // a fullscreen game (or video) would end up in the screenshots instead of the desktop
+    let pm0 = monitors::enumerate()[0].clone();
+    let covering: Vec<String> = win::top_level_windows()
+        .into_iter()
+        .filter(|h| win::visible(*h) && win::cloaked(*h) == 0)
+        .filter(|h| win::window_rect(*h).is_some_and(|r| r.x <= pm0.rect.x && r.y <= pm0.rect.y && r.right() >= pm0.rect.right() && r.bottom() >= pm0.rect.bottom()))
+        .map(|h| format!("{} ({})", win::title(h), win::class(h)))
+        .filter(|t| !t.contains("(Progman)") && !t.contains("(WorkerW)") && !t.contains("(Shell_TrayWnd)"))
+        .collect();
+    if !covering.is_empty() {
+        println!("A window covers the whole primary monitor, close it first: {}", covering.join(", "));
+        std::fs::create_dir_all(&base).unwrap();
+        let _ = std::fs::remove_file(base.join(themes[0].as_str()).join("report.md"));
+        return;
+    }
+    let demo = demo_tree(root);
+    println!("README screenshots ({}): ~{} s. DO NOT touch the keyboard or mouse.", themes.join(", "), 25 + 25 * themes.len());
+    std::thread::sleep(Duration::from_secs(2));
+    for (ti, theme) in themes.iter().enumerate() {
+        let out = base.join(theme);
+        let _ = std::fs::remove_dir_all(&out);
+        std::fs::create_dir_all(&out).unwrap();
+        let home = base.join("home");
+        let local = base.join("local");
+        let _ = std::fs::create_dir_all(&home);
+        let _ = std::fs::create_dir_all(&local);
+        let cfg = out.join("config.toml");
+        let def = root.join("config").join("default.toml");
+        let d = demo.display().to_string();
+        std::fs::write(
+            &cfg,
+            format!(
+                "include = [{}]\ntheme = {}\n\n[bar]\nright = [\"cpu\", \"mem\", \"gpu\", \"net\", \"volume\", \"kbd\", \"clock\", \"barcode\"]\n\n[files.bookmarks]\na = {}\nd = {}\n\n{}",
+                lit(&def.display().to_string()),
+                lit(theme),
+                lit(&d),
+                lit(&format!("{d}\\docs")),
+                SHOWCASE_LAUNCHER,
+            ),
+        )
+        .unwrap();
+        let mut t = T {
+            out: out.clone(),
+            dump: out.join("state.json"),
+            report: format!("# Showcase `{theme}`\n"),
+            step: 0,
+            fails: 0,
+            mons: monitors::enumerate(),
+            names: HashMap::new(),
+        };
+        let pm = t.mons[0].clone();
+        // the workspace opens on the monitor with the cursor
+        win::set_cursor(pm.rect.x + pm.rect.w / 2, pm.rect.y + pm.rect.h / 2);
+        let mut core = std::process::Command::new(exe).arg("--no-elevate").env("TESSEL_CONFIG", &cfg).spawn().expect("tessel.exe");
+        let up = poll(8000, || find_tessel_events().is_some()) && poll(8000, || !bar_windows().is_empty());
+        t.check(up, "tessel started, bar is present");
+        std::thread::sleep(Duration::from_millis(1500));
+        let _ = tmsg(&["workspace", "6"]);
+        std::thread::sleep(Duration::from_millis(900));
+        let files_exe = bin.join("tessel-files.exe");
+        let files = std::process::Command::new(&files_exe)
+            .arg(demo.join("README.md"))
+            .env("TESSEL_CONFIG", &cfg)
+            .env("USERPROFILE", &home)
+            .env("LOCALAPPDATA", &local)
+            .spawn()
+            .expect("tessel-files.exe");
+        t.check(poll(8000, || find_visible("TesselFiles").is_some()), "tessel-files opened");
+        std::thread::sleep(Duration::from_millis(700));
+        let fetch = format!(
+            r#"$Host.UI.RawUI.WindowTitle = 'fetch'
+$logo = @('  ████ ██', '  ████ ██', '  ████   ', '  ████ ██', '  ████ ██')
+$info = @(('tessel', 'Windows 11 tiling shell'), ('wm', 'dwindle, 9 workspaces'), ('bar', 'tessel-shell'), ('launcher', 'Ctrl+Space'), ('files', 'tessel-files'), ('theme', '{theme}'))
+Write-Host ''
+for ($i = 0; $i -lt 6; $i++) {{
+  $l = if ($i -lt $logo.Count) {{ $logo[$i] }} else {{ '         ' }}
+  Write-Host ('  ' + $l + '   ') -ForegroundColor Cyan -NoNewline
+  Write-Host ($info[$i][0].PadRight(10)) -ForegroundColor Magenta -NoNewline
+  Write-Host $info[$i][1]
+}}
+Write-Host ''
+Write-Host '                 ' -NoNewline
+foreach ($c in 'DarkGray','Red','Green','Yellow','Blue','Magenta','Cyan','White') {{ Write-Host '███' -ForegroundColor $c -NoNewline }}
+Write-Host ''
+Start-Sleep 600
+"#
+        );
+        let c1 = demo_console(&out, "fetch", &fetch);
+        std::thread::sleep(Duration::from_millis(600));
+        let cargo = r#"$Host.UI.RawUI.WindowTitle = 'cargo test'
+Write-Host '   Compiling ' -ForegroundColor Green -NoNewline; Write-Host 'aurora v0.4.2'
+Write-Host '    Finished ' -ForegroundColor Green -NoNewline; Write-Host '`test` profile [unoptimized + debuginfo] target(s) in 2.84s'
+Write-Host '     Running ' -ForegroundColor Green -NoNewline; Write-Host 'unittests src\main.rs'
+Write-Host ''
+Write-Host 'running 6 tests'
+foreach ($n in 'forecast::empty_is_default','forecast::parses_hours','render::draws_24_rows','render::rounds_to_tenths','render::theme_colors','tests::offline_cache') {
+  Write-Host "test $n ... " -NoNewline; Write-Host 'ok' -ForegroundColor Green
+}
+Write-Host ''
+Write-Host 'test result: ' -NoNewline; Write-Host 'ok' -ForegroundColor Green -NoNewline; Write-Host '. 6 passed; 0 failed; 0 ignored'
+Start-Sleep 600
+"#;
+        let c2 = demo_console(&out, "cargo", cargo);
+        std::thread::sleep(Duration::from_millis(2500));
+        let fh = find_visible("TesselFiles").unwrap_or(0);
+        if !demo_on_screen(fh, pm.rect) {
+            let fg = win::foreground();
+            println!(
+                "Stopped: another window keeps the focus, close it and run again: \"{}\" ({})",
+                win::title(fg),
+                win::exe_of_pid(win::pid(fg))
+            );
+            t.check(false, "the demo workspace stays on screen");
+            for mut c in [c1, c2, files] {
+                let _ = c.kill();
+                let _ = c.wait();
+            }
+            let _ = tmsg(&["quit"]);
+            if !poll(6000, || core.try_wait().ok().flatten().is_some()) {
+                let _ = core.kill();
+            }
+            std::fs::write(out.join("report.md"), &t.report).unwrap();
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(600));
+        t.shot_rect("screen.png", pm.rect, "Primary monitor");
+        // --one: only this frame, to check the setup before the whole run
+        let one = std::env::args().any(|a| a == "--one");
+        let full = ti == 0 && !one;
+        if full {
+            if let Some(r) = find_visible("TesselFiles").and_then(win::frame_rect) {
+                t.shot_rect("files.png", expand(r, 12), "tessel-files");
+            }
+            let bh = (48.0 * pm.dpi as f32 / 96.0).round() as i32;
+            t.shot_rect("bar.png", Rect::new(pm.rect.x, pm.rect.y, pm.rect.w, bh), "Bar");
+        }
+        launcher_closed();
+        chord(&[LCTRL], ' ');
+        poll(2000, || launcher_window().is_some());
+        std::thread::sleep(Duration::from_millis(1200));
+        type_text("s");
+        std::thread::sleep(Duration::from_millis(700));
+        if !one
+            && let Some(r) = launcher_window().and_then(win::frame_rect)
+        {
+            t.shot_rect("launcher.png", expand(r, 16), "Launcher");
+        }
+        tap_vk(0x1B);
+        std::thread::sleep(Duration::from_millis(400));
+        if full {
+            launcher_closed();
+            chord(&[LCTRL], ' ');
+            poll(2000, || launcher_window().is_some());
+            std::thread::sleep(Duration::from_millis(1000));
+            type_text("12*(7+5)");
+            std::thread::sleep(Duration::from_millis(600));
+            if let Some(r) = launcher_window().and_then(win::frame_rect) {
+                t.shot_rect("launcher_calc.png", expand(r, 16), "Launcher: calculator");
+            }
+            tap_vk(0x1B);
+            std::thread::sleep(Duration::from_millis(400));
+            let _ = tmsg(&["popup", "calendar"]);
+            if poll(2000, || find_visible("TesselPopup").is_some()) {
+                std::thread::sleep(Duration::from_millis(1500));
+                if let Some(r) = find_visible("TesselPopup").and_then(win::window_rect) {
+                    t.shot_rect("calendar.png", expand(r, 16), "Calendar");
+                }
+            }
+            tap_vk(0x1B);
+            std::thread::sleep(Duration::from_millis(400));
+            let _ = tmsg(&["focus-window", &fh.to_string()]);
+            std::thread::sleep(Duration::from_millis(500));
+            chord(&[LALT], '/');
+            if poll(2000, || cheatsheet_window().is_some()) {
+                std::thread::sleep(Duration::from_millis(500));
+                if let Some(r) = cheatsheet_window().and_then(win::window_rect) {
+                    t.shot_rect("cheatsheet.png", expand(r, 16), "Key cheatsheet");
+                }
+            }
+            tap_vk(0x1B);
+            std::thread::sleep(Duration::from_millis(400));
+            // the master layout on the same windows
+            let _ = tmsg(&["layout", "master"]);
+            std::thread::sleep(Duration::from_millis(1200));
+            if demo_on_screen(fh, pm.rect) {
+                t.shot_rect("master.png", pm.rect, "Master layout");
+            }
+            let _ = tmsg(&["layout", "dwindle"]);
+            std::thread::sleep(Duration::from_millis(600));
+            let _ = tmsg(&["workspace", "7"]);
+            poll(1000, || find_visible("TesselOsd").is_some());
+            std::thread::sleep(Duration::from_millis(120));
+            if let Some(r) = find_visible("TesselOsd").and_then(win::window_rect) {
+                t.shot_rect("osd.png", expand(r, 24), "Workspace OSD");
+            }
+            let _ = tmsg(&["workspace", "6"]);
+            std::thread::sleep(Duration::from_millis(600));
+        }
+        release_all();
+        for mut c in [c1, c2, files] {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+        let _ = tmsg(&["quit"]);
+        if !poll(6000, || core.try_wait().ok().flatten().is_some()) {
+            let _ = core.kill();
+        }
+        std::fs::write(out.join("report.md"), &t.report).unwrap();
+        std::thread::sleep(Duration::from_millis(1500));
+        if one {
+            break;
+        }
+    }
+    let _ = std::fs::remove_dir_all(&demo);
+    println!("Done. Screenshots: {}", base.display());
 }
 
 // ---------- tessel-files ----------

@@ -2,16 +2,21 @@
 #   .\tools\e2e-all.ps1                       all suites: core, shell, custom, files
 #   .\tools\e2e-all.ps1 -Suites shell,files   only these
 #   .\tools\e2e-all.ps1 -Suites look           screenshots of every element in -FilesTheme (nocturne)
+#   .\tools\e2e-all.ps1 -Suites showcase       the README screenshots (docs\images): a made-up demo project,
+#                                              one desktop per theme in -ShowcaseThemes
 #   .\tools\e2e-all.ps1 -Build                cargo build --release once Tessel has stopped
 # A running Tessel is asked to quit first (like Alt+Shift+E) and started again at the end through
 # its scheduled task. Do not touch the keyboard or mouse while it runs (~8 min for all four).
 # Every suite keeps its own report (out\e2e, out\shell, out\e2e-custom, out\files); the summary
 # goes to out\e2e-summary.md. The exit code is 1 if anything failed.
 param(
-    [ValidateSet('core', 'shell', 'custom', 'files', 'look')]
+    [ValidateSet('core', 'shell', 'custom', 'files', 'look', 'showcase')]
     [string[]]$Suites = @('core', 'shell', 'custom', 'files'),
     [switch]$Build,
-    [string]$FilesTheme = 'nocturne'
+    [string]$FilesTheme = 'nocturne',
+    [string[]]$ShowcaseThemes = @('nocturne', 'neon', 'nord', 'paper'),
+    # showcase: only the first screenshot of the first theme, to check the setup (~15 s)
+    [switch]$One
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
@@ -19,7 +24,7 @@ $rel = Join-Path $root 'target\release'
 $e2e = Join-Path $rel 'tessel-e2e.exe'
 $msg = Join-Path $rel 'tessel-msg.exe'
 $summary = Join-Path $root 'out\e2e-summary.md'
-$folders = @{ core = 'e2e'; shell = 'shell'; custom = 'e2e-custom'; files = 'files'; look = 'look' }
+$folders = @{ core = 'e2e'; shell = 'shell'; custom = 'e2e-custom'; files = 'files'; look = 'look'; showcase = "showcase\$($ShowcaseThemes[0])" }
 
 if (-not $Build -and -not (Test-Path $e2e)) { throw "$e2e is missing: run cargo build --release (or pass -Build)" }
 
@@ -66,7 +71,7 @@ $failed = 0
 foreach ($suite in $Suites) {
     $started = Get-Date
     Write-Host "== $suite" -ForegroundColor Cyan
-    $suiteArgs = switch ($suite) { 'core' { @() } 'files' { @('--files', $FilesTheme) } 'look' { @('--look', $FilesTheme) } default { @("--$suite") } }
+    $suiteArgs = switch ($suite) { 'core' { @() } 'files' { @('--files', $FilesTheme) } 'look' { @('--look', $FilesTheme) } 'showcase' { @('--showcase') + $ShowcaseThemes + $(if ($One) { @('--one') } else { @() }) } default { @("--$suite") } }
     # WaitForExit waits for the test only, not for the cores it starts (Start-Process -Wait would)
     $p = if ($suiteArgs) { Start-Process $e2e -ArgumentList $suiteArgs -WorkingDirectory $root -PassThru -NoNewWindow }
          else { Start-Process $e2e -WorkingDirectory $root -PassThru -NoNewWindow }
