@@ -38,8 +38,10 @@
   clipboard shared with Explorer. Archives and SFTP servers open as folders. It previews files,
   searches every drive, renames in bulk and asks before every delete.
 - **Smooth, and light on resources.** Animations follow each display's refresh rate. The core needs
-  about 12 MB of memory. A guard process restores every window and the taskbar if Tessel ever
-  crashes, and fullscreen games are left alone.
+  about 12 MB of memory, plus its index of your drives for folder and file search (about 40 bytes
+  per name: a disk with two million files and folders adds around 100 MB; `[launcher.folders]`
+  limits it to some drives or to folders only). A guard process restores every window and the
+  taskbar if Tessel ever crashes, and fullscreen games are left alone.
 - **Everything is configurable.** One TOML file with hot reload, four themes, `[style.*]` overrides,
   window rules, hooks and `tessel-msg` for scripts. Start with the
   [customization guide](docs/customization/README.md).
