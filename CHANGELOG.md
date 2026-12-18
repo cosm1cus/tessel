@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.3.1
+
+Bug fixes. Install it over 0.3.0 with the setup or the zip, as before: the config stays.
+
+- **tessel-files no longer freezes on a folder full of programs or shortcuts.** Their own icons are
+  read in the background (each exe is opened and may be scanned by an antivirus); until one is there,
+  the icon of its file type is drawn.
+- **New windows open on the right monitor.** When a window closed, Windows sometimes activated a
+  window on the other monitor by itself, and new windows followed it there. Tessel now ignores that,
+  and the later windows of an app you just launched (a splash, then the main window, then helper
+  processes, as Steam does) open on the monitor you launched it from.
+- **The overlay border no longer stays behind** on the old monitor after a window moves.
+- **Moving a window to another monitor is smooth.** It glides at its size and takes the new one at the
+  end, instead of resizing (and repainting) on every frame.
+- When the core is slow or stuck, the log now says at which step.
+
 ## 0.3.0
 
 The first public release.
