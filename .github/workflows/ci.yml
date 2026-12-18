@@ -14,6 +14,20 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install stable --profile minimal --component clippy
+      - name: Rust version (for the cache key)
+        id: rust
+        run: echo "v=$((rustc -V) -replace '[^\w.]+', '-')" >> $env:GITHUB_OUTPUT
+      # The dependencies (the windows crate above all) are compiled once per Rust version and Cargo.lock;
+      # only Tessel itself is built again. Saved by runs on main; pull requests read it.
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: cargo-${{ runner.os }}-${{ steps.rust.outputs.v }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-${{ steps.rust.outputs.v }}-
       - run: cargo clippy --release --locked --all-targets -- -D warnings
       - run: cargo test --release --locked
       - name: Build the setup and the zip
