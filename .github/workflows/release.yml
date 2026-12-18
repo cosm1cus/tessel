@@ -18,20 +18,6 @@ jobs:
           $v = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
           if ("v$v" -ne $env:GITHUB_REF_NAME) { throw "tag $env:GITHUB_REF_NAME, Cargo.toml $v" }
       - run: rustup toolchain install stable --profile minimal
-      - name: Rust version (for the cache key)
-        id: rust
-        run: echo "v=$((rustc -V) -replace '[^\w.]+', '-')" >> $env:GITHUB_OUTPUT
-      # The dependencies (the windows crate above all) are compiled once per Rust version and Cargo.lock;
-      # only Tessel itself is built again. A tag run only reads the cache CI saved on main.
-      - uses: actions/cache/restore@v6
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-          key: cargo-${{ runner.os }}-${{ steps.rust.outputs.v }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: cargo-${{ runner.os }}-${{ steps.rust.outputs.v }}-
       - run: cargo test --release --locked
       - name: Build the setup and the zip
         run: |
