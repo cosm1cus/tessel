@@ -3,7 +3,7 @@
 //! carried out here (reading on the worker pool, file operations on their own threads).
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -66,12 +66,22 @@ fn post(d: Done) {
 // ---------- icons ----------
 
 /// File icons: one per extension (fast, no disk access), per file only for exe / lnk / ico and drives.
+/// A file's own icon is read on the worker threads (an exe is opened, an antivirus may scan it: a folder
+/// of programs would freeze the window); until it comes the icon of its kind is drawn.
 #[derive(Default)]
 struct FileIcons {
     by_kind: HashMap<String, Option<IWICBitmapSource>>,
     types: HashMap<String, String>,
-    shell: crate::shell::icons::Icons,
+    /// Own icons by (lowercase path, px); None: the file has none, its kind's icon is drawn.
+    own: HashMap<(String, i32), Option<IWICBitmapSource>>,
+    /// Asked for and not back yet.
+    asked: HashSet<(String, i32)>,
+    /// To ask the workers for after this frame.
+    want: Vec<(PathBuf, i32)>,
 }
+
+/// Own icons kept at most (a long scroll through a folder of programs).
+const OWN_ICONS_MAX: usize = 2000;
 
 fn shfileinfo(name: &str, dir: bool, flags: SHGFI_FLAGS) -> Option<SHFILEINFOW> {
     let w = wide(name);
@@ -85,8 +95,11 @@ impl FileIcons {
     fn get(&mut self, g: &Gfx, path: &Path, e: &Entry, px: i32) -> Option<IWICBitmapSource> {
         let ext = e.ext();
         let drive = path.parent().is_none();
-        if (drive || matches!(ext.as_str(), "exe" | "lnk" | "ico" | "url" | "msc" | "cpl" | "scr" | "appref-ms")) && !sftp::is_remote(path) {
-            return self.shell.for_path(g, &path.to_string_lossy(), px);
+        if (drive || matches!(ext.as_str(), "exe" | "lnk" | "ico" | "url" | "msc" | "cpl" | "scr" | "appref-ms"))
+            && !sftp::is_remote(path)
+            && let Some(img) = self.own(path, px)
+        {
+            return Some(img);
         }
         let key = if e.dir { format!("<dir>:{px}") } else { format!(".{ext}:{px}") };
         if let Some(v) = self.by_kind.get(&key) {
@@ -103,6 +116,29 @@ impl FileIcons {
         });
         self.by_kind.insert(key, v.clone());
         v
+    }
+
+    /// The file's own icon if it has come; asks the workers for it otherwise.
+    fn own(&mut self, path: &Path, px: i32) -> Option<IWICBitmapSource> {
+        let key = (path.to_string_lossy().to_lowercase(), px);
+        if let Some(v) = self.own.get(&key) {
+            return v.clone();
+        }
+        if self.asked.insert(key) {
+            self.want.push((path.to_path_buf(), px));
+        }
+        None
+    }
+
+    /// A worker read an own icon.
+    fn loaded(&mut self, g: &Gfx, path: &Path, px: i32, pic: Option<(u32, u32, Vec<u8>)>) {
+        let key = (path.to_string_lossy().to_lowercase(), px);
+        self.asked.remove(&key);
+        if self.own.len() >= OWN_ICONS_MAX {
+            self.own.clear();
+        }
+        let img = pic.and_then(|(w, h, px)| gfx::wic_from_pixels(g, w, h, &px));
+        self.own.insert(key, img);
     }
 
     /// "Text Document", "File folder"…
@@ -951,6 +987,7 @@ impl App {
                     self.m.listed(path, res);
                 }
                 Done::Peeked(p, pk) => self.m.peeked(p, pk),
+                Done::Icon(p, px, pic) => self.icons.loaded(&self.g, &p, px, pic),
                 Done::Thumb(p, pic) => match pic.and_then(|(w, h, px)| gfx::wic_from_pixels(&self.g, w, h, &px)) {
                     Some(img) => {
                         if self.thumbs.len() > 48 {
@@ -1125,6 +1162,10 @@ impl App {
             let mut c = Canvas::new(g, &rt);
             let ui = Ui { busy: *busy, caret: *caret, cap, thumbs, status: &cfg.status, git: git.as_ref().and_then(|g| g.1.as_deref()) };
             draw(&mut c, &lk, &lay, m, icons, &ui, &mut hits);
+        }
+        // own icons this frame needed: the newest go first, so the rows on screen come before old requests
+        for (p, px) in std::mem::take(&mut self.icons.want) {
+            self.pool.push(Job::Icon(p, px));
         }
         self.head_h = lay.head.h;
         if let Err(e) = unsafe { rt.EndDraw(None, None) } {
@@ -1511,7 +1552,7 @@ fn draw_sidebar(c: &mut Canvas, lk: &Look, r: RectF, m: &Model, icons: &mut File
             let mut x = rr.x + 8.0 * s;
             let ir = RectF::new(x, rr.y + (lk.row - lk.icon) / 2.0, lk.icon, lk.icon);
             let img = match &p.icon {
-                Some(target) => icons.shell.for_path(c.g, target, lk.icon.round() as i32),
+                Some(target) => icons.own(Path::new(target), lk.icon.round() as i32),
                 None => icons.get(c.g, &p.path, &Entry::folder(&p.label), lk.icon.round() as i32),
             };
             if let Some(img) = img {

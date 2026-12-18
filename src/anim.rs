@@ -42,6 +42,10 @@ struct Move {
     insets: (i32, i32, i32, i32),
     /// Last sent frame and where the window was before it (in GetWindowRect coordinates).
     sent: Option<(Rect, Rect)>,
+    /// To another monitor: the window glides at its old size and takes the new one on the last frame.
+    /// A size change every frame makes the app repaint every frame, which it cannot do that fast across
+    /// a whole screen (the move stutters); a plain move is done by DWM without the app.
+    slide: bool,
 }
 
 struct FadeRun {
@@ -137,12 +141,13 @@ pub fn animate(h: isize, from: Option<Rect>, to: Option<Rect>, mv: Spec, fade: O
     let mv = match to {
         Some(to) => {
             let from = from.unwrap_or(cur);
-            // very far away (another monitor) or from scratch: no animation
+            // no duration, already there or no size to start from: no animation
             if mv.ms == 0 || from.near(&to, 1) || from.w <= 0 || from.h <= 0 {
                 None
             } else {
                 moving = true;
-                Some(Move { from, to, start: now, spec: mv, insets, sent: None })
+                let slide = (from.w, from.h) != (to.w, to.h) && win::monitor_of(from) != win::monitor_of(to);
+                Some(Move { from, to, start: now, spec: mv, insets, sent: None, slide })
             }
         }
         // no new target: the movement already in progress continues
@@ -199,6 +204,13 @@ fn lerp(a: Rect, b: Rect, k: f32) -> Rect {
     Rect::new(f(a.x, b.x), f(a.y, b.y), f(a.w, b.w).max(1), f(a.h, b.h).max(1))
 }
 
+/// `from`'s size, its center going from `from`'s center to `to`'s.
+fn slide(from: Rect, to: Rect, k: f32) -> Rect {
+    let ((ax, ay), (bx, by)) = (from.center(), to.center());
+    let f = |a: i32, b: i32| a + ((b - a) as f32 * k).round() as i32;
+    Rect::new(f(ax, bx) - from.w / 2, f(ay, by) - from.h / 2, from.w, from.h)
+}
+
 fn raw(r: Rect, ins: (i32, i32, i32, i32)) -> Rect {
     Rect::new(r.x - ins.0, r.y - ins.1, r.w + ins.0 + ins.2, r.h + ins.1 + ins.3)
 }
@@ -211,7 +223,13 @@ fn progress(start: Instant, ms: u32) -> f32 {
 fn step_move(h: isize, m: &mut Move, now: &mut Rect) -> bool {
     let t = progress(m.start, m.spec.ms);
     let last = t >= 1.0;
-    let r = if last { m.to } else { lerp(m.from, m.to, m.spec.curve.at(t)) };
+    let r = if last {
+        m.to
+    } else if m.slide {
+        slide(m.from, m.to, m.spec.curve.at(t))
+    } else {
+        lerp(m.from, m.to, m.spec.curve.at(t))
+    };
     *now = r;
     // the app has not processed the previous frame yet (the window is where it was): skip this one,
     // unless it is the last. A window at its minimum size also counts as "processed", even if off target.
@@ -274,6 +292,16 @@ fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slide_keeps_the_size_and_moves_the_center() {
+        let (from, to) = (Rect::new(0, 0, 1000, 600), Rect::new(-1080, 200, 1000, 1800));
+        assert_eq!(slide(from, to, 0.0), from);
+        let mid = slide(from, to, 0.5);
+        assert_eq!((mid.w, mid.h), (1000, 600));
+        assert_eq!(mid.center(), ((500 - 580) / 2, (300 + 1100) / 2));
+        assert_eq!(slide(from, to, 1.0).center(), to.center());
+    }
 
     #[test]
     fn easing_and_lerp() {

@@ -47,6 +47,10 @@ static STARTED: AtomicBool = AtomicBool::new(false);
 
 const WM_OV_UPDATE: u32 = WM_APP + 21;
 const TIMER_ROTATE: usize = 1;
+/// A last look at the target once it stopped moving: a location event can be missed (one that came in while
+/// the border was busy redrawing), and without it the border would stay where the window was.
+const TIMER_SETTLE: usize = 2;
+const SETTLE_MS: u32 = 120;
 /// Rotation frame, ~30 Hz, not every display frame (`frames`): each frame redraws and uploads
 /// a bitmap the size of the window, and a turn of several seconds looks no smoother at 180 Hz.
 /// The angle follows the time, so the speed does not depend on this.
@@ -167,6 +171,13 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
             sync(true);
             LRESULT(0)
         }
+        WM_TIMER if wp.0 == TIMER_SETTLE => {
+            unsafe {
+                let _ = KillTimer(Some(h), TIMER_SETTLE);
+            }
+            sync(true);
+            LRESULT(0)
+        }
         WM_NCHITTEST => LRESULT(HTTRANSPARENT as isize),
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         _ => unsafe { DefWindowProcW(h, m, wp, lp) },
@@ -178,16 +189,26 @@ unsafe extern "system" fn on_location(_: HWINEVENTHOOK, _: u32, h: HWND, id_obj:
     if id_obj != 0 || id_child != 0 {
         return;
     }
-    let target = OV.with(|o| o.try_borrow().ok().and_then(|o| o.as_ref().map(|o| o.target)).unwrap_or(0));
+    let Some((target, ov)) = OV.with(|o| o.try_borrow().ok().and_then(|o| o.as_ref().map(|o| (o.target, o.hwnd)))) else {
+        // the border is in the middle of an update: look again right after it instead of losing the move
+        poke();
+        return;
+    };
     if target != 0 && val(h) == target {
         sync(false);
+        unsafe {
+            SetTimer(Some(ov), TIMER_SETTLE, SETTLE_MS, None);
+        }
     }
 }
 
 /// Bring the border in line with the desired state. `full`: re-read the target and the style.
 fn sync(full: bool) {
     OV.with(|cell| {
-        let Ok(mut guard) = cell.try_borrow_mut() else { return };
+        let Ok(mut guard) = cell.try_borrow_mut() else {
+            poke(); // busy: run again once the current update is done
+            return;
+        };
         let Some(ov) = guard.as_mut() else { return };
         if full {
             let want = WANT.lock().unwrap().clone();

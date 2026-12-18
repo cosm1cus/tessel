@@ -52,6 +52,8 @@ pub struct Monitor {
 
 /// How long after a launch new windows still open on the monitor it started from.
 const LAUNCH_WINDOW: Duration = Duration::from_secs(10);
+/// How long the later windows of a launched app still follow it to its monitor (since its last window).
+const LAUNCH_CHAIN: Duration = Duration::from_secs(60);
 /// How long the layout waits for a window to tell its minimum size (a busy app is skipped).
 const MIN_ASK_MS: u32 = 50;
 
@@ -86,6 +88,9 @@ pub struct Wm {
     /// Monitor something was just launched from (hotkey, launcher, dock) and when:
     /// windows that appear soon after open there, even if focus moved meanwhile.
     launch_from: Option<(usize, Instant)>,
+    /// Processes whose windows opened on a monitor because they were launched from it: their later
+    /// windows (a splash, then the main window; a helper process) go there too. (pid, monitor, when)
+    launched: Vec<(u32, usize, Instant)>,
     /// The real Explorer taskbar window: TaskbarCreated is broadcast by others too (our tray as well),
     /// so we restart only when this window has changed.
     explorer_tray: isize,
@@ -135,6 +140,7 @@ impl Wm {
             suppress_follow_until: Instant::now(),
             last_rehook: Instant::now(),
             launch_from: None,
+            launched: Vec::new(),
             explorer_tray: taskbar::explorer_tray().map(win::val).unwrap_or(0),
             shell_pid: 0,
             last_state: None,
@@ -376,7 +382,7 @@ impl Wm {
         self.pending.remove(&h);
         let (mut ws, mut why) = match ws_hint {
             Some(w) => (w, "its position"),
-            None => self.new_window_ws(),
+            None => self.new_window_ws(h),
         };
         if let Some(r) = &rule {
             match r.action {
@@ -462,14 +468,42 @@ impl Wm {
 
     /// Where a newly opened window goes: the monitor it was launched from if that was
     /// recent (focus may have moved while the app was starting), otherwise the focused one.
-    fn new_window_ws(&self) -> (usize, &'static str) {
+    fn new_window_ws(&mut self, h: isize) -> (usize, &'static str) {
+        self.launched.retain(|(_, _, at)| at.elapsed() < LAUNCH_CHAIN);
+        let pid = win::pid(h);
         if let Some((m, at)) = self.launch_from
             && at.elapsed() < LAUNCH_WINDOW
             && let Some(mon) = self.mons.get(m)
         {
-            return (mon.ws, "launched from this monitor");
+            let ws = mon.ws;
+            self.note_launched(pid, m);
+            return (ws, "launched from this monitor");
+        }
+        // a later window of an app launched a moment ago (Steam: the updater, then the client, then its helpers)
+        if !self.launched.is_empty() && pid != 0 {
+            let parent = win::parent_pid(pid);
+            let hit = self.launched.iter().rev().find(|(p, _, _)| *p == pid || (parent != 0 && *p == parent)).map(|(_, m, _)| *m);
+            if let Some(m) = hit
+                && let Some(mon) = self.mons.get(m)
+            {
+                let ws = mon.ws;
+                self.note_launched(pid, m);
+                return (ws, "its app was launched from this monitor");
+            }
         }
         (self.current_ws(), "focused monitor")
+    }
+
+    /// Remember (or refresh) a process placed by a launch, see `launched`.
+    fn note_launched(&mut self, pid: u32, mon: usize) {
+        if pid == 0 {
+            return;
+        }
+        self.launched.retain(|(p, _, _)| *p != pid);
+        self.launched.push((pid, mon, Instant::now()));
+        if self.launched.len() > 32 {
+            self.launched.remove(0);
+        }
     }
 
     /// Remember the monitor a launch started from (see `new_window_ws`).
@@ -1370,6 +1404,12 @@ impl Wm {
                 return;
             }
             match self.ws_monitor(ws) {
+                Some(m) if m != self.focused_mon && Instant::now() < self.suppress_follow_until => {
+                    // Windows activated a window on another monitor by itself (after a close): stay here
+                    log::debug(format!("ignoring activation of {h:#x} on monitor {} right after a close", m + 1));
+                    let cur = self.current_ws();
+                    self.focus_ws(cur, false);
+                }
                 Some(m) => {
                     self.focused_mon = m;
                     self.ws[ws].focus = Some(h);
@@ -1394,7 +1434,8 @@ impl Wm {
         {
             // the desktop spans all monitors, so it cannot tell us the monitor
             let m = self.monitor_of_rect(&r);
-            if m != self.focused_mon {
+            // right after a close Windows activates whatever it likes; that is not the user moving
+            if m != self.focused_mon && Instant::now() >= self.suppress_follow_until {
                 let i = win::info(h);
                 log::info(format!(
                     "focused monitor {} → {} (unmanaged window [{}] {})",
@@ -1546,15 +1587,19 @@ impl Wm {
     }
 
     fn on_tick(&mut self) {
+        crate::stall::step("tick: dead windows");
         // windows that disappeared without an event
         let dead: Vec<isize> = self.wins.keys().copied().filter(|h| !win::exists(*h)).collect();
         for h in dead {
             self.unmanage(h);
         }
         if self.cfg.general.hide_taskbar {
+            crate::stall::step("tick: taskbar");
             taskbar::hide_windows();
         }
+        crate::stall::step("tick: game mode");
         self.update_game_mode();
+        crate::stall::step("tick: keyboard hook");
         // Windows silently removes an LL hook if its callback ever "hangs". Reinstall it with no gap.
         if hook::looks_dead(last_input_age_ms()) && self.last_rehook.elapsed() > Duration::from_secs(30) {
             self.last_rehook = Instant::now();
@@ -1648,11 +1693,15 @@ impl Wm {
                 return;
             }
         }
+        crate::stall::step("layout");
         self.flush();
+        crate::stall::step("state");
         self.dump_state();
         self.publish_state();
         self.send_replies();
+        crate::stall::step("border");
         self.update_border();
+        crate::stall::step("opacity");
         self.update_opacity();
     }
 

@@ -26,6 +26,24 @@ pub const STATS_EVERY: Duration = Duration::from_secs(30 * 60);
 static BUSY_SINCE: AtomicU64 = AtomicU64::new(0);
 /// What the current batch contains (for the log).
 static WHAT: Mutex<String> = Mutex::new(String::new());
+/// The step of the batch running now ("layout", "border"…), so a stuck line says where it is stuck.
+static STEP: Mutex<&'static str> = Mutex::new("");
+
+/// The batch goes on to `step` (shown in slow/stuck lines).
+pub fn step(step: &'static str) {
+    if let Ok(mut s) = STEP.lock() {
+        *s = step;
+    }
+}
+
+/// "Tick" or "Tick (in border)".
+fn what_now() -> String {
+    let what = WHAT.lock().map(|w| w.clone()).unwrap_or_default();
+    match STEP.lock().map(|s| *s).unwrap_or("") {
+        "" => what,
+        s => format!("{what} (in {s})"),
+    }
+}
 
 fn now() -> u64 {
     unsafe { GetTickCount64() }
@@ -36,6 +54,7 @@ pub fn begin(what: String) {
     if let Ok(mut w) = WHAT.lock() {
         *w = what;
     }
+    step("");
     BUSY_SINCE.store(now(), Ordering::SeqCst);
 }
 
@@ -47,8 +66,7 @@ pub fn end() {
     }
     let ms = now().saturating_sub(since);
     if ms >= SLOW_MS {
-        let what = WHAT.lock().map(|w| w.clone()).unwrap_or_default();
-        crate::log::warn(format!("slow: {ms} ms handling {what}"));
+        crate::log::warn(format!("slow: {ms} ms handling {}", what_now()));
     }
 }
 
@@ -103,8 +121,7 @@ pub fn start() {
                 }
                 let ms = now().saturating_sub(since);
                 if ms >= report_at {
-                    let what = WHAT.lock().map(|w| w.clone()).unwrap_or_default();
-                    crate::log::warn(format!("stuck: the core has been busy for {:.1} s handling {what}", ms as f64 / 1000.0));
+                    crate::log::warn(format!("stuck: the core has been busy for {:.1} s handling {}", ms as f64 / 1000.0, what_now()));
                     report_at = report_at.saturating_mul(2);
                 }
             }

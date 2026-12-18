@@ -16,6 +16,8 @@ pub enum Job {
     Stamps(Vec<(PathBuf, u64)>),
     /// A picture preview at most this many pixels big.
     Thumb(PathBuf, i32),
+    /// The icon of this very file (an exe, a shortcut, a drive), this many pixels big.
+    Icon(PathBuf, i32),
 }
 
 pub enum Done {
@@ -23,6 +25,7 @@ pub enum Done {
     Peeked(PathBuf, Peek),
     Changed(Vec<PathBuf>),
     Thumb(PathBuf, Option<(u32, u32, Vec<u8>)>),
+    Icon(PathBuf, i32, Option<(u32, u32, Vec<u8>)>),
     Op(super::ops::OpResult),
     Status(String, bool),
 }
@@ -84,6 +87,10 @@ fn work(j: Job) -> Done {
         Job::Thumb(p, px) => {
             let t = super::ops::thumbnail(&p, px);
             Done::Thumb(p, t)
+        }
+        Job::Icon(p, px) => {
+            let pic = super::ops::shell_icon(&p, px);
+            Done::Icon(p, px, pic)
         }
         Job::Stamps(v) => Done::Changed(v.into_iter().filter(|(p, s)| entry::stamp(p) != *s).map(|(p, _)| p).collect()),
     }

@@ -967,11 +967,21 @@ pub fn properties(owner: HWND, path: &Path) {
 /// A thumbnail from the shell (pictures, videos, PDFs… anything with a thumbnail handler) at most `px` big:
 /// (width, height, premultiplied BGRA top-down). None when there is no real thumbnail (no icon fallback).
 pub fn thumbnail(path: &Path, px: i32) -> Option<(u32, u32, Vec<u8>)> {
+    shell_pixels(path, px, SIIGBF_RESIZETOFIT | SIIGBF_THUMBNAILONLY)
+}
+
+/// The icon of this very file (an exe's own, a shortcut's target's, a drive's) as BGRA pixels.
+/// Reading it can take a while (the file is opened, an antivirus may scan it): call it off the window thread.
+pub fn shell_icon(path: &Path, px: i32) -> Option<(u32, u32, Vec<u8>)> {
+    shell_pixels(path, px, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK)
+}
+
+fn shell_pixels(path: &Path, px: i32, flags: SIIGBF) -> Option<(u32, u32, Vec<u8>)> {
     use windows::Win32::Graphics::Gdi::*;
     let w = wide(&path.to_string_lossy());
     unsafe {
         let f: IShellItemImageFactory = SHCreateItemFromParsingName(PCWSTR(w.as_ptr()), None).ok()?;
-        let hb = f.GetImage(SIZE { cx: px, cy: px }, SIIGBF_RESIZETOFIT | SIIGBF_THUMBNAILONLY).ok()?;
+        let hb = f.GetImage(SIZE { cx: px, cy: px }, flags).ok()?;
         let mut bm = BITMAP::default();
         GetObjectW(hb.into(), std::mem::size_of::<BITMAP>() as i32, Some(&mut bm as *mut BITMAP as *mut _));
         let (bw, bh) = (bm.bmWidth, bm.bmHeight.abs());

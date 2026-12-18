@@ -112,3 +112,11 @@ lto = "thin"
 codegen-units = 1
 panic = "unwind"
 debug = "line-tables-only"
+
+# For working on the code: optimized, but incremental and without LTO, so a small change rebuilds in
+# seconds. `cargo build --profile fast` / `cargo test --profile fast`; releases still use `release`.
+[profile.fast]
+inherits = "release"
+lto = false
+codegen-units = 256
+incremental = true

@@ -57,10 +57,37 @@ pub fn title(h: isize) -> String {
     String::from_utf16_lossy(&buf[..n.max(0) as usize])
 }
 
+/// The monitor (HMONITOR) that has most of `r`.
+pub fn monitor_of(r: Rect) -> isize {
+    use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromRect};
+    let rc = RECT { left: r.x, top: r.y, right: r.right(), bottom: r.bottom() };
+    unsafe { MonitorFromRect(&rc, MONITOR_DEFAULTTONEAREST) }.0 as isize
+}
+
 pub fn pid(h: isize) -> u32 {
     let mut pid = 0u32;
     unsafe { GetWindowThreadProcessId(hwnd(h), Some(&mut pid)) };
     pid
+}
+
+/// The process that started `pid` (0 when unknown). Takes a process snapshot: not for every event.
+pub fn parent_pid(pid: u32) -> u32 {
+    use windows::Win32::System::Diagnostics::ToolHelp::*;
+    unsafe {
+        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return 0 };
+        let mut e = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut ok = Process32FirstW(snap, &mut e).is_ok();
+        let mut parent = 0;
+        while ok {
+            if e.th32ProcessID == pid {
+                parent = e.th32ParentProcessID;
+                break;
+            }
+            ok = Process32NextW(snap, &mut e).is_ok();
+        }
+        let _ = windows::Win32::Foundation::CloseHandle(snap);
+        parent
+    }
 }
 
 /// The process exe name (e.g. "chrome.exe"). Empty if access is denied.
