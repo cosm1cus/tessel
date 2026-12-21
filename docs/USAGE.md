@@ -1,0 +1,173 @@
+# Using Tessel: keys and features
+
+Every shortcut and what each part of Tessel does out of the box. To change any of it, see the
+[customization guide](customization/README.md).
+
+- [First steps](#first-steps)
+- [Keys](#keys): [left free on purpose](#left-free-on-purpose), [with the mouse](#with-the-mouse)
+- [Bar](#bar) · [Dock](#dock)
+- [Launcher](#launcher-ctrlspace): [apps](#apps), [folders](#folders), [start](#start)
+- [File manager](#file-manager-alte)
+- [Effects](#effects) · [Themes](#themes)
+- [When something goes wrong](#when-something-goes-wrong)
+
+## First steps
+
+Alt+H/J/K/L moves the focus, Alt+1…9 switches workspaces, Ctrl+Space opens the launcher,
+Alt+/ shows every key, Alt+Shift+E quits (everything comes back as it was).
+
+The keys below use the **left** Alt only, and they work in any keyboard layout. One line of config
+moves them all to Win: see [recipe 1](customization/README.md#1-use-win-instead-of-alt).
+
+## Keys
+
+| Keys | Action |
+|---|---|
+| Alt + H / J / K / L | focus left / down / up / right (across monitors too) |
+| Alt + Shift + H/J/K/L | move the window in that direction (to another monitor too) |
+| Alt + Ctrl + H/J/K/L | resize |
+| Alt + 1…9 | workspace 1…9, like in i3/Hyprland: each one lives on its own monitor. If it is on another monitor, focus and cursor go there; an empty one opens where you are now. A 1–9 strip briefly appears on that monitor |
+| Alt + Ctrl + Shift + H/J/K/L | move the current workspace to the neighbouring monitor (that one hands its workspace over here) |
+| Alt + Shift + 1…9 | move the window to a workspace (focus stays on the current one) |
+| Alt + [ / ] | previous / next non-empty workspace on this monitor |
+| Alt + V | toggle split direction (side by side ↔ stacked) |
+| Alt + F | fullscreen on the monitor / back |
+| Alt + Shift + Space | floating / tiled |
+| Alt + Q | close the window |
+| Ctrl + Space | launcher (press again to hide) |
+| Alt + / | key cheatsheet: every key of your config on one screen, grouped; any key closes it |
+| Alt + S | show / hide the scratchpad (windows on top of everything, centred on the monitor) |
+| Alt + Shift + S | send the window to the scratchpad; inside the scratchpad, bring it back to the current workspace |
+| Alt + Shift + Enter | Windows Terminal |
+| Alt + E | file manager `tessel-files` |
+| Alt + Shift + F | file search on all drives (`tessel-files --find`) |
+| Alt + M | workspace layout: dwindle ↔ master (Alt+Ctrl+M / Alt+Ctrl+Shift+M: more / fewer master windows) |
+| Alt + R | resize mode: H/J/K/L without Alt (Shift moves), Esc or Enter exits |
+| Alt + Shift + R | reload config |
+| Alt + Shift + P | pause (all keys work normally again) |
+| Alt + Shift + E | quit Tessel |
+
+### Left free on purpose
+
+- Win and all standard Win combinations;
+- Alt+Tab and Alt+F4;
+- Alt+arrows: back/forward in browsers;
+- Alt+Enter: new line inside a cell in Excel.
+
+### With the mouse
+
+- drag a tiled window onto another one and they swap places;
+- drag a window to another monitor and it moves to that monitor's workspace.
+
+## Bar
+
+At the top of every monitor; the space under it is reserved (AppBar), so tiles never cover it.
+
+- Left: the diamond (click opens the launcher, right click opens the Start menu; amber means paused with Alt+Shift+P,
+  purple means game mode),
+  workspaces 01–09 (the current one in brackets, blue means visible on another monitor, a dot means it has windows;
+  click to switch, scroll for the neighbouring one), `S·n`: windows in the scratchpad.
+- Centre: the focused window. Hovering a tray icon shows its tooltip here.
+- Right: tray (primary monitor only; icons beyond `tray_max` go under an arrow), CPU and memory,
+  network, volume (scroll ±2, right click mutes), keyboard layout (click: Win+Space), clock (English day
+  and month names by default, `lang = "uk"` in `[bar.module.clock]` for Ukrainian).
+- A click on the clock, volume, network, CPU or memory opens its popup: a calendar, the sound mixer with
+  output devices, the adapters and Wi-Fi networks, CPU / memory graphs with the busiest apps
+  ([details](customization/bar.md#popups)). The right click keeps the old action (Win+N, mute,
+  Win+A, Task Manager).
+- Hides when a fullscreen game is running on the monitor.
+
+## Dock
+
+**Off by default** (`[dock] enabled = false`). When enabled, it sits at the bottom of every monitor
+(`monitors = "primary"`: primary monitor only). First come the pinned apps from `[dock] pinned`, then, after a
+separator, the remaining open apps grouped by program.
+
+- Click: no windows, launch it; has windows, switch to the most recently active one; click again for the next window
+  of that app.
+- Right click: previous window; middle click or Shift+click: new window.
+- Under the icon: a bar means focused, dots show how many windows (dim ones are on hidden workspaces).
+- `autohide = true`: the dock hides and slides out when the mouse is near the bottom edge (no space is reserved).
+
+## Launcher (Ctrl+Space)
+
+Three tabs: **Apps / Folders / Start**. Switch with Ctrl+Tab (back with Ctrl+Shift+Tab) or a click.
+The launcher always opens on "Apps".
+
+### Apps
+- Apps from the Start menu (both classic and Microsoft Store), fuzzy search: `vsc` → Visual Studio Code.
+  Understands queries typed in the wrong keyboard layout (`срк` → Chrome) and transliteration (`тел` → Telegram).
+- Frequently and recently launched apps rank higher; with an empty query you get the history.
+- Open windows: search by title, Enter switches to the window.
+- `2*(3+4)` or `= …`: calculator, Enter copies the result.
+- `> command`: run it; `? query`: Google search.
+- ↑↓, Tab, Ctrl+J/K: select; Enter: launch; Ctrl+Shift+Enter: run as administrator; Esc: close.
+- The input line behaves like a normal text field: ←/→, Home/End, Shift selects, Ctrl moves by words;
+  Ctrl+A / C / X / V; Backspace / Delete (with Ctrl, a whole word); typing replaces the selection.
+  The same applies in `tessel-dmenu`.
+
+### Folders
+- Folders on all NTFS drives, like Everything: the core reads the MFT and then follows the change journal (USN),
+  so new and renamed folders show up within ~2 s. Requires admin rights (`run-admin.cmd`);
+  without them the tab says so.
+- `/` as the first character in "Apps" jumps straight here. Several words work: `tessel src`.
+- With an empty query: recently opened folders, Desktop, Downloads, Documents.
+- Enter opens in Explorer; Ctrl+Enter opens Windows Terminal in that folder; Shift+Enter copies the path.
+
+### Start
+- Like the Start menu: a grid of pinned apps on top (in the same order as in Start), below it all
+  apps alphabetically with letter headers.
+- Arrows move through the grid and the list, the wheel scrolls, Enter launches.
+- Start typing to jump to search in "Apps".
+- Pinned apps are read via `Export-StartLayout` and cached in `%LOCALAPPDATA%\tessel\start-layout.json`;
+  they are re-read only when you change the pinned apps in Start.
+
+## File manager (Alt+E)
+
+`tessel-files` is a yazi-style file manager in the Tessel look: three columns (parent / current / preview),
+vim keys (`hjkl`, `gg`/`G`, `/` search, `f` filter, visual mode), tabs, **a clipboard shared with Explorer**
+(`y` / `x` / `p` here, Ctrl+V there and back), copying with the usual Windows progress window, the Recycle Bin
+and `u` to undo (including restoring from the Recycle Bin), **archives as folders** (zip / 7z / rar / tar…,
+`E` unpacks, `Z` packs; 7-Zip if installed, else Windows' tar), picture previews, bulk rename in your editor,
+its own theme-drawn title bar, bookmarks and a command line, and **file search on all drives** (`S`,
+`F` in the current folder, **Alt+Shift+F** from anywhere; the core's NTFS index, milliseconds).
+`?` inside lists every key. It is a normal window, so it is tiled like any app. Reference:
+[files.md](customization/files.md).
+
+## Effects
+
+- `animation_ms = 180`: tiles glide smoothly to their new place (0 disables it). Frames are synced to the
+  monitor refresh rate; a slow app skips intermediate frames instead of slowing the animation down.
+- `inactive_opacity = 0.9`: unfocused windows are slightly transparent (1.0 disables it). Always opaque:
+  the focused window, fullscreen windows, apps listed in `opacity_ignore`; in game mode and while paused, all windows.
+  If a window already had its own transparency (consoles), it is multiplied by ours and restored afterwards.
+  After a crash the guard restores transparency from the journal.
+
+## Themes
+
+Four themes come with Tessel: `neon` (the default), `nord`, `paper` and `nocturne`. Switch with one line
+at the top of `config.toml`, for example `theme = "nord"`. The screenshots are in the
+[README](../README.md#themes); making your own theme is in [theme.md](customization/theme.md).
+
+### The "nocturne" theme
+
+Graphite and smoked glass like a clear PSP shell, brushed silver and a chrome clock, white XMB-style glow
+on the selection, a silver XMB wave on the bar, launcher and workspace OSD, wide Y2K numerals (Michroma),
+a chrome border on the focused window and a single drop of blood red (the dots under busy workspaces).
+Enable it with `theme = "nocturne"` in `config.toml`. Its wallpapers are generated locally
+(they are not in git):
+
+```powershell
+cargo run --release --example wallpaper
+```
+
+The files appear in `assets\wallpapers\` (2560×1440 and 1080×1920; for other sizes use
+`cargo run --release --example wallpaper -- 3840x2160`).
+
+## When something goes wrong
+
+- **Alt+Shift+P** pauses Tessel: every key works as usual until you press it again.
+- **Alt+Shift+E** quits. The windows, their transparency and the taskbar come back as they were.
+- If Tessel crashes, a separate guard process restores hidden windows and the taskbar by itself.
+
+More, with the logs and starting over: [customization guide](customization/README.md#when-something-goes-wrong).

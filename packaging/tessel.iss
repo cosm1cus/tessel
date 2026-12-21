@@ -70,7 +70,7 @@ Filename: "powershell.exe"; \
   Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\set-default-files.ps1"" -Exe ""{app}\tessel-files.exe"""; \
   StatusMsg: "Making tessel-files open folders..."; Flags: runhidden waituntilterminated runasoriginaluser; Tasks: files
 Filename: "schtasks.exe"; Parameters: "/run /tn Tessel"; Flags: runhidden waituntilterminated; Tasks: start
-Filename: "{app}\README.md"; Description: "Read the README (keys and customization)"; Flags: postinstall shellexec skipifsilent unchecked nowait
+Filename: "{app}\docs\USAGE.md"; Description: "Read the guide to keys and features"; Flags: postinstall shellexec skipifsilent unchecked nowait
 
 [UninstallRun]
 Filename: "powershell.exe"; \

@@ -2,10 +2,12 @@
 
 This guide starts with where the files are and how changes apply. Then come recipes for the things
 people change first, from the modifier key to their own bar modules. Each recipe links to the full
-reference for its part.
+reference for its part. What every key does out of the box is in [Keys and features](../USAGE.md).
 
 - [Where things are](#where-things-are)
 - [How changes apply](#how-changes-apply)
+- Ready-made setups: [Hyprland look on Win](#hyprland-look-with-win-as-the-modifier) ·
+  [quiet and light](#quiet-and-light) · [two monitors and games](#two-monitors-and-games)
 - Recipes:
   [modifier key](#1-use-win-instead-of-alt) ·
   [theme](#2-pick-a-theme-or-make-your-own) ·
@@ -51,6 +53,98 @@ catch people out:
   a misspelled color token or a command that does not exist.
 - **A broken value never stops Tessel.** It logs a warning and uses the default for that value. If the
   whole file does not parse, Tessel starts with the default config and says so in the log.
+
+## Ready-made setups
+
+Three complete looks to start from. Your `config.toml` is a full copy of the defaults, so every section
+below is **already in it**, often with these lines commented out with `#`. Find the section, then change
+the value or remove the `#`. Do not paste a second `[gaps]` or `[bar]` header under the first one: a
+section may appear only once in a TOML file. `[[rules]]` blocks are a list, so new ones simply go next
+to the others.
+
+Save, press **Alt+Shift+R**, and check the file with `tessel.exe --check` if something looks off.
+
+### Hyprland look with Win as the modifier
+
+The nocturne theme, wider gaps, round corners, a gradient border, and windows that pop in while
+workspaces slide.
+
+```toml
+theme = "nocturne"          # at the top, before the first [section]
+
+[general]
+mod = "win"                 # every $mod key moves from the left Alt to Win
+
+[gaps]
+inner = 6
+outer = 12
+
+[decor]
+corners = "round"
+
+[decor.border]
+mode = "overlay"            # Tessel's own border, with a gradient
+width = 2
+active = ["accent", "accent3"]
+
+[decor.animations]
+open = { style = "pop", ms = 160 }
+workspace = { style = "slide", ms = 220 }
+```
+
+### Quiet and light
+
+The light theme, no animations or transparency, thin gaps, and a small bar at the bottom with only the
+workspaces, tray, keyboard layout and clock.
+
+```toml
+theme = "paper"             # the light theme
+
+[effects]
+animation_ms = 0            # windows jump into place
+inactive_opacity = 1.0      # no transparency
+
+[gaps]
+inner = 4
+outer = 4
+smart_gaps = true           # no gaps around a single window
+
+[bar]
+left = ["workspaces"]
+center = []
+right = ["tray", "kbd", "clock"]
+
+[style.bar]
+position = "bottom"
+height = 24
+```
+
+### Two monitors and games
+
+Workspaces pinned to monitors, a smaller bar on the second monitor, and apps that always open on their
+own workspace. Fullscreen games are already left alone (`game_mode = true` in `[general]`): the bar
+hides on that monitor and the keys stay out of the game's way.
+
+```toml
+[workspaces]
+"1" = "primary"
+"8" = "2"                   # chats on the second monitor
+"9" = "primary"             # games on the main one
+
+[bar.monitor."2"]
+right = ["cpu", "mem", "clock"]
+
+[[rules]]
+match_exe = "Telegram.exe"
+workspace = 8
+
+[[rules]]
+match_exe = "steam.exe"
+workspace = 9
+```
+
+`tessel.exe --list` shows your monitors with their numbers, and `tessel-msg inspect` prints a ready
+rule for any window ([recipe 5](#5-window-rules)).
 
 ## Recipes
 
@@ -374,12 +468,16 @@ private first.
 
 ## Reference
 
-| Part | File |
-|---|---|
-| Themes, `[style.*]`, `include`, `--check` | [theme.md](theme.md) |
-| Bar: modules, formats, actions, popups, custom modules | [bar.md](bar.md) |
-| Launcher, its tabs, prefixes, actions, `tessel-dmenu` | [launcher.md](launcher.md) |
-| Windows: rules, decorations, border, animations, gaps, layouts | [windows.md](windows.md) |
-| tessel-files: keys, settings, archives, SFTP, search | [files.md](files.md) |
-| `tessel-msg`, JSON, events, hooks, submaps | [scripting.md](scripting.md) |
-| `[keys]`, `$mod`, submaps, hooks in short | [cli.md](cli.md) |
+Each page lists every key of its part.
+
+| What | Where | Reference |
+|---|---|---|
+| Theme: color tokens, gradients, fonts, sizes, styles of the bar / launcher / OSD / dock / border | `theme = "nord"`, `themes\<name>.toml`, targeted overrides in `[style.<section>]`; `include = [...]` splits the config into files | [theme.md](theme.md) |
+| A waybar-style bar: modules on the left / centre / right, separate sets per monitor, formats, click and scroll actions, state thresholds, per-module styling; media, battery, disk, gpu (NVIDIA), text; **custom script modules** (`custom/<name>`, text or JSON, on an interval or streaming) | `[bar]`, `[bar.module.*]`, `[style.bar]` | [bar.md](bar.md) |
+| A wofi/rofi-style launcher: size and look, tabs, sources, key actions, **custom entries**, **prefixes** (`yt query`), **custom tabs** (folders, entries or a script in rofi mode), exclusions for folder search | `[launcher]`, `[[launcher.entry]]`, `[[launcher.prefix]]`, `[[launcher.tab]]`, `[style.launcher]` | [launcher.md](launcher.md) |
+| `tessel-dmenu`: lines from stdin → pick one → stdout (like `wofi --dmenu`) | `"a`nb" \| tessel-dmenu -p "Pick"` | [launcher.md](launcher.md) |
+| `tessel-files`: settings, bookmarks, your own keys, look | `[files]`, `[files.keys]`, `[files.bookmarks]`, `[style.files]` | [files.md](files.md) |
+| `tessel-msg`: commands, state as JSON, event subscription | `tessel-msg workspace 3`, `tessel-msg state`, `tessel-msg subscribe` | [scripting.md](scripting.md) |
+| Event hooks (workspace, focus, window opened / closed, monitors, game, pause), autostart; key submaps | `[hooks]`, `[keys.submap.<name>]` | [scripting.md](scripting.md) |
+| Windows: regex rules, size / position / opacity / no animation / no border; DWM corners, dark title bar, colors, Mica / Acrylic; a custom gradient overlay border; bezier animations, window pop-in, workspace slide; master layout; per-workspace gaps, smart gaps | `[[rules]]`, `[decor]`, `[decor.border]`, `[decor.animations]`, `[layout]`, `[gaps]` | [windows.md](windows.md) |
+| `[keys]`, `$mod`, submaps, hooks in short | `[keys]`, `[keys.submap.<name>]` | [cli.md](cli.md) |
