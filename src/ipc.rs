@@ -114,7 +114,7 @@ pub enum Event {
     },
     /// Show / hide the key cheatsheet (Alt+/).
     Cheatsheet,
-    /// Show / hide a bar popup ("calendar", "sound", "network", "cpu", "memory", "gpu").
+    /// Show / hide a bar popup ("calendar", "sound", "network", "cpu", "memory", "gpu", "notifications").
     Popup { name: String },
     /// The core is shutting down; the shell should exit too.
     Quit,

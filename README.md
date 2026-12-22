@@ -34,16 +34,15 @@
 
 - **Tiling that stays out of the way.** Dwindle and master layouts, nine workspaces that live on their own
   monitors (as in i3), window groups with tabs, a scratchpad, floating and fullscreen windows, resize mode
-  and key submaps. Win and
-  all standard Windows shortcuts keep working; Tessel uses the left Alt (or Win, with one line of config).
+  and key submaps. Win and all standard Windows shortcuts keep working; Tessel uses the left Alt (or Win,
+  with one line of config).
 - **A bar like waybar.** Workspaces, the focused window, tray, CPU / memory / GPU, network, volume,
   keyboard layout, clock, media, battery, disk, and your own script modules. Clicks open popups: a
   calendar, the sound mixer, networks, graphs. A notification center keeps Windows toasts.
 - **A launcher like rofi** (Ctrl+Space). It finds apps by fuzzy search, even typed in the wrong keyboard
-  layout. It also lists open windows, has a calculator, and searches folders on every NTFS drive in
+  layout. It also lists open windows, has a calculator, searches folders on every NTFS drive in
   milliseconds (it reads the MFT, like Everything), keeps a clipboard history and finds emoji by name.
-  Custom entries, prefixes and tabs are a few lines
-  of config.
+  Custom entries, prefixes and tabs are a few lines of config.
 - **tessel-files** (Alt+E), a file manager in the spirit of yazi: three columns, vim keys, tabs and a
   clipboard shared with Explorer. Archives and SFTP servers open as folders. It previews files,
   searches every drive, renames in bulk and asks before every delete.
@@ -72,7 +71,7 @@
     <td width="50%"><img src="docs/images/calendar.png" alt="The calendar popup of the clock"></td>
   </tr>
   <tr>
-    <td align="center"><b>Launcher</b>: apps, windows, folders, a calculator</td>
+    <td align="center"><b>Launcher</b>: apps, windows, folders, a calculator, clipboard history, emoji</td>
     <td align="center"><b>Bar popups</b>: calendar, sound, network, CPU, memory, GPU</td>
   </tr>
 </table>
@@ -131,7 +130,7 @@ All the keys and features: [Keys and features](docs/USAGE.md).
 
 | Page | What is in it |
 |---|---|
-| [Keys and features](docs/USAGE.md) | Every shortcut; the bar, dock, launcher and tessel-files; effects and themes |
+| [Keys and features](docs/USAGE.md) | Every shortcut; window groups; the bar, dock, launcher and tessel-files; effects and themes |
 | [Customization guide](docs/customization/README.md) | Where the config is, ready-made setups to copy, and recipes with examples |
 | Reference: [theme](docs/customization/theme.md) · [bar](docs/customization/bar.md) · [launcher](docs/customization/launcher.md) · [windows](docs/customization/windows.md) · [tessel-files](docs/customization/files.md) · [scripting](docs/customization/scripting.md) · [keys and CLI](docs/customization/cli.md) | Every key of the config |
 | [Development](docs/DEVELOPMENT.md) | Building, the scripts in the repo, logs, the test suites |
@@ -145,12 +144,13 @@ All the keys and features: [Keys and features](docs/USAGE.md).
   through Windows' own `ssh.exe`.
 - **Logs** (`%LOCALAPPDATA%\tessel\*.log`, at most 4 MB each plus one older file) record what Tessel did:
   window classes and programs, launched commands, errors. They do not record what you type in the
-  launcher, notification texts or the titles of the window that turned game mode on.
+  launcher, copied texts, notification texts or window titles (`verbose_log = true` adds the titles).
 - **Clipboard history** lives in memory only and is forgotten on restart. Copies that programs mark as
   private (password managers do) are not recorded; `[launcher.clipboard] enabled = false` turns it off.
 - **Files it keeps** in `%LOCALAPPDATA%\tessel`: the window journal for crash recovery, the launcher's
-  ranking history (at most 1000 entries, none older than a year), the folder index of your drives
-  (`folders-*.bin`, folder names only unless file search is on), bookmarks of tessel-files.
+  ranking history (at most 1000 entries, none older than a year), the names of the folders and files on your
+  drives (`folders-*.bin`; folders only with `files = false` in `[launcher.folders]`), the pinned apps of the
+  Start menu, bookmarks of tessel-files.
 - **Administrator rights.** The core runs elevated so its hotkeys work over elevated windows. Programs it
   starts (keys, hooks, the bar) get your normal rights from Explorer; when Explorer is not running they
   are not started at all rather than started as administrator. The control pipe accepts only your own

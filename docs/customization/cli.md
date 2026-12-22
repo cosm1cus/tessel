@@ -1,10 +1,10 @@
-# Reference: hooks, submaps, commands for scripts
+# Reference: keys, submaps, commands, hooks, general settings
 
 Config keys (`%APPDATA%\tessel\config.toml`) for scripts and key modes. Explanations, event formats and
 PowerShell examples are in [scripting.md](scripting.md).
 
 All sections are optional: without them Tessel behaves exactly as before. An error in these sections
-(wrong type, unknown key or command) does not break the config: it only produces a `WARN` entry in the
+(wrong type, a key name or a command that does not exist) does not break the config: it only produces a `WARN` entry in the
 core log (`%LOCALAPPDATA%\tessel\tessel.log`), and everything else keeps working.
 
 ## `[hooks]`
@@ -95,12 +95,34 @@ Esc".
 "enter" = "submap reset"
 ```
 
-## New commands
+## Commands
 
 They work in `[keys]`, in submaps, in `tessel-msg <command>` and over IPC.
 
 | Command | Argument | Description |
 |---|---|---|
+| `focus <direction>` | `left`/`right`/`up`/`down` | Focus the window on that side, on another monitor too. |
+| `move <direction>` | the same | Move the window in that direction. |
+| `resize <direction>` | the same | Resize the window by `[layout] resize_step`. |
+| `workspace <n>` | 1…9, `prev`, `next` | Show a workspace; `prev` / `next`: the neighbouring non-empty one on this monitor. |
+| `move-to-workspace <n>` | 1…9 | Send the window to a workspace; the focus stays. |
+| `move-workspace-to-monitor <direction>` | `left`/`right`/`up`/`down` | Move the current workspace to the monitor on that side. |
+| `toggle-split` | — | Side by side ↔ stacked. |
+| `toggle-float` | — | Floating ↔ tiled. |
+| `fullscreen` | — | Fullscreen on the monitor and back. |
+| `close` | — | Close the window. |
+| `scratchpad` | — | Show / hide the scratchpad. |
+| `move-to-scratchpad` | — | Send the window to the scratchpad; from it, back to the workspace. |
+| `layout <kind>` | `dwindle`, `master`, `toggle` | The layout of the current workspace. |
+| `master-ratio <x>` | `+0.05`, `-0.05`, `0.6` | The share of the master area. |
+| `master-count <n>` | `+1`, `-1`, `2` | How many master windows. |
+| `exec <command>` | a program with arguments | Start a program, as the user (not administrator). |
+| `launcher [tab]` | `apps`, `folders`, `start`, `clipboard`, `emoji` or your own tab | Show / hide the launcher, on this tab. |
+| `cheatsheet` | — | Every key of your config on one screen. |
+| `popup <name>` | `calendar`, `sound`, `network`, `cpu`, `memory`, `gpu`, `notifications` | Show / hide a popup of the bar. |
+| `reload` | — | Read the config again. |
+| `pause` | — | All keys go to programs until `pause` again. |
+| `quit` | — | Quit Tessel; windows and the taskbar come back. |
 | `submap <name>` | a name from `[keys.submap]` | Enter a submap. An unknown name is an error. |
 | `submap reset` | — | Leave the submap. |
 | `focus-window <target>` | HWND (`132456`, `0x2054a`) or exe (`firefox`, `Code.exe`) | Focus the window; for an exe, calling again moves to the app's next window. |
@@ -108,6 +130,20 @@ They work in `[keys]`, in submaps, in `tessel-msg <command>` and over IPC.
 | `exec-shell <string>` | a string for `cmd /c` | Run without a console window, as the user (not administrator). |
 | `notify <text>` | text | A banner with the text at the top of the active monitor for ~2.5 s. |
 | `group <what>` | `toggle`, `next`, `prev`, `in-out`, `out`, a tab number or `left`/`right`/`up`/`down` | Window groups with tabs, see [windows.md](windows.md#7-window-groups-groups). |
+
+## `[general]`
+
+| Key | Default | What it does |
+|---|---|---|
+| `mod` | `"alt"` | what `$mod` stands for, see [above](#keys-and-mod) |
+| `hide_taskbar` | `true` | hide the Windows taskbar; Start, Win+A and Win+N keep working |
+| `workspace_on_current_monitor` | `false` | `true`: `workspace <n>` brings the workspace to the monitor you are on (the monitors swap) instead of going to its own |
+| `workspace_back_and_forth` | `false` | `workspace <n>` on workspace n goes back to the previous one |
+| `mouse_follows_focus` | `true` | move the cursor to the window when the keyboard focus goes to another monitor |
+| `focus_new_windows` | `"launched"` | which new windows get the focus: `"launched"` (started from Tessel in the last 10 s), `"all"`, `"never"` |
+| `game_mode` | `true` | leave the keys to a fullscreen game |
+| `verbose_log` | `false` | a detailed log, with window titles |
+| `shell` | `true` | start the bar, dock and launcher together with the core |
 
 ## State and events
 

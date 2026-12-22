@@ -1,4 +1,4 @@
-# ---------- Launcher (Ctrl+Space) ----------
+# ---------- Launcher (Ctrl+Space): the sections of config/default.toml; a test checks that they parse ----------
 # Full reference and examples: docs/customization/launcher.md.
 # Look (sizes, colors, fonts) goes in [style.launcher], behaviour goes here.
 

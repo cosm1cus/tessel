@@ -1,8 +1,8 @@
-# --- Theme, include and styles (proposal for config/default.toml) ---
+# --- Theme, include and styles (an excerpt of config/default.toml) ---
 # NOTE: `theme` and `include` are top-level keys, so in default.toml they must come
 # BEFORE the first section, [general] (in TOML everything after a [section] belongs to it).
 
-# Theme: "neon" (default), "nord" (calm blue-grey), "paper" (light)
+# Theme: "neon" (default), "nord" (calm blue-grey), "paper" (light), "nocturne" (graphite and silver)
 # or the name of your own file %APPDATA%\tessel\themes\<name>.toml.
 # Validate the config and theme: tessel.exe --check
 theme = "neon"

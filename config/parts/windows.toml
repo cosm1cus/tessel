@@ -1,5 +1,5 @@
 # ---- Windows: gaps, layouts, rules, decoration, animations ----
-# Proposed additions to config/default.toml. Without these keys everything works as before.
+# An excerpt of config/default.toml with examples. Every key is optional.
 # Full reference: docs/customization/windows.md
 
 [gaps]

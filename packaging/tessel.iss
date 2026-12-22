@@ -1,4 +1,4 @@
-; Tessel setup (Inno Setup 6): iscc /DVersion=0.3.0 /DBin=..\target\release packaging\tessel.iss
+; Tessel setup (Inno Setup 6): iscc /DVersion=<version> /DBin=..\target\release packaging\tessel.iss
 ; The setup copies the programs and then runs install.ps1, which does the rest the same way as from the
 ; repo: the scheduled task (start at logon with admin rights, no UAC prompt), Start menu shortcuts, start.
 ; The uninstaller stops Tessel, removes the task and the shortcuts (install.ps1 -Uninstall -KeepFiles)

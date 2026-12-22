@@ -26,8 +26,8 @@ tessel-msg [--compact] <command> [arguments…]
 
 ### 1.1. Core commands
 
-Any command you can bind to a key in `[keys]` works here too — the arguments are simply
-joined with spaces:
+Any command you can bind to a key in `[keys]` works here too ([every command](cli.md#commands)) — the
+arguments are simply joined with spaces:
 
 ```powershell
 tessel-msg workspace 3
@@ -58,7 +58,7 @@ If a core command name clashes with a query name (`state`, `windows`…), separa
 | `notify <text>` | Show a banner with the text at the top center of the active monitor for ~2.5 s (colors from the theme: `bg`, `ink`, `accent`). Long text is cut to 200 characters. |
 | `submap <name>` | Enter a key submap (see section 4). |
 | `submap reset` | Leave the submap. |
-| `group toggle`, `group next`, `group prev`, `group 2`, `group left` (`right`, `up`, `down`), `group in-out`, `group out` | Window groups with tabs, see [windows.md](windows.md#7-window-groups-groups). An error if the focused window is not in a group (or there is no tile on that side). |
+| `group toggle`, `group next`, `group prev`, `group 2`, `group left` (`right`, `up`, `down`), `group in-out`, `group out` | Window groups with tabs, see [windows.md](windows.md#7-window-groups-groups). An error if the command cannot do its job: the focused window is not in a group, there is no tile on that side, or (`in-out`) no group on the workspace. |
 
 All of them work in `[keys]` as well:
 
@@ -202,6 +202,8 @@ sends the latest state (`{"t":"state",…}`), and then the new state after every
 | `{"t":"subscribe","events":["focus","workspace"]}` | receive hook events (an empty list means all) |
 | `{"t":"focus","hwnd":1312930}` | show a window (like a click in the dock) |
 | `{"t":"close","hwnd":1312930}` | close a managed window (like a middle click on a tab) |
+
+The other requests (folder and file search, `launching`) belong to the shell and tessel-files and may change.
 
 **Do not send `{"t":"hello"}`** — that is the shell's (bar's) greeting; the core remembers the process that
 sent it as the one allowed to take focus.

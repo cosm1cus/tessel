@@ -36,7 +36,7 @@ tray_max = 8            # how many icons are visible; the rest go under "⌃"
 monitors = "all"        # see "Monitors"
 left   = ["logo", "workspaces", "scratchpad"]
 center = ["title"]
-right  = ["tray", "cpu", "mem", "gpu", "battery", "net", "volume", "kbd", "clock", "barcode"]
+right  = ["tray", "cpu", "mem", "gpu", "battery", "net", "volume", "kbd", "notifications", "clock", "barcode"]
 ```
 
 | Key | Type | Default | Description |

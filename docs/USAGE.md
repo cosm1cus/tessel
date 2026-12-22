@@ -34,7 +34,7 @@ moves them all to Win: see [recipe 1](customization/README.md#1-use-win-instead-
 | Alt + V | toggle split direction (side by side ↔ stacked) |
 | Alt + F | fullscreen on the monitor / back |
 | Alt + Shift + Space | floating / tiled |
-| Alt + Q | close the window |
+| Alt + Q (or Alt + Shift + Q) | close the window |
 | Ctrl + Space | launcher (press again to hide) |
 | Alt + Shift + V | clipboard history (the launcher on its Clipboard tab) |
 | Alt + Shift + . | emoji by name |
@@ -45,7 +45,7 @@ moves them all to Win: see [recipe 1](customization/README.md#1-use-win-instead-
 | Alt + E | file manager `tessel-files` |
 | Alt + Shift + F | file search on all drives (`tessel-files --find`) |
 | Alt + M | workspace layout: dwindle ↔ master (Alt+Ctrl+M / Alt+Ctrl+Shift+M: more / fewer master windows) |
-| Alt + R | resize mode: H/J/K/L without Alt (Shift moves), Esc or Enter exits |
+| Alt + R | resize mode: H/J/K/L without Alt (Shift moves), Esc or Enter exits; a banner is on the screen meanwhile |
 | Alt + G | make the focused window a group / turn the group back into tiles |
 | Alt + ` / Alt + Shift + ` | next / previous tab of the group |
 | Alt + Shift + G | take the window out of its group, into its own tile / put it back, or into the group on this workspace |
@@ -60,7 +60,7 @@ A group is one tile with several windows in it; the strip above it shows them as
 - Start one with Alt+G. While the group has the focus, every window you open becomes its next tab.
 - Want one of the tabs side by side with the others? Alt+Shift+G takes it out, and pressed again
   puts it back. The same key puts any other window into the group on its workspace (the nearest one if there are
-  several).
+  several). If a key cannot do its job (there is no group), a banner says why.
 - Everything that works on a tile works on the group: moving, resizing, fullscreen, another workspace or monitor.
 - Click a tab to show it, scroll over the strip to go through the tabs, middle-click a tab to close its window.
   Alt+Tab shows a hidden tab too.
@@ -85,6 +85,8 @@ The height of the strip and the rest: [`[groups]`](customization/windows.md#7-wi
 
 ## Bar
 
+![The bar with the nocturne theme](images/bar.png)
+
 At the top of every monitor; the space under it is reserved (AppBar), so tiles never cover it.
 
 - Left: the diamond (click opens the launcher, right click opens the Start menu; amber means paused with Alt+Shift+P,
@@ -92,11 +94,12 @@ At the top of every monitor; the space under it is reserved (AppBar), so tiles n
   workspaces 01–09 (the current one in brackets, blue means visible on another monitor, a dot means it has windows;
   click to switch, scroll for the neighbouring one), `S·n`: windows in the scratchpad.
 - Centre: the focused window. Hovering a tray icon shows its tooltip here.
-- Right: tray (primary monitor only; icons beyond `tray_max` go under an arrow), CPU and memory,
-  network, volume (scroll ±2, right click mutes), keyboard layout (click: Win+Space), clock (English day
-  and month names by default, `lang = "uk"` in `[bar.module.clock]` for Ukrainian).
-- A click on the clock, volume, network, CPU or memory opens its popup: a calendar, the sound mixer with
-  output devices, the adapters and Wi-Fi networks, CPU / memory graphs with the busiest apps
+- Right: tray (primary monitor only; icons beyond `tray_max` go under an arrow), CPU, memory and GPU,
+  battery (on a laptop), network, volume (scroll ±2, right click mutes), keyboard layout (click: Win+Space),
+  the notification bell, clock (English day and month names by default, `lang = "uk"` in
+  `[bar.module.clock]` for Ukrainian).
+- A click on the clock, volume, network, CPU, memory, GPU or the bell opens its popup: a calendar, the sound
+  mixer with output devices, the adapters and Wi-Fi networks, graphs with the busiest apps, the notifications
   ([details](customization/bar.md#popups)). The right click keeps the old action (Win+N, mute,
   Win+A, Task Manager).
 - Hides when a fullscreen game is running on the monitor.
@@ -132,7 +135,7 @@ Ctrl+Shift+Tab), Ctrl+1…9 or a click. Ctrl+Space always opens "Apps".
 
 ### Folders
 - Folders on all NTFS drives, like Everything: the core reads the MFT and then follows the change journal (USN),
-  so new and renamed folders show up within ~2 s. Requires admin rights (`run-admin.cmd`);
+  so new and renamed folders show up within ~2 s. This needs admin rights, which an installed Tessel has;
   without them the tab says so.
 - `/` as the first character in "Apps" jumps straight here. Several words work: `tessel src`.
 - With an empty query: recently opened folders, Desktop, Downloads, Documents.

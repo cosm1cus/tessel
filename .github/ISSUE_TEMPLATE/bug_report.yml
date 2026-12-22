@@ -22,7 +22,7 @@ body:
     attributes:
       label: Tessel version
       description: The output of tessel-msg --version.
-      placeholder: 0.3.0
+      placeholder: 0.3.2
     validations:
       required: true
   - type: input
@@ -41,6 +41,7 @@ body:
     attributes:
       label: Log
       description: |
-        The end of %LOCALAPPDATA%\tessel\tessel.log (or tessel-shell.log, tessel-files.log). Window titles are
-        in it: remove anything private before pasting.
+        The end of %LOCALAPPDATA%\tessel\tessel.log (or tessel-shell.log, tessel-files.log). It names your
+        programs, the commands and paths you launched and, with verbose_log, window titles: remove anything
+        private before pasting.
       render: text

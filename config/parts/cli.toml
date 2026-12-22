@@ -18,7 +18,7 @@ focus_debounce_ms = 150
 timeout_s = 60
 
 # Key submaps (modes, like submap in Hyprland): keys without the mandatory Alt,
-# Esc exits. To enable the resize mode, uncomment the line in [keys] and the section below.
+# Esc exits. The default config has this resize mode on Alt+R.
 # [keys]
 # "$mod+r" = "submap resize"
 #

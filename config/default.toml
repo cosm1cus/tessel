@@ -1,7 +1,8 @@
 # Tessel: default config.
 # The file lives in %APPDATA%\tessel\config.toml. Reload: Alt+Shift+R.
 # Validate the config and theme without starting: tessel.exe --check
-# Full key references: docs\customization\*.md (theme, bar, launcher, windows, scripting).
+# Full key references: docs\customization\*.md (cli: keys, commands, [general]; theme, bar, launcher,
+# windows, files, scripting).
 
 # Theme: "neon" (default), "nord" (calm blue-grey), "paper" (light),
 # "nocturne" (modern gothic + PSP Y2K: graphite, silver, chrome, XMB glow)
@@ -319,7 +320,7 @@ focus_debounce_ms = 150
 timeout_s = 60
 
 # Targeted style overrides on top of the theme: [style.<section>] takes the same keys as the theme sections
-# (bar, launcher, osd, dock, border, decor). Reference: docs\customization\theme.md
+# (bar, launcher, osd, dock, border, decor, groups, files). Reference: docs\customization\theme.md
 # [style.osd]
 # position = "top"
 # [style.launcher]

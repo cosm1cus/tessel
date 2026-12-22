@@ -49,8 +49,9 @@ catch people out:
 - **The bar, the launcher and the dock** reload by themselves about two seconds after you save.
 - **The core** (keys, rules, gaps, border, workspace OSD) reloads on **Alt+Shift+R**.
 - **Check the config without starting anything**: `tessel.exe --check` (from the install folder,
-  `C:\Program Files\Tessel`). It lists every file it read and every warning, such as an unknown key,
-  a misspelled color token or a command that does not exist.
+  `C:\Program Files\Tessel`). It lists every file it read and every warning: a command, a key name or a
+  color token that does not exist, a value of the wrong type. Misspelled names of settings are found in
+  `[bar]` and its modules only; elsewhere they are ignored without a word.
 - **A broken value never stops Tessel.** It logs a warning and uses the default for that value. If the
   whole file does not parse, Tessel starts with the default config and says so in the log.
 
@@ -200,7 +201,8 @@ More: [theme.md](theme.md).
 ### 3. Change keys
 
 `[keys]` in your config is the **whole** set of keys. Delete a line and that key is free again; Tessel
-adds nothing behind your back. The value is a command. `exec` starts a program:
+adds nothing behind your back. That goes for updates too: the keys of new features are listed in the
+[changelog](../../CHANGELOG.md), copy the ones you want. The value is a command. `exec` starts a program:
 
 ```toml
 [keys]
@@ -226,7 +228,7 @@ work without the modifier, like the built-in resize mode on Alt+R:
 
 Press **Alt+/** to see every key of your config on one screen.
 More: [cli.md](cli.md#keyssubmapname), [scripting.md](scripting.md#4-key-submaps-modes),
-and the list of commands in [scripting.md](scripting.md#11-core-commands).
+and [every command](cli.md#commands).
 
 ### 4. Gaps, border, transparency, animations
 
@@ -463,8 +465,8 @@ keep all your rules in one file. The bar, launcher and dock reload when any of t
 - **Start over:** rename `%APPDATA%\tessel\config.toml`. Tessel writes a fresh copy of the defaults on
   the next start.
 
-When you report a bug, the end of the log helps. It contains window titles, so remove anything
-private first.
+When you report a bug, the end of the log helps. It names your programs and the commands and paths you
+launched (with `verbose_log = true` also window titles), so remove anything private first.
 
 ## Reference
 
@@ -474,10 +476,10 @@ Each page lists every key of its part.
 |---|---|---|
 | Theme: color tokens, gradients, fonts, sizes, styles of the bar / launcher / OSD / dock / border | `theme = "nord"`, `themes\<name>.toml`, targeted overrides in `[style.<section>]`; `include = [...]` splits the config into files | [theme.md](theme.md) |
 | A waybar-style bar: modules on the left / centre / right, separate sets per monitor, formats, click and scroll actions, state thresholds, per-module styling; media, battery, disk, gpu (NVIDIA), text; **custom script modules** (`custom/<name>`, text or JSON, on an interval or streaming) | `[bar]`, `[bar.module.*]`, `[style.bar]` | [bar.md](bar.md) |
-| A wofi/rofi-style launcher: size and look, tabs, sources, key actions, **custom entries**, **prefixes** (`yt query`), **custom tabs** (folders, entries or a script in rofi mode), exclusions for folder search | `[launcher]`, `[[launcher.entry]]`, `[[launcher.prefix]]`, `[[launcher.tab]]`, `[style.launcher]` | [launcher.md](launcher.md) |
+| A wofi/rofi-style launcher: size and look, tabs, sources, key actions, clipboard history, emoji, **custom entries**, **prefixes** (`yt query`), **custom tabs** (folders, entries or a script in rofi mode), exclusions for folder search | `[launcher]`, `[[launcher.entry]]`, `[[launcher.prefix]]`, `[[launcher.tab]]`, `[style.launcher]` | [launcher.md](launcher.md) |
 | `tessel-dmenu`: lines from stdin → pick one → stdout (like `wofi --dmenu`) | `"a`nb" \| tessel-dmenu -p "Pick"` | [launcher.md](launcher.md) |
 | `tessel-files`: settings, bookmarks, your own keys, look | `[files]`, `[files.keys]`, `[files.bookmarks]`, `[style.files]` | [files.md](files.md) |
 | `tessel-msg`: commands, state as JSON, event subscription | `tessel-msg workspace 3`, `tessel-msg state`, `tessel-msg subscribe` | [scripting.md](scripting.md) |
 | Event hooks (workspace, focus, window opened / closed, monitors, game, pause), autostart; key submaps | `[hooks]`, `[keys.submap.<name>]` | [scripting.md](scripting.md) |
 | Windows: regex rules, size / position / opacity / no animation / no border; DWM corners, dark title bar, colors, Mica / Acrylic; a custom gradient overlay border; bezier animations, window pop-in, workspace slide; master layout; per-workspace gaps, smart gaps; window groups with tabs | `[[rules]]`, `[decor]`, `[decor.border]`, `[decor.animations]`, `[layout]`, `[gaps]`, `[groups]`, `[style.groups]` | [windows.md](windows.md) |
-| `[keys]`, `$mod`, submaps, hooks in short | `[keys]`, `[keys.submap.<name>]` | [cli.md](cli.md) |
+| `[keys]`, `$mod`, submaps, hooks, every command, `[general]` | `[keys]`, `[keys.submap.<name>]`, `[hooks]`, `[general]` | [cli.md](cli.md) |
