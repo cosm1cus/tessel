@@ -365,7 +365,7 @@ Several windows in one tile, with a strip of tabs above it. How they behave: [US
 | `group next` / `group prev` | the next / previous tab |
 | `group 2` | the tab with this number |
 | `group left` / `right` / `up` / `down` | put the window into the group of the neighbour on that side (a plain tile becomes a group) |
-| `group in-out` | take the window out into its own tile; a window without a group goes into the nearest one on its workspace |
+| `group in-out` | take the window out into its own tile; a window without a group goes back to the one it was taken out of, or into the nearest group on its workspace |
 | `group out` | only out |
 
 ```toml

@@ -48,7 +48,7 @@ moves them all to Win: see [recipe 1](customization/README.md#1-use-win-instead-
 | Alt + R | resize mode: H/J/K/L without Alt (Shift moves), Esc or Enter exits |
 | Alt + G | make the focused window a group / turn the group back into tiles |
 | Alt + ` / Alt + Shift + ` | next / previous tab of the group |
-| Alt + Shift + G | take the window out of its group, into its own tile / put it into the group on this workspace |
+| Alt + Shift + G | take the window out of its group, into its own tile / put it back, or into the group on this workspace |
 | Alt + Shift + R | reload config |
 | Alt + Shift + P | pause (all keys work normally again) |
 | Alt + Shift + E | quit Tessel |
@@ -58,8 +58,9 @@ moves them all to Win: see [recipe 1](customization/README.md#1-use-win-instead-
 A group is one tile with several windows in it; the strip above it shows them as tabs.
 
 - Start one with Alt+G. While the group has the focus, every window you open becomes its next tab.
-- Want one of the tabs side by side with the others? Alt+Shift+G takes it out. The same key puts a window that is
-  already open into the group on its workspace (the nearest one if there are several).
+- Want one of the tabs side by side with the others? Alt+Shift+G takes it out, and pressed again
+  puts it back. The same key puts any other window into the group on its workspace (the nearest one if there are
+  several).
 - Everything that works on a tile works on the group: moving, resizing, fullscreen, another workspace or monitor.
 - Click a tab to show it, scroll over the strip to go through the tabs, middle-click a tab to close its window.
   Alt+Tab shows a hidden tab too.

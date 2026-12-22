@@ -948,6 +948,7 @@ impl Wm {
         let ws = self.wins[&h].ws;
         let was_foreground = win::foreground() == h || !win::exists(h);
         self.detach(h);
+        self.groups.forget(h);
         self.wins.remove(&h);
         self.mins.remove(&h);
         self.unhidden.remove(&h);

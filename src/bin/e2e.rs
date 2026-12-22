@@ -786,6 +786,15 @@ fn groups_test(root: &Path, exe: &Path, one: bool) {
     t.check(!mode() && poll(1000, || !banner()), "the mode is over after one key");
     chord(&[LALT, LSHIFT], 'g');
     t.check(poll(2000, || group_dump(&dump).is_none() && tiles(there).len() == 2), "Alt+Shift+G in a group of two: two tiles");
+    chord(&[LALT, LSHIFT], 'g');
+    t.check(settled(&|g| g.tabs == [b, a] && g.active == a) && tiles(there) == [a], "the same key again: together again");
+    chord(&[LALT, LSHIFT], 'g');
+    poll(2000, || group_dump(&dump).is_none());
+    focus(b);
+    chord(&[LALT, LSHIFT], 'g');
+    t.check(settled(&|g| g.tabs == [a, b] && g.active == b), "and from the window that had stayed");
+    chord(&[LALT, LSHIFT], 'g');
+    t.check(poll(2000, || group_dump(&dump).is_none() && tiles(there).len() == 2), "two tiles again");
     chord(&[LALT], 'g');
     let d = spawn_victim(3);
     t.check(poll(3000, || group().tabs.len() == 2 && group().tabs.contains(&d)), "a group again, D joins it");

@@ -474,7 +474,7 @@ terminal = 'wt.exe ssh -t {host} "cd {path} && exec $SHELL -l"'   # ! and :term 
 "$mod+g" = "group toggle"
 "$mod+`" = "group next"
 "$mod+shift+`" = "group prev"
-# The window out of its group, into a tile of its own; a window without a group into the one on this workspace.
+# The window out of its group, into a tile of its own, and back; another window into the group on this workspace.
 "$mod+shift+g" = "group in-out"
 # A tab by its number, the group of the neighbour on one side:
 # "$mod+ctrl+1" = "group 1"

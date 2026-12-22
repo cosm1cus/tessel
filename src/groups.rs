@@ -2,6 +2,8 @@
 //! Pure bookkeeping without Win32, covered by tests. The core (`wm.rs`) keeps two promises on top of it:
 //! only the active tab is in the layout tree, and the other tabs are cloaked.
 
+use std::collections::HashMap;
+
 use crate::geom::Rect;
 use crate::layout::{Mins, WinId};
 
@@ -56,6 +58,8 @@ pub enum Return {
 pub struct Groups {
     list: Vec<Group>,
     last_id: u32,
+    /// Windows taken out of a group by the user, and a tab each of them left behind.
+    parted: HashMap<WinId, WinId>,
 }
 
 impl Groups {
@@ -130,6 +134,31 @@ impl Groups {
             self.list.remove(g);
         }
         next
+    }
+
+    /// Like `leave`, by the user's own choice: `parted_from` remembers the way back.
+    pub fn part(&mut self, w: WinId, keep_last: bool) -> Option<WinId> {
+        let stays = self.of(w).and_then(|g| g.tabs.iter().copied().find(|t| *t != w));
+        let next = self.leave(w, keep_last);
+        // the active tab is the best company: it is the one on screen
+        if let Some(s) = next.or_else(|| stays.and_then(|s| self.of(s)?.active())).or(stays) {
+            self.parted.insert(w, s);
+            if self.of(s).is_none() {
+                // both are tiles now: either may bring them together
+                self.parted.insert(s, w);
+            }
+        }
+        next
+    }
+
+    /// The window `w` was in a group with before it was taken out.
+    pub fn parted_from(&self, w: WinId) -> Option<WinId> {
+        self.parted.get(&w).copied()
+    }
+
+    /// `w` is closed: Windows may give its handle to another window.
+    pub fn forget(&mut self, w: WinId) {
+        self.parted.retain(|a, b| *a != w && *b != w);
     }
 
     /// `w` is minimized: its tab disappears, the group remembers it.
@@ -288,6 +317,25 @@ mod tests {
         assert_eq!(g.restore(2), Return::Alone);
         assert_eq!(tabs(&g, 1), [1, 3]);
         assert_eq!(g.restore(50), Return::Alone);
+    }
+
+    #[test]
+    fn a_parted_window_knows_the_way_back() {
+        // a pair: both are tiles now, and both remember
+        let mut g = group(&[1, 2]);
+        assert_eq!(g.part(1, false), Some(2));
+        assert_eq!((g.parted_from(1), g.parted_from(2)), (Some(2), Some(1)));
+        // three: the group stays, only the window outside needs to remember
+        let mut g = group(&[1, 2, 3]);
+        g.activate(2);
+        assert_eq!(g.part(1, false), None);
+        assert_eq!((g.parted_from(1), g.parted_from(2)), (Some(2), None));
+        g.forget(2);
+        assert_eq!(g.parted_from(1), None);
+        // closed or moved away: that is not parting
+        let mut g = group(&[1, 2]);
+        g.leave(1, false);
+        assert_eq!((g.parted_from(1), g.parted_from(2)), (None, None));
     }
 
     #[test]

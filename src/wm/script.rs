@@ -195,8 +195,9 @@ impl Wm {
                     return Ok(());
                 }
                 let ws = self.wins[&c].ws;
-                self.detach(c);
-                // detach passed the focus to the tab that stays: the window goes next to it
+                let next = self.groups.part(c, self.cfg.groups.keep_last);
+                self.unlink(c, next);
+                // unlink passed the focus to the tab that stays: the window goes next to it
                 self.attach(c, ws, None);
                 Ok(())
             }
@@ -230,10 +231,22 @@ impl Wm {
         self.dirty.insert(ws);
     }
 
-    /// The focused window becomes a tab of the nearest group on its own workspace.
+    /// The focused window goes back to the window it was taken away from, otherwise into the nearest
+    /// group on its own workspace.
     fn group_near(&mut self, c: isize) -> Result<(), String> {
         self.tiled(c)?;
         let ws = self.wins[&c].ws;
+        let back = self
+            .groups
+            .parted_from(c)
+            .filter(|p| self.wins.get(p).is_some_and(|w| w.ws == ws && !w.floating && !w.minimized));
+        if let Some(p) = back {
+            self.groups.create(p);
+            self.detach(c);
+            self.join_group(c, p, true);
+            self.focus_window(c, true);
+            return Ok(());
+        }
         let (x, y) = self.origin_rect(Some(c)).center();
         let near = self
             .groups

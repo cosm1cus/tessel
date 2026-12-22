@@ -4,8 +4,8 @@
 
 - **Window groups with tabs**: several windows share one tile, and a strip of tabs above it picks the visible
   one. Alt+G makes a group of the focused window (and turns it back into tiles), new windows join the focused
-  group, Alt+` / Alt+Shift+` go through the tabs, Alt+Shift+G takes a window out into its own tile, or
-  puts it into the group on its workspace. Click, wheel and middle click work on the strip; a window dropped on it
+  group, Alt+` / Alt+Shift+` go through the tabs, Alt+Shift+G takes a window out into its own tile and
+  back, or puts another one into the group on its workspace. Click, wheel and middle click work on the strip; a window dropped on it
   joins. The group moves, resizes and changes workspaces as one window. `[groups]` in the config, `[groups]`
   in the theme. An existing config does not get the keys by itself: copy the `group` lines from
   `config\default.toml`.
