@@ -365,7 +365,8 @@ Several windows in one tile, with a strip of tabs above it. How they behave: [US
 | `group next` / `group prev` | the next / previous tab |
 | `group 2` | the tab with this number |
 | `group left` / `right` / `up` / `down` | put the window into the group of the neighbour on that side (a plain tile becomes a group) |
-| `group out` | take the window out into its own tile |
+| `group in-out` | take the window out into its own tile; a window without a group goes into the nearest one on its workspace |
+| `group out` | only out |
 
 ```toml
 [groups]
@@ -378,14 +379,12 @@ auto_add = false              # only the windows you put there
 "$mod+shift+`" = "group prev"
 "$mod+ctrl+1" = "group 1"
 "$mod+ctrl+2" = "group 2"
-"$mod+shift+g" = "submap group"
-
-[keys.submap.group]
-once = true                   # one key, and the mode is over
-"h" = "group left"
-"l" = "group right"
-"o" = "group out"
+"$mod+shift+g" = "group in-out"
+"$mod+ctrl+left" = "group left"    # into the group on that side, on another monitor too
+"$mod+ctrl+right" = "group right"
 ```
+
+If a command cannot do its job (there is no group, or no tile on that side), a banner says why.
 
 ### Look of the strip
 

@@ -31,6 +31,8 @@ pub enum Msg {
     Tick,
     /// Try again to hide the windows Explorer would not hide.
     RetryHide,
+    /// A submap with a timeout may have been left alone (the number: which entry into a submap it is about).
+    SubmapIdle(u64),
     /// Request from the shell (bar, dock, launcher).
     Ipc(crate::ipc::Request),
     /// Shut down (Ctrl+C in the console / WM_ENDSESSION).
@@ -60,6 +62,7 @@ impl Msg {
             Msg::GameCheck => "GameCheck",
             Msg::Tick => "Tick",
             Msg::RetryHide => "RetryHide",
+            Msg::SubmapIdle(_) => "SubmapIdle",
             Msg::Shutdown => "Shutdown",
         };
         name.to_string()

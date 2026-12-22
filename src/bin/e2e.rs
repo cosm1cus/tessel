@@ -584,7 +584,11 @@ fn groups_test(root: &Path, exe: &Path, one: bool) {
     std::fs::create_dir_all(&out).unwrap();
     let _ = MSG_EXE.set(exe.parent().unwrap().join("tessel-msg.exe"));
     let cfg = out.join("config.toml");
-    std::fs::write(&cfg, format!("include = [{}]\n", lit(&root.join("config").join("default.toml").display().to_string()))).unwrap();
+    let mut text = format!("include = [{}]\n", lit(&root.join("config").join("default.toml").display().to_string()));
+    // a mode that waits for one key, and gives up after a second
+    text += "[keys]\n\"alt+shift+o\" = \"submap group\"\n[keys.submap.group]\nonce = true\ntimeout = 1\n";
+    text += "\"h\" = \"group left\"\n\"j\" = \"group down\"\n\"k\" = \"group up\"\n\"l\" = \"group right\"\n";
+    std::fs::write(&cfg, text).unwrap();
     println!("Window groups: ~{} s. DO NOT touch the keyboard or mouse.", if one { 10 } else { 40 });
     std::thread::sleep(Duration::from_secs(2));
     let dump = out.join("state.json");
@@ -618,6 +622,21 @@ fn groups_test(root: &Path, exe: &Path, one: bool) {
                 && g.strip.is_some_and(|s| strip.is_some_and(|w| w.near(&s, 1)))
                 && dump_target(&dump, g.active).zip(win::frame_rect(g.active)).is_some_and(|(a, b)| a.near(&b, 2))
         })
+    };
+    // what `settled` saw, for a failed check: tabs by their place in the group
+    let state = || {
+        let g = group();
+        let at = |h: isize| g.tabs.iter().position(|x| *x == h).map(|i| i as i32).unwrap_or(-1);
+        let shown: Vec<i32> = g.tabs.iter().filter(|h| win::cloaked(**h) == 0).map(|h| at(*h)).collect();
+        format!(
+            "active {}, visible {shown:?}, foreground {}, strip {:?} / {:?}, window {:?} / {:?}",
+            at(g.active),
+            at(win::foreground()),
+            g.strip,
+            find_visible("TesselTabs").and_then(win::window_rect),
+            dump_target(&dump, g.active),
+            win::frame_rect(g.active),
+        )
     };
     let focus = |h: isize| {
         let _ = tmsg(&["focus-window", &h.to_string()]);
@@ -656,21 +675,11 @@ fn groups_test(root: &Path, exe: &Path, one: bool) {
         return groups_finish(t, &mut child, &[a, b, c]);
     }
 
-    // A joins through the submap: the direction depends on the shape of the monitor
+    // one key, no direction
     focus(a);
-    let dir = win::frame_rect(a).zip(win::frame_rect(c)).map(|(x, y)| (x.center(), y.center()));
-    let key = match dir {
-        Some(((x, _), (gx, _))) if gx - x > 100 => 'l',
-        Some(((x, _), (gx, _))) if x - gx > 100 => 'h',
-        Some(((_, y), (_, gy))) if gy > y => 'j',
-        _ => 'k',
-    };
     chord(&[LALT, LSHIFT], 'g');
-    std::thread::sleep(Duration::from_millis(150));
-    tap_key(key);
-    t.check(settled(&|g| g.tabs == [b, c, a] && g.active == a), &format!("Alt+Shift+G, {key}: A joins the neighbour's group"));
+    t.check(settled(&|g| g.tabs == [b, c, a] && g.active == a), "Alt+Shift+G: A joins the group on its workspace");
     t.check(tiles(here) == [a], "one tile left on the workspace");
-    t.check(msg_state().is_some_and(|s| s["submap"].is_null()), "the mode is over after one key");
     shot(&mut t, "three.png", "Three tabs");
 
     chord(&[LALT], '`');
@@ -679,11 +688,18 @@ fn groups_test(root: &Path, exe: &Path, one: bool) {
     t.check(settled(&|g| g.active == a), "Alt+Shift+` goes back");
     t.check(poll(1000, || win::foreground() == a), "the shown tab has the focus");
     // quickly there and back: late focus events must not switch the tab again
-    for _ in 0..5 {
-        chord(&[LALT], '`');
+    let mut bad = vec![];
+    for round in 0..8 {
+        focus(a);
+        for _ in 0..5 {
+            chord(&[LALT], '`');
+        }
+        std::thread::sleep(Duration::from_millis(500));
+        if !(settled(&|g| g.active == c) && win::foreground() == c) {
+            bad.push(format!("{round}: {}", state()));
+        }
     }
-    std::thread::sleep(Duration::from_millis(700));
-    t.check(settled(&|g| g.active == c) && win::foreground() == c, "five quick presses end on the right tab");
+    t.check(bad.is_empty(), &format!("five quick presses end on the right tab, 8 times over {}", bad.join("; ")));
 
     let at = |i: i32| group().strip.map(|s| (s.x + 40 + i * (s.w / 3).min(260 * 120 / 96), s.y + s.h / 2)).unwrap_or_default();
     let (x, y) = at(0);
@@ -719,9 +735,7 @@ fn groups_test(root: &Path, exe: &Path, one: bool) {
 
     focus(c);
     chord(&[LALT, LSHIFT], 'g');
-    std::thread::sleep(Duration::from_millis(150));
-    tap_key('o');
-    t.check(settled(&|g| g.tabs == [b, a]) && poll(1000, || tiles(there).len() == 2) && t.visible(c), "Alt+Shift+G, o: C has its own tile");
+    t.check(settled(&|g| g.tabs == [b, a]) && poll(1000, || tiles(there).len() == 2) && t.visible(c), "Alt+Shift+G: C has its own tile");
     std::thread::sleep(Duration::from_millis(500));
     t.check(t.no_overlap(&[c, group().active]), "no overlap");
     // drop it on the strip by the title bar
@@ -744,6 +758,34 @@ fn groups_test(root: &Path, exe: &Path, one: bool) {
     t.check(poll(2000, || group_dump(&dump).is_none() && tiles(there) == [b, a]), "Alt+G: two tiles in the order of the tabs");
     std::thread::sleep(Duration::from_millis(500));
     t.check(t.visible(a) && t.visible(b) && t.no_overlap(&[a, b]) && find_visible("TesselTabs").is_none(), "both visible, no overlap, no strip");
+
+    let banner = || find_visible("TesselNotify").is_some();
+    focus(a);
+    chord(&[LALT, LSHIFT], 'g');
+    t.check(poll(1500, &banner) && group_dump(&dump).is_none(), "Alt+Shift+G without a group: nothing but a banner that says so");
+    t.check(poll(4000, || !banner()), "the banner goes away");
+    let mode = || msg_state().is_some_and(|s| s["submap"] == "group");
+    chord(&[LALT, LSHIFT], 'o');
+    t.check(poll(500, &mode) && poll(1000, &banner), "a mode shows a banner while it is on");
+    if let Some(r) = find_visible("TesselNotify").and_then(win::window_rect) {
+        std::thread::sleep(Duration::from_millis(100));
+        t.shot_rect("mode.png", r, "The banner of a mode");
+    }
+    t.check(poll(2500, || !mode() && !banner()), "and is over by itself without a key (timeout = 1)");
+    // the direction depends on the shape of the monitor
+    let key = match win::frame_rect(a).zip(win::frame_rect(b)).map(|(x, y)| (x.center(), y.center())) {
+        Some(((x, _), (gx, _))) if gx - x > 100 => 'l',
+        Some(((x, _), (gx, _))) if x - gx > 100 => 'h',
+        Some(((_, y), (_, gy))) if gy > y => 'j',
+        _ => 'k',
+    };
+    chord(&[LALT, LSHIFT], 'o');
+    std::thread::sleep(Duration::from_millis(150));
+    tap_key(key);
+    t.check(settled(&|g| g.tabs == [b, a] && g.active == a), &format!("the mode, {key}: A and its neighbour are a group"));
+    t.check(!mode() && poll(1000, || !banner()), "the mode is over after one key");
+    chord(&[LALT, LSHIFT], 'g');
+    t.check(poll(2000, || group_dump(&dump).is_none() && tiles(there).len() == 2), "Alt+Shift+G in a group of two: two tiles");
     chord(&[LALT], 'g');
     let d = spawn_victim(3);
     t.check(poll(3000, || group().tabs.len() == 2 && group().tabs.contains(&d)), "a group again, D joins it");

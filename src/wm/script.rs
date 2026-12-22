@@ -2,11 +2,14 @@
 //! plus tessel-msg replies (Request::Call → Event::Reply after the state update).
 
 use std::cell::RefCell;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use super::Wm;
 use crate::config::{Command, GroupCmd, MonTarget, WinTarget, parse_command};
 use crate::hooks::{self, HookEvent};
 use crate::layout::{self, Dir};
+use crate::msg::{self, Msg};
 use crate::{hook, ipc, log, win};
 
 /// tessel-msg reply: (client, id, result).
@@ -48,6 +51,10 @@ impl Wm {
         match c {
             Command::Submap(name) => {
                 if hook::enter_submap(name.as_deref())? {
+                    if let Some(t) = name.as_ref().map(|n| self.submap_timeout(n)).filter(|t| !t.is_zero()) {
+                        self.submap_gen += 1;
+                        msg::send_later(t, Msg::SubmapIdle(self.submap_gen));
+                    }
                     hooks::emit(&self.cfg.hooks, HookEvent::Submap(name));
                 }
                 Ok(())
@@ -113,6 +120,46 @@ impl Wm {
         Ok(())
     }
 
+    fn submap_timeout(&self, name: &str) -> Duration {
+        self.cfg.submap_opts.get(name).map(|o| o.timeout).unwrap_or_default()
+    }
+
+    /// `timeout` of a submap: leave it if none of its keys was pressed for that long.
+    pub(super) fn on_submap_idle(&mut self, entry: u64) {
+        let Some(name) = hook::active_submap().filter(|_| entry == self.submap_gen) else { return };
+        let t = self.submap_timeout(&name);
+        if t.is_zero() {
+            return;
+        }
+        let idle = hook::submap_idle();
+        if idle < t {
+            // the timer may be a little early: never ask again at once
+            msg::send_later((t - idle).max(Duration::from_millis(20)), Msg::SubmapIdle(entry));
+        } else if let Err(e) = self.script_command(Command::Submap(None)) {
+            log::warn(e);
+        }
+    }
+
+    /// The banner that says which submap is active: its keys do not do what they usually do.
+    /// Not over a game or on pause, when they go to the program.
+    pub(super) fn update_mode_note(&mut self) {
+        let off = hook::GAME.load(Ordering::Relaxed) || hook::PAUSED.load(Ordering::Relaxed);
+        let mon = self.mons.get(self.focused_mon).map(|m| (m.info.rect, m.info.dpi));
+        let want = hook::active_submap()
+            .filter(|n| !off && self.cfg.submap_opts.get(n).is_none_or(|o| o.show))
+            .zip(mon)
+            .map(|(n, m)| (if hook::esc_leaves_submap() { format!("{n} mode  ·  Esc to leave") } else { format!("{n} mode") }, m));
+        let now = want.as_ref().map(|(t, (r, _))| (t.clone(), *r));
+        if now == self.mode_note {
+            return;
+        }
+        match want {
+            Some((text, (rect, dpi))) => crate::notify::pin(&text, rect, dpi),
+            None => crate::notify::unpin(),
+        }
+        self.mode_note = now;
+    }
+
     fn cmd_group(&mut self, g: GroupCmd) -> Result<(), String> {
         let c = self.focused_window().ok_or("no managed window is focused")?;
         const NONE: &str = "the focused window is not in a group";
@@ -139,6 +186,8 @@ impl Wm {
                 Ok(())
             }
             GroupCmd::Into(d) => self.group_into(c, d),
+            GroupCmd::InOut if self.groups.of(c).is_some() => self.cmd_group(GroupCmd::Out),
+            GroupCmd::InOut => self.group_near(c),
             GroupCmd::Out => {
                 if self.groups.of(c).ok_or(NONE)?.tabs.len() == 1 {
                     // nobody to leave behind: it keeps its tile
@@ -179,6 +228,27 @@ impl Wm {
             self.uncloak(&shown);
         }
         self.dirty.insert(ws);
+    }
+
+    /// The focused window becomes a tab of the nearest group on its own workspace.
+    fn group_near(&mut self, c: isize) -> Result<(), String> {
+        self.tiled(c)?;
+        let ws = self.wins[&c].ws;
+        let (x, y) = self.origin_rect(Some(c)).center();
+        let near = self
+            .groups
+            .iter()
+            .filter_map(|g| g.active())
+            .filter(|a| self.wins.get(a).is_some_and(|w| w.ws == ws))
+            .min_by_key(|a| {
+                let (gx, gy) = self.targets.get(a).copied().unwrap_or_default().center();
+                (gx - x).pow(2) as i64 + (gy - y).pow(2) as i64
+            })
+            .ok_or("no group on this workspace")?;
+        self.detach(c);
+        self.join_group(c, near, true);
+        self.focus_window(c, true);
+        Ok(())
     }
 
     /// The focused window becomes a tab of the neighbour's group; a neighbour without a group gets one.

@@ -58,7 +58,7 @@ If a core command name clashes with a query name (`state`, `windows`…), separa
 | `notify <text>` | Show a banner with the text at the top center of the active monitor for ~2.5 s (colors from the theme: `bg`, `ink`, `accent`). Long text is cut to 200 characters. |
 | `submap <name>` | Enter a key submap (see section 4). |
 | `submap reset` | Leave the submap. |
-| `group toggle`, `group next`, `group prev`, `group 2`, `group left` (`right`, `up`, `down`), `group out` | Window groups with tabs, see [windows.md](windows.md#7-window-groups-groups). An error if the focused window is not in a group (or there is no tile on that side). |
+| `group toggle`, `group next`, `group prev`, `group 2`, `group left` (`right`, `up`, `down`), `group in-out`, `group out` | Window groups with tabs, see [windows.md](windows.md#7-window-groups-groups). An error if the focused window is not in a group (or there is no tile on that side). |
 
 All of them work in `[keys]` as well:
 
@@ -304,7 +304,7 @@ if ($env:TESSEL_STATE -eq 'on') {
 }
 ```
 
-Show the submap name on entry — `hooks\submap.ps1`:
+Say something of your own on entering a submap (Tessel's banner is off with `show = false`) — `hooks\submap.ps1`:
 
 ```powershell
 if ($env:TESSEL_STATE -eq 'on') {
@@ -359,6 +359,9 @@ A submap is a separate set of keys that is active while you are in it. While a s
 - submap keys **do not require Alt**: `"h"`, `"shift+h"`, `"ctrl+l"`, `"enter"`, `"esc"`;
 - key repeat (holding a key) works for `focus` and `resize`.
 
+While a submap is active, a banner at the top of the monitor says so (`show = false` in it: no banner; not in a
+game or on pause). `timeout = 5` leaves it after 5 seconds without one of its keys.
+
 The name of the active submap is in the state (`"submap": "resize"`); entering/leaving emits the `submap` event
 and a log entry.
 
@@ -391,14 +394,15 @@ Alt+R → hold `l` until the window is as wide as you want → Enter or Esc.
 "alt+o" = "submap launch"
 
 [keys.submap.launch]
+once = true
 "t" = "exec wt.exe"
 "b" = "focus-window firefox"
 "c" = "exec code"
 "e" = "exec explorer.exe"
 ```
 
-Here the commands do not leave the submap by themselves — press Esc after launching. To leave right away, make
-it a cmd string: `"t" = "exec-shell start \"\" wt.exe & tessel-msg submap reset"`.
+With `once = true` any of the keys also leaves the submap, and so do 3 seconds without one (`timeout` changes
+that). Without it the submap stays until Esc, as the resize mode does.
 
 Submaps can also be toggled from outside: `tessel-msg submap resize`, `tessel-msg submap reset`.
 If the active submap disappears on config reload, Tessel leaves it.

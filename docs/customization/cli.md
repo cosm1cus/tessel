@@ -69,8 +69,15 @@ a few combinations stay with Windows: no program can take Win+L (lock). A wrong 
 
 A key submap: `"key" = "command"`. Keys work as in `[keys]`, but **Alt is not required**
 (`"h"`, `"shift+h"`, `"ctrl+l"`, `"enter"`, `"esc"`, `"f5"`…). Enter with the `submap <name>` command,
-leave with `submap reset` or Esc (unless Esc is bound in the submap itself). With `once = true` in
-the submap, any of its keys also leaves it: for a mode that waits for a single key.
+leave with `submap reset` or Esc (unless Esc is bound in the submap itself).
+
+Options, next to the keys:
+
+| Key | Default | What it does |
+|---|---|---|
+| `once` | `false` | any key of the submap also leaves it: for a mode that waits for a single key |
+| `timeout` | 3 with `once`, otherwise 0 | leave after this many seconds without a key of the submap; 0: never |
+| `show` | `true` | a banner at the top of the monitor while the submap is active |
 
 While a submap is active, only its keys apply; all other keys go to programs as usual.
 An empty submap (`[keys.submap.idle]` with no keys) is a "mode in which Tessel intercepts nothing but
@@ -100,7 +107,7 @@ They work in `[keys]`, in submaps, in `tessel-msg <command>` and over IPC.
 | `move-to-monitor <target>` | number (1…) or `left`/`right`/`up`/`down` | Move the focused window to a monitor (onto its current workspace). |
 | `exec-shell <string>` | a string for `cmd /c` | Run without a console window, as the user (not administrator). |
 | `notify <text>` | text | A banner with the text at the top of the active monitor for ~2.5 s. |
-| `group <what>` | `toggle`, `next`, `prev`, `out`, a tab number or `left`/`right`/`up`/`down` | Window groups with tabs, see [windows.md](windows.md#7-window-groups-groups). |
+| `group <what>` | `toggle`, `next`, `prev`, `in-out`, `out`, a tab number or `left`/`right`/`up`/`down` | Window groups with tabs, see [windows.md](windows.md#7-window-groups-groups). |
 
 ## State and events
 

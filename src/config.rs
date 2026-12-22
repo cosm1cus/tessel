@@ -1,8 +1,9 @@
 //! TOML config, commands and hotkeys.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use serde::Deserialize;
 
@@ -492,6 +493,8 @@ pub enum GroupCmd {
     Prev,
     /// The tab with this number (1…).
     Tab(usize),
+    /// Out of the group; a window without one goes into the nearest group on its workspace.
+    InOut,
     /// Into the group of the neighbour in this direction (a tile without one gets it).
     Into(Dir),
     /// Out of the group, into a tile of its own.
@@ -613,12 +616,13 @@ pub fn parse_command(s: &str) -> Result<Command, String> {
             "next" => GroupCmd::Next,
             "prev" => GroupCmd::Prev,
             "out" => GroupCmd::Out,
+            "in-out" => GroupCmd::InOut,
             a => match (a.parse::<usize>(), dir(a)) {
                 (Ok(n), _) if n >= 1 => GroupCmd::Tab(n),
                 (_, Ok(d)) => GroupCmd::Into(d),
                 _ => {
                     return Err(format!(
-                        "group: \"{a}\": expected toggle, next, prev, out, a tab number from 1, or left, right, up, down"
+                        "group: \"{a}\": expected toggle, next, prev, in-out, out, a tab number from 1, or left, right, up, down"
                     ));
                 }
             },
@@ -819,6 +823,7 @@ impl Command {
             Command::Group(GroupCmd::Tab(n)) => format!("group tab {n}"),
             Command::Group(GroupCmd::Into(d)) => format!("into the group {}", dir(d)),
             Command::Group(GroupCmd::Out) => "take the window out of its group".into(),
+            Command::Group(GroupCmd::InOut) => "window out of the group / into it".into(),
         }
     }
 }
@@ -881,8 +886,8 @@ pub struct Config {
     pub files: Vec<PathBuf>,
     /// Key submaps (`[keys.submap.<name>]`): name -> keys.
     pub submaps: HashMap<String, HashMap<(Mods, Key), Command>>,
-    /// Submaps with `once = true`: any of their keys leaves the mode.
-    pub submaps_once: HashSet<String>,
+    /// How each submap behaves.
+    pub submap_opts: HashMap<String, SubmapOpts>,
 }
 
 /// `$mod` in a key ("$mod+h") replaced with `[general] mod` ("alt", "win", "ctrl+alt").
@@ -904,12 +909,31 @@ fn mod_key(raw: &str, warnings: &mut Vec<String>) -> String {
     }
 }
 
-/// Parses `[keys.submap]`: every subtable is a submap of "key" = "command".
-/// `once = true` in it: the names of such submaps go to `once`.
+/// Options of a submap: `once`, `timeout` and `show` next to its keys.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SubmapOpts {
+    /// Any of its keys leaves the mode.
+    pub once: bool,
+    /// Leave the mode after this long without a key of it; zero: never.
+    pub timeout: Duration,
+    /// Say on screen that the mode is on.
+    pub show: bool,
+}
+
+/// `timeout` of a submap with `once = true`: one that waits for a single key must not catch a later one.
+const ONCE_TIMEOUT: Duration = Duration::from_secs(3);
+
+impl Default for SubmapOpts {
+    fn default() -> Self {
+        SubmapOpts { once: false, timeout: Duration::ZERO, show: true }
+    }
+}
+
+/// Parses `[keys.submap]`: every subtable is a submap of "key" = "command", with its options.
 fn parse_submaps(
     v: &toml::Value,
     m: &str,
-    once: &mut HashSet<String>,
+    opts: &mut HashMap<String, SubmapOpts>,
     warnings: &mut Vec<String>,
 ) -> HashMap<String, HashMap<(Mods, Key), Command>> {
     let mut out = HashMap::new();
@@ -923,12 +947,32 @@ fn parse_submaps(
             continue;
         };
         let mut b = HashMap::new();
+        let mut o = SubmapOpts::default();
+        let mut timeout = None;
         for (k, v) in keys {
-            if let (true, Some(on)) = (k == "once", v.as_bool()) {
-                if on {
-                    once.insert(name.clone());
+            let secs = v.as_float().or(v.as_integer().map(|i| i as f64));
+            match (k.as_str(), v.as_bool(), secs) {
+                ("once", Some(on), _) => {
+                    o.once = on;
+                    continue;
                 }
-                continue;
+                ("show", Some(on), _) => {
+                    o.show = on;
+                    continue;
+                }
+                ("timeout", _, Some(s)) if (0.0..=3600.0).contains(&s) => {
+                    timeout = Some(Duration::from_secs_f64(s));
+                    continue;
+                }
+                ("once" | "show", ..) => {
+                    warnings.push(format!("[keys.submap.{name}]: {k} must be true or false"));
+                    continue;
+                }
+                ("timeout", ..) => {
+                    warnings.push(format!("[keys.submap.{name}]: timeout must be a number of seconds from 0 (never) to 3600"));
+                    continue;
+                }
+                _ => {}
             }
             let Some(v) = v.as_str() else {
                 warnings.push(format!("[keys.submap.{name}]: \"{k}\": the command must be a string"));
@@ -941,6 +985,8 @@ fn parse_submaps(
                 (Err(e), _) | (_, Err(e)) => warnings.push(format!("[keys.submap.{name}]: {e}")),
             }
         }
+        o.timeout = timeout.unwrap_or(if o.once { ONCE_TIMEOUT } else { Duration::ZERO });
+        opts.insert(name.clone(), o);
         out.insert(name.clone(), b);
     }
     out
@@ -1055,6 +1101,11 @@ fn expand_includes(
 }
 
 impl Config {
+    /// Submaps left after any of their keys.
+    pub fn once_submaps(&self) -> Vec<String> {
+        self.submap_opts.iter().filter(|(_, o)| o.once).map(|(n, _)| n.clone()).collect()
+    }
+
     pub fn parse(text: &str) -> Result<(Config, Vec<String>), String> {
         Config::parse_at(text, None)
     }
@@ -1077,12 +1128,12 @@ impl Config {
         warnings.extend(raw.bar.warnings.iter().cloned());
         let mut bindings = HashMap::new();
         let mut submaps = HashMap::new();
-        let mut submaps_once = HashSet::new();
+        let mut submap_opts = HashMap::new();
         let m = mod_key(&raw.general.mod_key, &mut warnings);
         raw.general.mod_key = m.clone();
         for (k, v) in &raw.keys {
             if k == "submap" {
-                submaps = parse_submaps(v, &m, &mut submaps_once, &mut warnings);
+                submaps = parse_submaps(v, &m, &mut submap_opts, &mut warnings);
                 continue;
             }
             let Some(v) = v.as_str() else {
@@ -1143,7 +1194,7 @@ impl Config {
                 file_manager: raw.files,
                 pinned,
                 submaps,
-                submaps_once,
+                submap_opts,
                 files,
             },
             warnings,
@@ -1263,6 +1314,7 @@ mod tests {
         assert_eq!(g("3"), Ok(Command::Group(GroupCmd::Tab(3))));
         assert_eq!(g("left"), Ok(Command::Group(GroupCmd::Into(Dir::Left))));
         assert_eq!(g("out"), Ok(Command::Group(GroupCmd::Out)));
+        assert_eq!(g("in-out"), Ok(Command::Group(GroupCmd::InOut)));
         for bad in ["", "0", "sideways"] {
             assert!(g(bad).is_err(), "{bad}");
         }
@@ -1301,13 +1353,18 @@ once = true
         assert!(c.submaps["empty"].is_empty());
         assert_eq!(w.len(), 2, "{w:?}");
         assert_eq!(c.submaps["group"].len(), 1);
-        assert_eq!(c.submaps_once.iter().collect::<Vec<_>>(), ["group"]);
-        // default config: the resize and group submaps, no warnings
+        assert_eq!(c.submap_opts["resize"], SubmapOpts::default());
+        assert_eq!(c.submap_opts["group"], SubmapOpts { once: true, timeout: ONCE_TIMEOUT, show: true });
+        let (c, w) = Config::parse("[keys.submap.a]\nonce = true\ntimeout = 0\n[keys.submap.b]\ntimeout = 1.5\nshow = false").unwrap();
+        assert!(w.is_empty(), "{w:?}");
+        assert_eq!(c.submap_opts["a"], SubmapOpts { once: true, timeout: Duration::ZERO, show: true });
+        assert_eq!(c.submap_opts["b"], SubmapOpts { once: false, timeout: Duration::from_millis(1500), show: false });
+        let (_, w) = Config::parse("[keys.submap.a]\nonce = 1\ntimeout = -1\nshow = \"no\"").unwrap();
+        assert_eq!(w.len(), 3, "{w:?}");
+        // default config: one resize submap, no warnings
         let (c, w) = Config::parse(DEFAULT).unwrap();
         assert!(w.is_empty(), "{w:?}");
-        let mut names: Vec<_> = c.submaps.keys().collect();
-        names.sort();
-        assert_eq!(names, ["group", "resize"]);
+        assert_eq!(c.submaps.keys().collect::<Vec<_>>(), ["resize"]);
         // wrong types: warnings, not a broken config
         let (_, w) = Config::parse("[keys]\n\"alt+h\" = 1\nsubmap = \"x\"").unwrap();
         assert_eq!(w.len(), 2, "{w:?}");

@@ -13,6 +13,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
+use std::time::Duration;
 
 use windows::Win32::Foundation::*;
 use windows::Win32::System::SystemInformation::GetTickCount64;
@@ -34,6 +35,8 @@ static SUBMAPS: RwLock<Option<HashMap<String, Arc<Bindings>>>> = RwLock::new(Non
 static ONCE: RwLock<Vec<String>> = RwLock::new(Vec::new());
 /// Active submap: while it is set, only its keys fire.
 static SUBMAP: RwLock<Option<(String, Arc<Bindings>)>> = RwLock::new(None);
+/// GetTickCount64 of the last key of the active submap (or of entering it).
+static SUBMAP_USED: AtomicU64 = AtomicU64::new(0);
 /// Pause: only the pause and quit commands work.
 pub static PAUSED: AtomicBool = AtomicBool::new(false);
 /// Fullscreen game in the foreground: let everything through.
@@ -95,6 +98,7 @@ pub fn enter_submap(name: Option<&str>) -> Result<bool, String> {
             Some((n.to_string(), b.clone()))
         }
     };
+    SUBMAP_USED.store(unsafe { GetTickCount64() }, Ordering::Relaxed);
     let mut cur = SUBMAP.write().unwrap();
     let old = cur.as_ref().map(|(n, _)| n.clone());
     let new = next.as_ref().map(|(n, _)| n.clone());
@@ -107,6 +111,19 @@ pub fn enter_submap(name: Option<&str>) -> Result<bool, String> {
         None => crate::log::info(format!("submap \"{}\": exited", old.unwrap_or_default())),
     }
     Ok(true)
+}
+
+/// How long no key of the active submap has been pressed.
+pub fn submap_idle() -> Duration {
+    Duration::from_millis(unsafe { GetTickCount64() }.saturating_sub(SUBMAP_USED.load(Ordering::Relaxed)))
+}
+
+/// Esc leaves the active submap (it is not bound to something else in it).
+pub fn esc_leaves_submap() -> bool {
+    let esc = Key { scan: SCAN_ESC, extended: false };
+    SUBMAP.read().is_ok_and(|s| {
+        s.as_ref().is_some_and(|(_, b)| matches!(decide_submap(b, esc, Mods::default()), Some(Command::Submap(None))))
+    })
 }
 
 /// Name of the active submap.
@@ -213,6 +230,7 @@ unsafe extern "system" fn hook_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESUL
         let mods = current_mods();
         if let Some(cmd) = decide(key, mods) {
             send_mask();
+            SUBMAP_USED.store(GetTickCount64(), Ordering::Relaxed);
             // autorepeat (the key is held): repeat only focus and resize,
             // otherwise holding Alt+2 would switch the workspace several times
             let repeat = SWALLOWED.with(|s| !s.borrow_mut().insert(key));

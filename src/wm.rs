@@ -127,6 +127,10 @@ pub struct Wm {
     unhidden: HashMap<isize, u32>,
     /// A `Msg::RetryHide` is on its way.
     hide_retry: bool,
+    /// Counts entries into submaps, so that a late `Msg::SubmapIdle` is told apart.
+    submap_gen: u64,
+    /// The banner about the active submap: its text and monitor.
+    mode_note: Option<(String, Rect)>,
     pub running: bool,
 }
 
@@ -171,6 +175,8 @@ impl Wm {
             snap: HashSet::new(),
             unhidden: HashMap::new(),
             hide_retry: false,
+            submap_gen: 0,
+            mode_note: None,
             running: true,
         };
         wm.apply_anim_cfg();
@@ -361,6 +367,25 @@ impl Wm {
         self.hide_retry = false;
         let hs: Vec<isize> = self.unhidden.keys().copied().collect();
         self.cloak(&hs);
+    }
+
+    /// Windows shows a hidden window again by itself when a late activation reaches it (tabs or workspaces
+    /// switched quickly). The journal knows what must be hidden: hide it again, a moment later, because
+    /// after Alt+Tab onto it the activation comes next, and then it is meant to be seen.
+    fn rehide(&mut self, hs: &[isize]) {
+        for &h in hs {
+            if self.wins.contains_key(&h)
+                && self.journal.data.cloaked.contains(&h)
+                && !self.unhidden.contains_key(&h)
+                && win::cloaked(h) == 0
+            {
+                log::info(format!("hidden window {h:#x} is visible again, hiding it"));
+                self.unhidden.insert(h, 0);
+            }
+        }
+        if !self.unhidden.is_empty() && !std::mem::replace(&mut self.hide_retry, true) {
+            msg::send_later(HIDE_RETRY, Msg::RetryHide);
+        }
     }
 
     fn uncloak(&mut self, hs: &[isize]) {
@@ -1469,7 +1494,7 @@ impl Wm {
         }
         hook::set_bindings(cfg.bindings.clone());
         hook::set_submaps(cfg.submaps.clone());
-        hook::set_once(cfg.submaps_once.clone());
+        hook::set_once(cfg.once_submaps());
         let hide_before = self.cfg.general.hide_taskbar;
         self.cfg = cfg;
         if let Err(e) = crate::theme::apply(&self.cfg) {
@@ -1583,7 +1608,12 @@ impl Wm {
             | Command::ExecShell(_)
             | Command::Notify(_)
             | Command::Group(_)) => {
+                let group = matches!(c, Command::Group(_));
                 if let Err(e) = self.script_command(c) {
+                    // a key that did nothing says why
+                    if let Some(m) = self.mons.get(self.focused_mon).filter(|_| group) {
+                        crate::notify::show(&e, m.info.rect, m.info.dpi);
+                    }
                     log::warn(e);
                 }
             }
@@ -1848,6 +1878,8 @@ impl Wm {
                     if self.wins.contains_key(&h) && win::foreground() == h {
                         self.on_foreground(h);
                     }
+                } else {
+                    self.rehide(&[h]);
                 }
             }
             Msg::Destroyed(h) | Msg::Hidden(h) => {
@@ -1914,6 +1946,8 @@ impl Wm {
             Msg::TaskbarCreated => self.on_taskbar_created(),
             Msg::VerifyLayout(g) => {
                 if g == self.layout_gen {
+                    let hidden: Vec<isize> = self.journal.data.cloaked.iter().copied().collect();
+                    self.rehide(&hidden);
                     self.verify_rounds = self.verify_rounds.saturating_add(1);
                     let mut again = false;
                     for i in 0..self.mons.len() {
@@ -1931,6 +1965,7 @@ impl Wm {
             Msg::GameCheck => self.update_game_mode(),
             Msg::Tick => self.on_tick(),
             Msg::RetryHide => self.retry_hide(),
+            Msg::SubmapIdle(g) => self.on_submap_idle(g),
             Msg::Shutdown => self.running = false,
             Msg::Ipc(r) => self.on_ipc(r),
             _ => {}
@@ -1951,6 +1986,7 @@ impl Wm {
         self.dump_state();
         self.publish_state();
         self.send_replies();
+        self.update_mode_note();
         crate::stall::step("border");
         self.update_border();
         crate::stall::step("opacity");

@@ -162,7 +162,7 @@ master_side = "left"
 
 [groups]
 # Window groups: several windows share one tile, a strip of tabs above it picks the visible one.
-# Keys: Alt+G, Alt+` and Alt+Shift+G. The look of the strip is [groups] in the theme ([style.groups] here).
+# Keys: Alt+G, Alt+Shift+G and Alt+`. The look of the strip is [groups] in the theme ([style.groups] here).
 # Height of the strip, px at 100% (0: no strip, the keys still work).
 height = 26
 # Between the strip and the window, px at 100%.
@@ -474,10 +474,11 @@ terminal = 'wt.exe ssh -t {host} "cd {path} && exec $SHELL -l"'   # ! and :term 
 "$mod+g" = "group toggle"
 "$mod+`" = "group next"
 "$mod+shift+`" = "group prev"
-# Then one key without Alt: h/j/k/l joins the neighbour's group, o leaves the group.
-"$mod+shift+g" = "submap group"
-# A tab by its number:
+# The window out of its group, into a tile of its own; a window without a group into the one on this workspace.
+"$mod+shift+g" = "group in-out"
+# A tab by its number, the group of the neighbour on one side:
 # "$mod+ctrl+1" = "group 1"
+# "$mod+ctrl+left" = "group left"
 
 "$mod+shift+r" = "reload"
 "$mod+shift+p" = "pause"
@@ -493,15 +494,3 @@ terminal = 'wt.exe ssh -t {host} "cd {path} && exec $SHELL -l"'   # ! and :term 
 "shift+k" = "move up"
 "shift+l" = "move right"
 "enter" = "submap reset"
-
-[keys.submap.group]
-once = true                    # any of these keys also leaves the mode
-"h" = "group left"
-"j" = "group down"
-"k" = "group up"
-"l" = "group right"
-"left" = "group left"
-"down" = "group down"
-"up" = "group up"
-"right" = "group right"
-"o" = "group out"

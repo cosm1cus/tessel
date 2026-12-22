@@ -4,14 +4,19 @@
 
 - **Window groups with tabs**: several windows share one tile, and a strip of tabs above it picks the visible
   one. Alt+G makes a group of the focused window (and turns it back into tiles), new windows join the focused
-  group, Alt+` / Alt+Shift+` go through the tabs, Alt+Shift+G and then h/j/k/l put a window into the
-  neighbour's group, `o` takes it out. Click, wheel and middle click work on the strip; a window dropped on it
+  group, Alt+` / Alt+Shift+` go through the tabs, Alt+Shift+G takes a window out into its own tile, or
+  puts it into the group on its workspace. Click, wheel and middle click work on the strip; a window dropped on it
   joins. The group moves, resizes and changes workspaces as one window. `[groups]` in the config, `[groups]`
-  in the theme. An existing config does not get the keys by itself: copy the `group` lines and
-  `[keys.submap.group]` from `config\default.toml`.
+  in the theme. An existing config does not get the keys by itself: copy the `group` lines from
+  `config\default.toml`.
 - A window that a rule opens on a hidden workspace no longer stays on screen if Explorer does not know it yet:
   Tessel tries again until it can be hidden.
-- `once = true` in a submap: any of its keys also leaves the mode.
+- **Key modes are visible**: while a submap such as the resize mode (Alt+R) is active, a banner at the top of the
+  monitor says so. New options of a submap: `once = true` (any of its keys leaves it, and so do 3 seconds
+  without one), `timeout` (seconds) and `show = false` (no banner).
+- A group key that cannot do its job says why on the screen.
+- A hidden window that Windows shows again by itself (a background tab, a window of another workspace) is hidden
+  again instead of staying under the visible one.
 - **Clipboard history**: a new launcher tab (Alt+Shift+V, or `;`). Texts, files and pictures; Enter pastes into
   the window you came from. It is kept in memory only, and what password managers mark as private is not
   recorded. `[launcher.clipboard] enabled = false` turns it off.

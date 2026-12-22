@@ -52,6 +52,8 @@ if ($elevated) {
 $wasRunning = [bool](Get-Process tessel -ErrorAction SilentlyContinue)
 if (-not (Stop-AllTessel)) {
     Add-Summary 'Tessel did not stop: no tests were run.'
+    # it was told to quit and may do so later: do not leave the user without it
+    if ($wasRunning) { & schtasks.exe /run /tn Tessel | Out-Null }
     exit 1
 }
 # build after Tessel stopped: a Tessel running from target\release holds its exes

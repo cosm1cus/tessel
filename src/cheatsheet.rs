@@ -34,9 +34,10 @@ fn place(c: &Command) -> (usize, u32) {
         Command::Close => (0, 7),
         Command::Group(GroupCmd::Toggle) => (0, 8),
         Command::Group(GroupCmd::Next | GroupCmd::Prev) => (0, 9),
-        Command::Group(GroupCmd::Tab(_)) => (0, 10),
-        Command::Group(GroupCmd::Into(_)) => (0, 11),
-        Command::Group(GroupCmd::Out) => (0, 12),
+        Command::Group(GroupCmd::InOut) => (0, 10),
+        Command::Group(GroupCmd::Tab(_)) => (0, 11),
+        Command::Group(GroupCmd::Into(_)) => (0, 12),
+        Command::Group(GroupCmd::Out) => (0, 13),
         Command::Workspace(_) => (1, 0),
         Command::WorkspacePrev => (1, 1),
         Command::WorkspaceNext => (1, 2),
@@ -231,9 +232,12 @@ mod tests {
         assert_eq!(resize.title, "resize mode (Alt + R)");
         assert!(resize.rows.iter().any(|r| r.keys == "H J K L" && r.what == "resize ← ↓ ↑ →"));
         assert_eq!(resize.rows.last().map(|r| r.keys.as_str()), Some("Esc"));
+        assert_eq!(find(&s, "Alt + Shift + G").map(|r| r.what.as_str()), Some("window out of the group / into it"));
+        let (c, _) = Config::parse("[keys]\n\"alt+m\" = \"submap group\"\n[keys.submap.group]\n\"h\" = \"group left\"\n\"l\" = \"group right\"").unwrap();
+        let s = build(&c);
         let group = s.iter().find(|x| x.title.starts_with("group mode")).expect("the group submap");
-        assert_eq!(group.title, "group mode (Alt + Shift + G)");
-        assert!(group.rows.iter().any(|r| r.keys.starts_with("H J K L") && r.what == "into the group ← ↓ ↑ →"), "{:?}", group.rows);
+        assert_eq!(group.title, "group mode (Alt + M)");
+        assert!(group.rows.iter().any(|r| r.what.starts_with("into the group")), "{:?}", group.rows);
         // nothing is lost: every global binding shows up somewhere
         let shown: usize = s.iter().filter(|x| !x.title.contains("mode")).flat_map(|x| x.rows.iter()).map(|r| {
             let parts = r.keys.split(" · ").count();

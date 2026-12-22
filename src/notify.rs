@@ -1,4 +1,5 @@
 //! Short on-screen notification (`notify <text>`): a banner at the top center of the monitor for ~2.5 s.
+//! `pin` keeps one on screen until `unpin` (the active key mode); a short one covers it for its time.
 //! Like the workspace OSD (osd.rs) it uses GDI, never takes focus and lets the mouse through. The window
 //! lives in its own thread, created only on the first notification.
 
@@ -18,10 +19,13 @@ use crate::win::{hwnd, val};
 static HWND_N: AtomicIsize = AtomicIsize::new(0);
 static PENDING: Mutex<Option<Note>> = Mutex::new(None);
 static SHOWN: Mutex<Option<Note>> = Mutex::new(None);
+/// The banner that stays (`pin`): it comes back after a short one.
+static PINNED: Mutex<Option<Note>> = Mutex::new(None);
 static STARTED: OnceLock<()> = OnceLock::new();
 static FADE: AtomicU32 = AtomicU32::new(0);
 
 const WM_NOTE: u32 = WM_APP + 20;
+const WM_UNPIN: u32 = WM_APP + 21;
 const TIMER_HIDE: usize = 1;
 const TIMER_FADE: usize = 2;
 const ALPHA: u8 = 235;
@@ -34,6 +38,7 @@ struct Note {
     text: String,
     mon: Rect,
     dpi: u32,
+    pinned: bool,
 }
 
 /// Text to display: a single line, no control characters, at most MAX_CHARS long.
@@ -49,22 +54,43 @@ fn clean(text: &str) -> String {
 
 /// Shows a notification on monitor `mon` (from any thread, non-blocking).
 pub fn show(text: &str, mon: Rect, dpi: u32) {
-    let text = clean(text);
-    if text.is_empty() {
+    post(Note { text: clean(text), mon, dpi: dpi.max(96), pinned: false });
+}
+
+/// Shows a banner that stays until `unpin`.
+pub fn pin(text: &str, mon: Rect, dpi: u32) {
+    let n = Note { text: clean(text), mon, dpi: dpi.max(96), pinned: true };
+    *PINNED.lock().unwrap() = Some(n.clone());
+    post(n);
+}
+
+/// Takes the pinned banner away; a short notification over it stays for its time.
+pub fn unpin() {
+    if PINNED.lock().unwrap().take().is_some() {
+        wake(WM_UNPIN);
+    }
+}
+
+fn wake(m: u32) {
+    let h = HWND_N.load(Ordering::SeqCst);
+    if h != 0 {
+        unsafe {
+            let _ = PostMessageW(Some(hwnd(h)), m, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
+fn post(n: Note) {
+    if n.text.is_empty() {
         return;
     }
-    *PENDING.lock().unwrap() = Some(Note { text, mon, dpi: dpi.max(96) });
+    *PENDING.lock().unwrap() = Some(n);
     STARTED.get_or_init(|| {
         if let Err(e) = std::thread::Builder::new().name("notify".into()).spawn(thread_main) {
             crate::log::error(format!("notify: failed to start the thread: {e}"));
         }
     });
-    let h = HWND_N.load(Ordering::SeqCst);
-    if h != 0 {
-        unsafe {
-            let _ = PostMessageW(Some(hwnd(h)), WM_NOTE, WPARAM(0), LPARAM(0));
-        }
-    }
+    wake(WM_NOTE);
     // if the window doesn't exist yet, the thread shows PENDING right after creating it
 }
 
@@ -133,6 +159,11 @@ fn font(dpi: u32) -> HFONT {
 /// Fits the window to the new text and shows it.
 unsafe fn place(h: HWND) {
     let Some(n) = PENDING.lock().unwrap().take() else { return };
+    if n.pinned && PINNED.lock().unwrap().is_none() {
+        // unpinned before it got here
+        return;
+    }
+    let pinned = n.pinned;
     let s = |px: i32| px * n.dpi as i32 / 96;
     unsafe {
         // text width
@@ -155,7 +186,11 @@ unsafe fn place(h: HWND) {
         let _ = SetLayeredWindowAttributes(h, COLORREF(0), ALPHA, LWA_ALPHA);
         let _ = SetWindowPos(h, Some(HWND_TOPMOST), x, y, w, ht, SWP_NOACTIVATE | SWP_SHOWWINDOW);
         let _ = InvalidateRect(Some(h), None, true);
-        SetTimer(Some(h), TIMER_HIDE, SHOW_MS, None);
+        if pinned {
+            let _ = KillTimer(Some(h), TIMER_HIDE);
+        } else {
+            SetTimer(Some(h), TIMER_HIDE, SHOW_MS, None);
+        }
     }
 }
 
@@ -164,6 +199,12 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
         match m {
             WM_NOTE => {
                 place(h);
+                LRESULT(0)
+            }
+            WM_UNPIN => {
+                if SHOWN.lock().unwrap().as_ref().is_some_and(|n| n.pinned) {
+                    SetTimer(Some(h), TIMER_FADE, 16, None);
+                }
                 LRESULT(0)
             }
             WM_TIMER if wp.0 == TIMER_HIDE => {
@@ -178,6 +219,12 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
                     let _ = KillTimer(Some(h), TIMER_FADE);
                     let _ = ShowWindow(h, SW_HIDE);
                     let _ = SetLayeredWindowAttributes(h, COLORREF(0), ALPHA, LWA_ALPHA);
+                    // the pinned one was under it
+                    let back = PINNED.lock().unwrap().clone();
+                    if let Some(n) = back {
+                        PENDING.lock().unwrap().get_or_insert(n);
+                        place(h);
+                    }
                 } else {
                     let a = (ALPHA as u32 * (9 - step) / 9) as u8;
                     let _ = SetLayeredWindowAttributes(h, COLORREF(0), a, LWA_ALPHA);
