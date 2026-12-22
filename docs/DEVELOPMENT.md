@@ -86,6 +86,13 @@ bar modules, launcher entries and tabs, `tessel-dmenu`. Report: `out\e2e-custom\
 .\target\release\tessel-e2e.exe --custom
 ```
 
+Clipboard history and emoji (~20 s): recording, private copies, pasting and typing into a text field. It uses the
+clipboard and puts your text back at the end. Report: `out\clipboard\report.md`.
+
+```
+.\target\release\tessel-e2e.exe --clipboard
+```
+
 tessel-files test (~1 min; works with Tessel running too): keys, clipboard, archives, search, bulk rename,
 drag and drop into Explorer. The theme is optional. Report: `out\files\report.md`.
 

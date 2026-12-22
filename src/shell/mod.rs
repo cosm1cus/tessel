@@ -6,6 +6,7 @@ pub mod apps;
 pub mod bar;
 pub mod bar_cfg;
 pub mod cheatsheet;
+pub mod clipboard;
 pub mod popup;
 pub mod dmenu;
 pub mod dock;
@@ -522,9 +523,9 @@ impl App {
                     c.toggle(&self.g, &self.cfg, &self.state);
                 }
             }
-            Inbox::Event(Event::Launcher) => {
+            Inbox::Event(Event::Launcher { tab }) => {
                 if let Some(l) = self.launcher.as_mut() {
-                    l.toggle(&self.g, &mut self.icons, &self.state);
+                    l.toggle(&self.g, &mut self.icons, &self.state, tab.as_deref());
                 }
             }
             Inbox::Wake => {
@@ -704,7 +705,7 @@ impl App {
             Action::None => {}
             Action::Launcher => {
                 if let Some(l) = self.launcher.as_mut() {
-                    l.toggle(&self.g, &mut self.icons, &self.state);
+                    l.toggle(&self.g, &mut self.icons, &self.state, None);
                 }
             }
             Action::Keys(k) => tap_keys(&k),

@@ -3,9 +3,9 @@
 # Look (sizes, colors, fonts) goes in [style.launcher], behaviour goes here.
 
 [launcher]
-# The tab the launcher opens on: "apps", "folders", "start" or the name of a custom tab.
+# The tab the launcher opens on: "apps", "folders", "start", "clipboard", "emoji" or the name of a custom tab.
 default_tab = "apps"
-# Tab order and set (Ctrl+Tab / Ctrl+1…9). Empty: apps, folders, start and all custom tabs.
+# Tab order and set (Ctrl+Tab / Ctrl+1…9). Empty: apps, folders, start, all custom tabs, clipboard, emoji.
 tabs = []
 # Maximum number of results to show.
 max_results = 60
@@ -27,10 +27,12 @@ run = ">"       # > command
 web = "?"       # ? web search
 folders = "/"   # / jump straight to folder search
 calc = "="      # = expression
+clipboard = ";" # ; clipboard history
+emoji = ":"     # : emoji by name
 
 # Actions for Enter / Ctrl+Enter / Shift+Enter / Ctrl+Shift+Enter by item kind:
-# app, window, calc, run, web, folder, file, entry, script.
-# Actions: "open", "admin", "copy", "terminal", "reveal", "none", "exec:command {path}".
+# app, window, calc, run, web, folder, file, entry, script, clip, emoji.
+# Actions: "open", "admin", "copy", "paste", "forget", "terminal", "reveal", "none", "exec:command {path}".
 # [launcher.actions.folder]
 # ctrl_enter = "exec:code \"{path}\""
 
@@ -42,6 +44,33 @@ drives = []
 # Index files too, not only folders: file search in tessel-files (S, F, Alt+Shift+F).
 # About 40 bytes of memory per file (a million files: ~40 MB). Takes effect after restarting Tessel.
 files = true
+
+[launcher.clipboard]
+# Clipboard history (the "Clipboard" tab): kept in memory only, forgotten when Tessel restarts.
+# What programs mark as private (password managers do) is not recorded. false: no tab, no recording.
+enabled = true
+max_items = 100
+# Longer texts are not kept.
+max_text_kb = 1024
+# Pictures (screenshots) too.
+images = true
+# Memory for the whole history; the oldest entries go first.
+memory_mb = 64
+# Programs whose copies are never kept (exe names, * and ? work).
+exclude = ["KeePass.exe", "KeePassXC.exe", "1Password.exe", "Bitwarden.exe"]
+# What Tessel presses to paste into the window.
+paste_keys = "ctrl+v"
+
+[launcher.emoji]
+enabled = true
+# "type": as if typed on a keyboard, the clipboard stays as it was; "paste": through the clipboard.
+insert = "type"
+
+# Your own emoji, symbols and phrases, or more search words for a built-in emoji.
+# [[launcher.emoji.extra]]
+# text = "¯\\_(ツ)_/¯"
+# name = "shrug"
+# keywords = ["dunno"]
 
 # Custom entry: name, exec (command / path / URL), args, icon (path or glyph), keywords,
 # admin, tab (the tab; empty means "Apps"), sub (subtitle).

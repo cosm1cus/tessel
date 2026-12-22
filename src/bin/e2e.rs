@@ -4,6 +4,7 @@
 //! and checks the state (hidden/visible, which monitor, no overlaps).
 //! Output: out/e2e/report.md + step_XX.png. Do not touch the keyboard or mouse during the test.
 //! `--shell` — shell (bar, dock, launcher, IPC) → out/shell/.
+//! `--clipboard` — clipboard history and emoji (~20 s) → out/clipboard/.
 //! `--custom` — customization: themes, include, --check, tessel-msg, hooks, submaps, rules, DWM,
 //! overlay border, animations, master, gaps, bar with modules, launcher, tessel-dmenu → out/e2e-custom/.
 
@@ -243,6 +244,7 @@ fn k(c: char) -> (u16, u16) {
         'v' => (0x56, 0x2F),
         'f' => (0x46, 0x21),
         'e' => (0x45, 0x12),
+        '.' => (0xBE, 0x34),
         '/' => (0xBF, 0x35),
         ' ' => (0x20, 0x39),
         '\t' => (0x09, 0x0F),
@@ -366,6 +368,190 @@ fn popup_window() -> Option<isize> {
 
 fn launcher_window() -> Option<isize> {
     win::top_level_windows().into_iter().find(|h| win::class(*h) == "TesselLauncher" && win::visible(*h))
+}
+
+/// Put one format on the clipboard; `private` adds the mark password managers use.
+fn put_clipboard(format: u32, data: &[u8], private: bool) {
+    use windows::Win32::System::DataExchange::*;
+    use windows::Win32::System::Memory::*;
+    unsafe {
+        if !poll(1000, || OpenClipboard(None).is_ok()) {
+            return;
+        }
+        let _ = EmptyClipboard();
+        let put = |f: u32, d: &[u8]| {
+            let Ok(m) = GlobalAlloc(GMEM_MOVEABLE, d.len()) else { return };
+            let p = GlobalLock(m) as *mut u8;
+            std::ptr::copy_nonoverlapping(d.as_ptr(), p, d.len());
+            let _ = GlobalUnlock(m);
+            let _ = SetClipboardData(f, Some(HANDLE(m.0)));
+        };
+        if private {
+            put(RegisterClipboardFormatW(w!("ExcludeClipboardContentFromMonitorProcessing")), &[1]);
+        }
+        put(format, data);
+        let _ = CloseClipboard();
+    }
+    // the history reads it a moment later
+    std::thread::sleep(Duration::from_millis(400));
+}
+
+fn put_text(t: &str, private: bool) {
+    let b: Vec<u8> = t.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect();
+    put_clipboard(13, &b, private);
+}
+
+/// A window that is one big text field.
+fn spawn_editor(title: &str) -> isize {
+    let title = title.to_string();
+    let (tx, rx) = channel();
+    std::thread::spawn(move || unsafe {
+        let t: Vec<u16> = title.encode_utf16().chain([0]).collect();
+        let style = WS_OVERLAPPEDWINDOW | WS_VISIBLE | WINDOW_STYLE((ES_MULTILINE | ES_AUTOVSCROLL) as u32);
+        let h = CreateWindowExW(WINDOW_EX_STYLE(0), w!("EDIT"), PCWSTR(t.as_ptr()), style, 300, 250, 700, 450, None, None, None, None).expect("editor");
+        let _ = SetWindowTextW(h, w!(""));
+        let _ = tx.send(win::val(h));
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    });
+    rx.recv().unwrap()
+}
+
+/// Clipboard history and emoji: recorded, pasted and typed into the window that was active.
+fn clipboard_test(root: &Path, exe: &Path) {
+    let out = root.join("out").join("clipboard");
+    let _ = std::fs::remove_dir_all(&out);
+    std::fs::create_dir_all(&out).unwrap();
+    let _ = MSG_EXE.set(exe.parent().unwrap().join("tessel-msg.exe"));
+    let cfg = out.join("config.toml");
+    std::fs::write(&cfg, format!("include = [{}]\n", lit(&root.join("config").join("default.toml").display().to_string()))).unwrap();
+    println!("Clipboard history and emoji: ~20 s. DO NOT touch the keyboard or mouse.");
+    std::thread::sleep(Duration::from_secs(2));
+    let mut t = T {
+        out: out.clone(),
+        dump: out.join("state.json"),
+        report: "# Clipboard history and emoji\n".into(),
+        step: 0,
+        fails: 0,
+        mons: monitors::enumerate(),
+        names: HashMap::new(),
+    };
+    // the user's own text comes back at the end
+    let before = clipboard_text();
+    let mut child = std::process::Command::new(exe).arg("--no-elevate").env("TESSEL_CONFIG", &cfg).spawn().expect("tessel.exe");
+    let up = poll(8000, || find_tessel_events().is_some()) && poll(8000, || !bar_windows().is_empty());
+    t.check(up, "tessel started, bar is present");
+    let ed = spawn_editor("TESSEL-E2E editor");
+    std::thread::sleep(Duration::from_millis(1500));
+    win::focus(ed);
+    std::thread::sleep(Duration::from_millis(400));
+    // the field's own text (WM_GETTEXT): win::title gives the caption, which a text field does not change
+    let text = || {
+        let mut b = [0u16; 512];
+        let n = unsafe { GetWindowTextW(win::hwnd(ed), &mut b) };
+        String::from_utf16_lossy(&b[..n.max(0) as usize])
+    };
+
+    put_text("first copy ґ", false);
+    put_text("hidden-password", true);
+    put_text("line one\r\nneedle in the second line", false);
+    let mut dib = vec![0u8; 40];
+    dib[0] = 40;
+    dib[4] = 200;
+    dib[8] = 100;
+    dib[12] = 1;
+    dib[14] = 32;
+    for i in 0..200 * 100u32 {
+        dib.extend_from_slice(&[(i % 200) as u8, 90, 220, 0]);
+    }
+    put_clipboard(8, &dib, false);
+    put_text("last copy", false);
+
+    let open = |c: char| {
+        launcher_closed();
+        chord(&[LALT, LSHIFT], c);
+        let ok = poll(2000, || launcher_window().is_some());
+        std::thread::sleep(Duration::from_millis(400));
+        ok
+    };
+    let shot = |t: &mut T, name: &str, caption: &str| {
+        if let Some(r) = launcher_window().and_then(win::frame_rect) {
+            t.shot_rect(name, r, caption);
+        }
+    };
+    t.check(open('v'), "Alt+Shift+V opens the launcher");
+    shot(&mut t, "history.png", "Clipboard history: two texts, a picture, the first copy; no private copy");
+    type_text("first");
+    std::thread::sleep(Duration::from_millis(200));
+    tap_vk(0x0D);
+    t.check(poll(2500, || text() == "first copy ґ"), &format!("Enter pastes an older entry into the window ({:?})", text()));
+    t.check(clipboard_text() == "first copy ґ", "and it is on the clipboard now");
+
+    // no match: Enter does nothing and the launcher stays
+    open('v');
+    type_text("hidden");
+    std::thread::sleep(Duration::from_millis(200));
+    tap_vk(0x0D);
+    std::thread::sleep(Duration::from_millis(400));
+    t.check(launcher_window().is_some() && !text().contains("hidden"), "a copy marked as private is not in the history");
+
+    open('v');
+    type_text("needle");
+    std::thread::sleep(Duration::from_millis(200));
+    chord_vk(&[LSHIFT], 0x0D);
+    t.check(poll(1500, || clipboard_text().ends_with("second line")), "found by its second line; Shift+Enter copies it");
+    std::thread::sleep(Duration::from_millis(300));
+    t.check(text() == "first copy ґ", "without pasting");
+
+    open('v');
+    type_text("image");
+    std::thread::sleep(Duration::from_millis(200));
+    tap_vk(0x0D);
+    let has = |f: u32| unsafe { windows::Win32::System::DataExchange::IsClipboardFormatAvailable(f) }.is_ok();
+    t.check(poll(2500, || has(8) && !has(13)), "a picture goes back to the clipboard");
+
+    open('v');
+    type_text("needle");
+    std::thread::sleep(Duration::from_millis(200));
+    chord_vk(&[LCTRL, LSHIFT], 0x0D);
+    std::thread::sleep(Duration::from_millis(300));
+    tap_vk(0x0D);
+    std::thread::sleep(Duration::from_millis(300));
+    t.check(launcher_window().is_some(), "Ctrl+Shift+Enter forgets an entry: it is not found any more");
+
+    put_text("stays", false);
+    t.check(open('.'), "Alt+Shift+. opens the launcher");
+    shot(&mut t, "emoji.png", "Emoji");
+    type_text("fire");
+    std::thread::sleep(Duration::from_millis(250));
+    shot(&mut t, "emoji_fire.png", "Emoji, `fire`");
+    tap_vk(0x0D);
+    t.check(poll(2500, || text() == "first copy ґ🔥"), &format!("Enter types the emoji into the window ({:?})", text()));
+    t.check(clipboard_text() == "stays", "the clipboard is as it was");
+
+    // the same key switches the tab of an open launcher, then closes it
+    open('v');
+    chord(&[LALT, LSHIFT], '.');
+    std::thread::sleep(Duration::from_millis(400));
+    t.check(launcher_window().is_some(), "another tab's key keeps the launcher open");
+    chord(&[LALT, LSHIFT], '.');
+    t.check(poll(1500, || launcher_window().is_none()), "the same key closes it");
+
+    release_all();
+    let _ = tmsg(&["quit"]);
+    if !poll(8000, || matches!(child.try_wait(), Ok(Some(_)))) {
+        t.check(false, "tessel exited after quit");
+        let _ = child.kill();
+    }
+    let _ = child.wait();
+    if !before.is_empty() {
+        put_text(&before, false);
+    }
+    std::fs::write(out.join("report.md"), &t.report).unwrap();
+    println!("Done: {} failed. Report: {}", t.fails, out.join("report.md").display());
 }
 
 /// Close the launcher if it was left open (so Ctrl+Space opens it instead of hiding it).
@@ -599,6 +785,10 @@ fn main() {
             themes.push("nocturne".into());
         }
         showcase(&root, &exe, &themes);
+        return;
+    }
+    if std::env::args().any(|a| a == "--clipboard") {
+        clipboard_test(&root, &exe);
         return;
     }
     if let Some(i) = std::env::args().position(|a| a == "--look") {
@@ -1238,7 +1428,7 @@ fn shell_test(root: &Path, exe: &Path) {
     launcher_closed();
     chord(&[LCTRL], ' ');
     std::thread::sleep(Duration::from_millis(600));
-    chord(&[LCTRL, LSHIFT], '\t'); // backwards around the cycle — straight to Start
+    chord(&[LCTRL], '3'); // straight to Start
     std::thread::sleep(Duration::from_millis(3500)); // the first Export-StartLayout takes ~2 s
     let lw = launcher_window().and_then(win::frame_rect).unwrap_or_default();
     lshot(&mut t, "launcher_start.png", "\"Start\" tab: pinned and all apps");
@@ -2748,7 +2938,7 @@ fn look_test(root: &Path, exe: &Path, theme: &str) {
     if let Some(r) = launcher_window().and_then(win::frame_rect) {
         t.shot_rect("launcher_select.png", Rect::new(r.x, r.y, r.w, r.h.min(120)), "Launcher: selection");
     }
-    chord(&[LCTRL, LSHIFT], '\t');
+    chord(&[LCTRL], '3');
     std::thread::sleep(Duration::from_millis(900));
     if let Some(r) = launcher_window().and_then(win::frame_rect) {
         t.shot_rect("launcher_start.png", expand(r, 16), "Launcher: Start");

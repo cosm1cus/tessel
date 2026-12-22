@@ -3,12 +3,16 @@
 //!   "? web search", custom prefixes ("yt cats");
 //! - "Folders": folders on all NTFS drives (indexed in the core, src/folders.rs); a leading "/" jumps here;
 //! - "Start": the Start menu's pinned apps as a grid, then all apps alphabetically;
+//! - "Clipboard" (";"): what was copied (src/shell/clipboard.rs); Enter pastes it into the window
+//!   that was active;
+//! - "Emoji" (":"): emoji by name (launcher/emoji.rs); Enter types it there;
 //! - custom tabs from `[[launcher.tab]]`: folder contents, entries or a script (rofi's script mode).
 //!
 //! Behaviour: `[launcher]` in config.toml (src/shell/launcher_cfg.rs); look: the theme style
 //! `[style.launcher]` (launcher/style.rs). Keys: ↑↓ / Ctrl+J/K / Tab select,
 //! Enter (with Ctrl / Shift) runs an action, Esc closes.
 
+mod emoji;
 mod sources;
 pub mod style;
 
@@ -25,6 +29,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::w;
 
 use super::apps::{self, History};
+use super::clipboard::{self, Clip, Data, What};
 use super::fuzzy;
 use super::gfx::{self, Align, Gfx, Paint, RectF, Surface};
 use super::icons::Icons;
@@ -45,6 +50,8 @@ const SHEAD: f32 = 30.0;
 const LETTER: f32 = 26.0;
 /// Folder contents are re-read if older than this (s).
 const DIRS_TTL: u64 = 30;
+/// The last row of the clipboard tab.
+const CLEAR_HISTORY: &str = "Clear history";
 
 /// What a tab shows.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -52,6 +59,8 @@ enum TabKind {
     Apps,
     Folders,
     Start,
+    Clipboard,
+    Emoji,
     Custom(TabSource),
 }
 
@@ -75,6 +84,8 @@ fn build_tabs(cfg: &LauncherCfg) -> Vec<Tab> {
             lcfg::APPS => ("Apps".to_string(), "\u{E71D}", TabKind::Apps),
             lcfg::FOLDERS => ("Folders".to_string(), "\u{E8B7}", TabKind::Folders),
             lcfg::START => ("Start".to_string(), "\u{E80F}", TabKind::Start),
+            lcfg::CLIPBOARD => ("Clipboard".to_string(), "\u{E77F}", TabKind::Clipboard),
+            lcfg::EMOJI => ("Emoji".to_string(), "\u{E76E}", TabKind::Emoji),
             _ => {
                 let Some(t) = tc else { continue };
                 let src = t.source();
@@ -117,6 +128,12 @@ enum Kind {
         data: String,
         exec: String,
     },
+    /// An entry of the clipboard history.
+    Clip(Box<Clip>),
+    /// "Clear history".
+    ClipClear,
+    /// An emoji or a piece of text to type.
+    Emoji(String),
 }
 
 impl Kind {
@@ -132,10 +149,12 @@ impl Kind {
             Kind::Entry(_) => "entry",
             Kind::File(_) => "file",
             Kind::Script { .. } => "script",
+            Kind::Clip(_) | Kind::ClipClear => "clip",
+            Kind::Emoji(_) => "emoji",
         }
     }
 
-    /// Key in the launch history.
+    /// Key in the launch history. It is written to disk, so nothing from the clipboard goes there.
     fn history_key(&self) -> Option<String> {
         match self {
             Kind::App(a) => Some(a.id.clone()),
@@ -143,6 +162,7 @@ impl Kind {
             Kind::Folder(p) => Some(format!("dir:{p}")),
             Kind::File(p) => Some(format!("file:{p}")),
             Kind::Entry(e) => Some(format!("entry:{}", e.name)),
+            Kind::Emoji(t) => Some(emoji::key(t)),
             _ => None,
         }
     }
@@ -246,6 +266,8 @@ pub struct Launcher {
     ticket: u64,
     /// Image icons of custom entries (png etc.).
     images: HashMap<(String, i32), Option<IWICBitmapSource>>,
+    /// "Clear history" was chosen once: the next Enter does it.
+    clear_armed: bool,
 }
 
 unsafe extern "system" fn launcher_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -302,6 +324,7 @@ impl Launcher {
         apps::refresh(|| {});
         startmenu::refresh(|| {});
         let cfg = lcfg::current();
+        clipboard::sync(&cfg);
         let tabs = build_tabs(&cfg);
         Some(Launcher {
             hwnd,
@@ -337,6 +360,7 @@ impl Launcher {
             data: HashMap::new(),
             ticket: 0,
             images: HashMap::new(),
+            clear_armed: false,
         })
     }
 
@@ -358,15 +382,23 @@ impl Launcher {
         self.ticket
     }
 
-    pub fn toggle(&mut self, g: &Gfx, icons: &mut Icons, st: &State) {
-        if self.visible {
-            self.hide();
-        } else {
-            self.show(g, icons, st);
+    /// Show / hide. With a tab: open on it; if another tab is open, switch to it.
+    pub fn toggle(&mut self, g: &Gfx, icons: &mut Icons, st: &State, tab: Option<&str>) {
+        if !self.visible {
+            self.show(g, icons, st, tab);
+            return;
+        }
+        match tab.and_then(|t| self.tab_index(t)) {
+            Some(i) if i != self.tab => {
+                self.query.clear();
+                self.set_tab(i, st);
+                self.render(g, icons, st);
+            }
+            _ => self.hide(),
         }
     }
 
-    pub fn show(&mut self, g: &Gfx, icons: &mut Icons, st: &State) {
+    pub fn show(&mut self, g: &Gfx, icons: &mut Icons, st: &State, tab: Option<&str>) {
         let all = monitors::enumerate();
         let focused = st.monitors.iter().find(|m| m.focused).map(|m| m.device.clone());
         let mon = focused
@@ -380,11 +412,16 @@ impl Launcher {
         if !Arc::ptr_eq(&cfg, &self.cfg) {
             self.cfg = cfg;
             self.data.clear();
+            clipboard::sync(&self.cfg);
         }
         self.tabs = build_tabs(&self.cfg);
         self.st = LauncherStyle::current().0;
         self.query.clear();
-        self.tab = self.tab_index(&self.cfg.default_tab).unwrap_or(0);
+        let wanted = tab.and_then(|t| self.tab_index(t));
+        if let (Some(t), None) = (tab, wanted) {
+            crate::log::warn(format!("launcher: there is no tab \"{t}\", or it is turned off"));
+        }
+        self.tab = wanted.or_else(|| self.tab_index(&self.cfg.default_tab)).unwrap_or(0);
         self.status.clear();
         self.prev_fg = win::foreground();
         apps::refresh(super::post_wake);
@@ -440,7 +477,7 @@ impl Launcher {
             return;
         }
         match self.kind() {
-            TabKind::Folders => {}
+            TabKind::Folders | TabKind::Clipboard | TabKind::Emoji => {}
             TabKind::Custom(_) => {
                 if changed {
                     self.update_items(st);
@@ -601,7 +638,10 @@ impl Launcher {
                 _ => None,
             })
             .collect();
-        keys.push((self.cfg.builtin_prefixes.folders.trim().to_string(), lcfg::FOLDERS.to_string()));
+        let bp = &self.cfg.builtin_prefixes;
+        for (key, tab) in [(&bp.folders, lcfg::FOLDERS), (&bp.clipboard, lcfg::CLIPBOARD), (&bp.emoji, lcfg::EMOJI)] {
+            keys.push((key.trim().to_string(), tab.to_string()));
+        }
         for (key, tab) in keys {
             if let Some(rest) = lcfg::strip_key(&q, &key)
                 && let Some(i) = self.tab_index(&tab)
@@ -625,10 +665,16 @@ impl Launcher {
         self.sel = 0;
         self.top = 0;
         self.scroll = 0.0;
+        self.clear_armed = false;
         match self.kind() {
             TabKind::Apps => self.items = self.app_items(st),
             TabKind::Folders => self.folder_items(),
             TabKind::Start => self.start_items(),
+            TabKind::Clipboard => self.items = self.clip_items(),
+            TabKind::Emoji => {
+                let hist = self.history.lock().unwrap().clone();
+                self.items = emoji::items(&self.cfg.emoji, self.query.trim(), self.cfg.max_results.max(1), |k| hist.bonus(k));
+            }
             TabKind::Custom(src) => self.items = self.custom_items(src),
         }
     }
@@ -765,6 +811,25 @@ impl Launcher {
         out
     }
 
+    /// The clipboard history, newest first. The query is looked for in the whole text; what matches
+    /// only loosely, by the title, comes after.
+    fn clip_items(&self) -> Vec<Item> {
+        let q = self.query.trim();
+        let item = |c: Clip| Item::new(c.title(), c.sub(), Kind::Clip(Box::new(c)));
+        if q.is_empty() {
+            let mut out: Vec<Item> = clipboard::list().into_iter().map(item).collect();
+            if !out.is_empty() {
+                out.push(Item::new(CLEAR_HISTORY, "what is on the clipboard now stays there", Kind::ClipClear));
+            }
+            return out;
+        }
+        let mut words = vec![q.to_lowercase()];
+        words.extend(fuzzy::variants(q));
+        let (exact, rest): (Vec<Clip>, Vec<Clip>) = clipboard::list().into_iter().partition(|c| words.iter().any(|w| c.contains(w)));
+        let loose = rest.into_iter().filter(|c| fuzzy::score(q, &c.title()).is_some());
+        exact.into_iter().chain(loose).take(self.cfg.max_results.max(1)).map(item).collect()
+    }
+
     fn start_items(&mut self) {
         let pins = startmenu::pins();
         self.npins = pins.len();
@@ -815,6 +880,9 @@ impl Launcher {
             Kind::Calc(s) | Kind::Run(s) | Kind::Web(s) | Kind::Folder(s) | Kind::File(s) => s.clone(),
             Kind::Entry(e) => lcfg::expand(&e.exec),
             Kind::Script { data, .. } => if data.is_empty() { it.title.clone() } else { data.clone() },
+            Kind::Clip(c) => c.text(),
+            Kind::ClipClear => String::new(),
+            Kind::Emoji(t) => t.clone(),
         }
     }
 
@@ -834,6 +902,51 @@ impl Launcher {
         } else {
             None
         }
+    }
+
+    /// What "copy" and "paste" work with: a name for apps and windows, otherwise the path or the text.
+    fn content_of(it: &Item) -> What {
+        match &it.kind {
+            Kind::Clip(c) => What::Clip((**c).clone()),
+            Kind::App(_) | Kind::Pin(_) | Kind::Window(_) => What::Text(it.title.clone()),
+            _ => What::Text(Self::path_of(it)),
+        }
+    }
+
+    /// Put the item into the window that was active before the launcher.
+    fn paste(&mut self, it: &Item) {
+        let target = self.prev_fg;
+        self.hide();
+        match &it.kind {
+            Kind::Emoji(t) if !self.cfg.emoji.insert.trim().eq_ignore_ascii_case("paste") => clipboard::type_text(t.clone(), target),
+            _ => {
+                let keys = super::modules::keys(&self.cfg.clipboard.paste_keys).unwrap_or_else(|| vec![VK_CONTROL, VK_V]);
+                clipboard::paste(Self::content_of(it), target, keys);
+            }
+        }
+    }
+
+    /// "Clear history" asks once more: the first Enter only changes the row.
+    fn clear_history(&mut self, st: &State) {
+        if self.clear_armed {
+            clipboard::clear();
+            self.update_items(st);
+        } else {
+            self.clear_armed = true;
+            let n = self.items.len() - 1;
+            if let Some(it) = self.items.last_mut() {
+                it.title = format!("Press Enter again to forget {n} {}", if n == 1 { "entry" } else { "entries" });
+            }
+        }
+    }
+
+    /// Forget one entry; the selection stays where it was.
+    fn forget(&mut self, id: u64, st: &State) {
+        let (sel, top) = (self.sel, self.top);
+        clipboard::forget(id);
+        self.update_items(st);
+        self.sel = sel.min(self.items.len().saturating_sub(1));
+        self.top = top.min(self.sel);
     }
 
     /// Open / run the item (the "open" action and the fallback for others).
@@ -879,10 +992,12 @@ impl Launcher {
                     super::run_target(exec, admin);
                 }
             }
+            Kind::Clip(_) | Kind::Emoji(_) => self.paste(it),
+            Kind::ClipClear => {}
         }
     }
 
-    fn activate(&mut self, idx: usize, ctrl: bool, shift: bool) {
+    fn activate(&mut self, idx: usize, ctrl: bool, shift: bool, st: &State) {
         let Some(it) = self.items.get(idx).cloned() else {
             // script with no matches: Enter sends the typed text (like rofi)
             if self.kind() == TabKind::Custom(TabSource::Script) && !self.query.trim().is_empty() {
@@ -891,6 +1006,10 @@ impl Launcher {
             }
             return;
         };
+        if matches!(it.kind, Kind::ClipClear) {
+            self.clear_history(st);
+            return;
+        }
         let action = self.cfg.action_in(&self.tab_id(), it.kind.name(), Combo::of(ctrl, shift));
         if action != Action::Nothing
             && let Some(k) = it.kind.history_key()
@@ -902,12 +1021,14 @@ impl Launcher {
             Action::Admin => self.open(&it, true),
             Action::Nothing => {}
             Action::Copy => {
-                let text = match &it.kind {
-                    Kind::App(_) | Kind::Pin(_) | Kind::Window(_) => it.title.clone(),
-                    _ => Self::path_of(&it),
-                };
-                set_clipboard(&text);
+                clipboard::copy(Self::content_of(&it));
                 self.hide();
+            }
+            Action::Paste => self.paste(&it),
+            Action::Forget => {
+                if let Kind::Clip(c) = &it.kind {
+                    self.forget(c.id, st);
+                }
             }
             Action::Terminal => match Self::dir_of(&it) {
                 Some(dir) => {
@@ -935,9 +1056,14 @@ impl Launcher {
                 let data = if let Kind::Script { data, .. } = &it.kind { data.clone() } else { String::new() };
                 // Titles (any program or web page sets its window title), script data and the query
                 // must not end a quoted argument: `"` and `%` (expanded by cmd) are dropped from them.
+                // The same goes for a copied text, which must also stay one line.
                 let clean = |s: &str| s.replace(['"', '%'], "");
+                let path = match &it.kind {
+                    Kind::Clip(c) if !matches!(c.data, Data::Files(_)) => clean(&c.text()).replace(['\r', '\n', '\0'], " "),
+                    _ => Self::path_of(&it),
+                };
                 let cmd = t
-                    .replace("{path}", &Self::path_of(&it))
+                    .replace("{path}", &path)
                     .replace("{name}", &clean(&it.title))
                     .replace("{q}", &clean(self.query.trim()))
                     .replace("{data}", &clean(&data));
@@ -950,6 +1076,11 @@ impl Launcher {
     fn move_sel(&mut self, d: isize) {
         if self.items.is_empty() {
             return;
+        }
+        if std::mem::take(&mut self.clear_armed)
+            && let Some(it) = self.items.last_mut()
+        {
+            it.title = CLEAR_HISTORY.into();
         }
         let n = self.items.len() as isize;
         self.sel = (self.sel as isize + d).rem_euclid(n) as usize;
@@ -1041,7 +1172,7 @@ impl Launcher {
                     || (ctrl && matches!(vk, VK_A | VK_C | VK_X | VK_V | VK_INSERT));
                 match vk {
                     VK_ESCAPE => self.hide(),
-                    VK_RETURN => self.activate(self.sel, ctrl, shift),
+                    VK_RETURN => self.activate(self.sel, ctrl, shift, st),
                     VK_TAB if ctrl => self.step_tab(if shift { -1 } else { 1 }, st),
                     VK_1 | VK_2 | VK_3 | VK_4 | VK_5 | VK_6 | VK_7 | VK_8 | VK_9 if ctrl => {
                         self.set_tab((vk.0 - VK_1.0) as usize, st);
@@ -1172,7 +1303,7 @@ impl Launcher {
                     self.render(g, icons, st);
                 } else if let Some((_, i)) = self.hits.iter().find(|(r, _)| r.contains(x, y)).copied() {
                     self.sel = i;
-                    self.activate(i, ctrl, shift);
+                    self.activate(i, ctrl, shift, st);
                     if self.visible {
                         self.render(g, icons, st);
                     }
@@ -1220,6 +1351,11 @@ impl Launcher {
             Kind::Pin(p) => icons.for_path(g, &p.target, size),
             Kind::Window(hw) => icons.for_window(g, *hw, size),
             Kind::File(p) => icons.for_path(g, p, size),
+            Kind::Clip(c) => match &c.data {
+                Data::Picture(p) => clipboard::thumb_icon(g, p),
+                Data::Files(f) => icons.for_path(g, &f.first()?.to_string_lossy(), size),
+                Data::Text(_) => None,
+            },
             Kind::Entry(e) => {
                 let exec = lcfg::expand(&e.exec);
                 if exec.starts_with("shell:") || (lcfg::path_like(&exec) && !exec.contains("://")) {
@@ -1247,6 +1383,8 @@ impl Launcher {
             Kind::Entry(e) if e.exec.contains("://") => "\u{E774}",
             Kind::Entry(_) => "\u{E756}",
             Kind::Script { .. } => "\u{E76C}",
+            Kind::Clip(_) => "\u{E8D2}",
+            Kind::ClipClear => "\u{E74D}",
             _ => return ("\u{E737}", "app"),
         };
         (g, kind)
@@ -1296,6 +1434,11 @@ impl Launcher {
             }
             return String::new();
         }
+        match self.kind() {
+            TabKind::Clipboard if self.query.trim().is_empty() => return "nothing copied yet (the history starts with Tessel)".into(),
+            TabKind::Clipboard | TabKind::Emoji => return String::new(),
+            _ => {}
+        }
         self.status.clone()
     }
 
@@ -1308,6 +1451,8 @@ impl Launcher {
             TabKind::Apps => "app, window, = expression, > command, ? search, / folders",
             TabKind::Folders => "folder name (several words work: tessel src)",
             TabKind::Start => "start typing to search apps",
+            TabKind::Clipboard => "search in what you copied",
+            TabKind::Emoji => "emoji name: fire, lol, thumbs up",
             TabKind::Custom(TabSource::Script) => "filter; Enter with no matches sends your text",
             TabKind::Custom(_) => "search",
         }
@@ -1323,6 +1468,8 @@ impl Launcher {
             TabKind::Apps => "↑↓  select     ↵  run     Ctrl+Shift+↵  as admin     Ctrl+Tab  tab     Esc",
             TabKind::Folders => "↵  open     Ctrl+↵  terminal here     Shift+↵  copy path     Ctrl+Tab  tab     Esc",
             TabKind::Start => "←→↑↓  select     ↵  run     type to search     Ctrl+Tab  tab     Esc",
+            TabKind::Clipboard => "↵  paste     Shift+↵  copy     Ctrl+Shift+↵  forget     Ctrl+Tab  tab     Esc",
+            TabKind::Emoji => "↵  insert     Shift+↵  copy     Ctrl+Tab  tab     Esc",
             TabKind::Custom(TabSource::Dirs) => "↵  open     Ctrl+↵  terminal / in Explorer     Shift+↵  copy path     Ctrl+Tab  tab     Esc",
             TabKind::Custom(TabSource::Script) => "↑↓  select     ↵  choose     Backspace  back     Ctrl+Tab  tab     Esc",
             TabKind::Custom(TabSource::Entries) => "↑↓  select     ↵  run     Ctrl+Tab  tab     Esc",
@@ -1462,7 +1609,7 @@ impl Launcher {
                 }
             } else {
                 for ((i, it, ic, r), (gl, gc)) in visible.iter().zip(&glyphs) {
-                    let row = RowView { title: &it.title, sub: &it.sub, icon: ic.as_ref(), glyph: Some((gl.as_str(), *gc)), selected: *i == sel };
+                    let row = RowView { title: &it.title, sub: &it.sub, icon: ic.as_ref(), glyph: Some((gl.as_str(), *gc)), emoji: matches!(it.kind, Kind::Emoji(_)), selected: *i == sel };
                     style::draw_row(c, &lk, *r, &row);
                     hits.push((*r, *i));
                 }
@@ -1532,7 +1679,7 @@ mod tests {
     fn tabs_from_config() {
         let t = build_tabs(&LauncherCfg::default());
         let ids: Vec<&str> = t.iter().map(|t| t.id.as_str()).collect();
-        assert_eq!(ids, vec!["apps", "folders", "start"]);
+        assert_eq!(ids, vec!["apps", "folders", "start", "clipboard", "emoji"]);
         assert_eq!((t[0].title.as_str(), t[0].glyph.as_str()), ("Apps", "\u{E71D}"));
         let cfg: LauncherCfg = toml::from_str(
             "tabs = [\"projects\", \"apps\"]\n[[tab]]\nname = \"Projects\"\ndirs = [\"C:\\\\\"]\n[[tab]]\nname = \"apps\"\ntitle = \"Apps\"\nicon = \"A\"",

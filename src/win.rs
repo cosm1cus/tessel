@@ -530,11 +530,26 @@ pub fn harden_process() {
 }
 
 pub fn self_elevated() -> bool {
+    unsafe { token_elevated(GetCurrentProcess()) }.unwrap_or(false)
+}
+
+/// Whether the process runs as administrator. One that does not let us look at it (we have fewer
+/// rights than it does) counts as elevated.
+pub fn pid_elevated(pid: u32) -> bool {
+    unsafe {
+        let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return true };
+        let r = token_elevated(h);
+        let _ = CloseHandle(h);
+        r.unwrap_or(true)
+    }
+}
+
+unsafe fn token_elevated(process: HANDLE) -> Option<bool> {
     use windows::Win32::Security::*;
     unsafe {
         let mut tok = HANDLE::default();
-        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut tok).is_err() {
-            return false;
+        if OpenProcessToken(process, TOKEN_QUERY, &mut tok).is_err() {
+            return None;
         }
         let mut elev = TOKEN_ELEVATION::default();
         let mut ret = 0u32;
@@ -546,7 +561,7 @@ pub fn self_elevated() -> bool {
             &mut ret,
         );
         let _ = CloseHandle(tok);
-        r.is_ok() && elev.TokenIsElevated != 0
+        r.is_ok().then_some(elev.TokenIsElevated != 0)
     }
 }
 

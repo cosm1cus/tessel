@@ -429,8 +429,8 @@ pub enum Command {
     Fullscreen,
     Close,
     Exec(String),
-    /// Show / hide the launcher.
-    Launcher,
+    /// Show / hide the launcher; with a tab's id, open it on that tab.
+    Launcher(Option<String>),
     /// Show / hide the key cheatsheet.
     Cheatsheet,
     /// Show / hide a bar popup: calendar, sound, network, cpu, memory, gpu.
@@ -527,7 +527,7 @@ pub fn parse_command(s: &str) -> Result<Command, String> {
         "fullscreen" => Command::Fullscreen,
         "close" => Command::Close,
         "exec" if !arg.is_empty() => Command::Exec(arg.to_string()),
-        "launcher" => Command::Launcher,
+        "launcher" => Command::Launcher((!arg.is_empty()).then(|| arg.to_lowercase())),
         "cheatsheet" => Command::Cheatsheet,
         "popup" => match arg {
             "calendar" | "sound" | "network" | "cpu" | "memory" | "gpu" | "notifications" => Command::Popup(arg.to_string()),
@@ -738,7 +738,8 @@ impl Command {
             Command::Fullscreen => "fullscreen".into(),
             Command::Close => "close window".into(),
             Command::Exec(c) | Command::ExecShell(c) => format!("run {c}"),
-            Command::Launcher => "launcher".into(),
+            Command::Launcher(None) => "launcher".into(),
+            Command::Launcher(Some(t)) => format!("launcher: {t}"),
             Command::Cheatsheet => "this cheatsheet".into(),
             Command::Popup(p) => format!("the {p} popup"),
             Command::Scratchpad => "show / hide scratchpad".into(),
@@ -1039,6 +1040,13 @@ impl Config {
             }
         }
         warnings.extend(raw.files.validate());
+        for c in bindings.values().chain(submaps.values().flat_map(|m: &HashMap<_, Command>| m.values())) {
+            if let Command::Launcher(Some(t)) = c
+                && !raw.launcher.has_tab(t)
+            {
+                warnings.push(format!("[keys]: \"launcher {t}\": there is no such tab"));
+            }
+        }
         Ok((
             Config {
                 general: raw.general,

@@ -14,6 +14,9 @@ use serde::Deserialize;
 pub const APPS: &str = "apps";
 pub const FOLDERS: &str = "folders";
 pub const START: &str = "start";
+pub const CLIPBOARD: &str = "clipboard";
+pub const EMOJI: &str = "emoji";
+const BUILTIN: &[&str] = &[APPS, FOLDERS, START, CLIPBOARD, EMOJI];
 
 /// Launcher behaviour.
 #[derive(Debug, Clone, Deserialize)]
@@ -21,7 +24,7 @@ pub const START: &str = "start";
 pub struct LauncherCfg {
     /// Tab the launcher opens on.
     pub default_tab: String,
-    /// Tab order and set; empty — apps, folders, start and all custom tabs.
+    /// Tab order and set; empty — apps, folders, start, all custom tabs, clipboard, emoji.
     pub tabs: Vec<String>,
     /// Which sources to show in the Apps tab.
     pub sources: SourcesCfg,
@@ -31,7 +34,7 @@ pub struct LauncherCfg {
     pub web_search: String,
     /// Search engine name shown in the label.
     pub web_name: String,
-    /// Built-in prefixes (">", "?", "/", "="); an empty string disables one.
+    /// Built-in prefixes (">", "?", "/", "=", ";", ":"); an empty string disables one.
     pub builtin_prefixes: BuiltinPrefixes,
     /// Actions for Enter / Ctrl+Enter / Shift+Enter / Ctrl+Shift+Enter, per item kind.
     pub actions: HashMap<String, KeyActions>,
@@ -43,6 +46,10 @@ pub struct LauncherCfg {
     pub tab: Vec<TabCfg>,
     /// Folder index in the core: exclusions and drives.
     pub folders: FoldersCfg,
+    /// The "Clipboard" tab.
+    pub clipboard: ClipboardCfg,
+    /// The "Emoji" tab.
+    pub emoji: EmojiCfg,
 }
 
 impl Default for LauncherCfg {
@@ -60,8 +67,70 @@ impl Default for LauncherCfg {
             prefix: vec![],
             tab: vec![],
             folders: FoldersCfg::default(),
+            clipboard: ClipboardCfg::default(),
+            emoji: EmojiCfg::default(),
         }
     }
+}
+
+/// Clipboard history (src/shell/clipboard.rs).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct ClipboardCfg {
+    /// Record what is copied and show the tab.
+    pub enabled: bool,
+    /// How many entries to keep.
+    pub max_items: usize,
+    /// Longer texts are not kept.
+    pub max_text_kb: usize,
+    /// Keep pictures too.
+    pub images: bool,
+    /// Memory for the whole history: the oldest entries go first.
+    pub memory_mb: usize,
+    /// Programs whose copies are not kept: exe names, `*` and `?` work.
+    pub exclude: Vec<String>,
+    /// What to press to paste.
+    pub paste_keys: String,
+}
+
+impl Default for ClipboardCfg {
+    fn default() -> Self {
+        ClipboardCfg {
+            enabled: true,
+            max_items: 100,
+            max_text_kb: 1024,
+            images: true,
+            memory_mb: 64,
+            exclude: ["KeePass.exe", "KeePassXC.exe", "1Password.exe", "Bitwarden.exe"].map(String::from).to_vec(),
+            paste_keys: "ctrl+v".into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct EmojiCfg {
+    pub enabled: bool,
+    /// How it gets into the window: "type" (as if from a keyboard; the clipboard stays as it was) or
+    /// "paste" (through the clipboard).
+    pub insert: String,
+    /// Your own ones: `[[launcher.emoji.extra]]`.
+    pub extra: Vec<ExtraEmoji>,
+}
+
+impl Default for EmojiCfg {
+    fn default() -> Self {
+        EmojiCfg { enabled: true, insert: "type".into(), extra: vec![] }
+    }
+}
+
+/// An emoji, a symbol or a piece of text; or more search words for a built-in emoji.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct ExtraEmoji {
+    pub text: String,
+    pub name: String,
+    pub keywords: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -96,11 +165,15 @@ pub struct BuiltinPrefixes {
     pub folders: String,
     /// `= expression` — calculator.
     pub calc: String,
+    /// `;` — switch to the clipboard history.
+    pub clipboard: String,
+    /// `:` — switch to emoji.
+    pub emoji: String,
 }
 
 impl Default for BuiltinPrefixes {
     fn default() -> Self {
-        BuiltinPrefixes { run: ">".into(), web: "?".into(), folders: "/".into(), calc: "=".into() }
+        BuiltinPrefixes { run: ">".into(), web: "?".into(), folders: "/".into(), calc: "=".into(), clipboard: ";".into(), emoji: ":".into() }
     }
 }
 
@@ -482,6 +555,10 @@ pub enum Action {
     Reveal,
     /// Do nothing.
     Nothing,
+    /// Put it into the window that was active before the launcher.
+    Paste,
+    /// Remove from the clipboard history.
+    Forget,
     /// Command with {path} {name} {q} {data} substitutions.
     Exec(String),
 }
@@ -498,6 +575,8 @@ impl Action {
             "copy" => Action::Copy,
             "terminal" => Action::Terminal,
             "reveal" | "folder" => Action::Reveal,
+            "paste" => Action::Paste,
+            "forget" => Action::Forget,
             "none" => Action::Nothing,
             _ => return None,
         })
@@ -505,7 +584,7 @@ impl Action {
 }
 
 /// Item kinds that actions can be set for.
-pub const KINDS: &[&str] = &["app", "window", "calc", "run", "web", "folder", "file", "entry", "script"];
+pub const KINDS: &[&str] = &["app", "window", "calc", "run", "web", "folder", "file", "entry", "script", "clip", "emoji"];
 
 /// Default action: how the launcher has always behaved.
 pub fn default_action(kind: &str, combo: Combo) -> Action {
@@ -517,6 +596,9 @@ pub fn default_action(kind: &str, combo: Combo) -> Action {
         ("folder" | "file", Combo::Shift) => Copy,
         ("file", Combo::Ctrl) => Reveal,
         ("file", Combo::CtrlShift) => Admin,
+        ("clip", Combo::CtrlShift) => Forget,
+        ("clip" | "emoji", Combo::Shift) => Copy,
+        ("clip" | "emoji", _) => Paste,
         _ => Open,
     }
 }
@@ -543,10 +625,20 @@ impl LauncherCfg {
         self.tab_cfg(tab).and_then(|t| pick(&t.actions, kind, combo)).unwrap_or_else(|| self.action(kind, combo))
     }
 
+    /// Whether copies are recorded: the history is on and its tab is shown.
+    pub fn records_clipboard(&self) -> bool {
+        self.tab_order().iter().any(|t| t == CLIPBOARD)
+    }
+
+    /// A built-in tab that is turned off in its own section.
+    fn tab_off(&self, id: &str) -> bool {
+        (id == CLIPBOARD && !self.clipboard.enabled) || (id == EMOJI && !self.emoji.enabled)
+    }
+
     /// Whether a tab with this id exists (built-in or custom).
     pub fn has_tab(&self, id: &str) -> bool {
         let id = id.trim().to_lowercase();
-        [APPS, FOLDERS, START].contains(&id.as_str()) || self.tab.iter().any(|t| t.id() == id)
+        BUILTIN.contains(&id.as_str()) || self.tab.iter().any(|t| t.id() == id)
     }
 
     /// Tabs in order (ids). Unknown ones in `tabs` are skipped; if empty — at least apps.
@@ -556,10 +648,12 @@ impl LauncherCfg {
             out.extend([APPS, FOLDERS, START].map(String::from));
             for t in &self.tab {
                 let id = t.id();
-                if !id.is_empty() && !out.contains(&id) {
+                if !id.is_empty() && !BUILTIN.contains(&id.as_str()) && !out.contains(&id) {
                     out.push(id);
                 }
             }
+            // after the custom ones, so that Ctrl+4… keeps opening those
+            out.extend([CLIPBOARD, EMOJI].map(String::from));
         } else {
             for t in &self.tabs {
                 let id = t.trim().to_lowercase();
@@ -568,6 +662,7 @@ impl LauncherCfg {
                 }
             }
         }
+        out.retain(|t| !self.tab_off(t));
         if out.is_empty() {
             out.push(APPS.into());
         }
@@ -621,7 +716,7 @@ impl LauncherCfg {
             if sources > 1 {
                 w.push(format!("[[launcher.tab]] \"{id}\": several sources (script / dirs / entries) — script wins, then dirs"));
             }
-            let builtin = [APPS, FOLDERS, START].contains(&id.as_str());
+            let builtin = BUILTIN.contains(&id.as_str());
             if builtin && sources > 0 {
                 w.push(format!("[[launcher.tab]] \"{id}\": built-in tab, its source can't be changed (only title / icon / prompt…)"));
             }
@@ -654,6 +749,15 @@ impl LauncherCfg {
                 _ => {}
             }
         }
+        if super::modules::keys(&self.clipboard.paste_keys).is_none() {
+            w.push(format!("[launcher.clipboard] paste_keys: unknown keys \"{}\" — using \"ctrl+v\"", self.clipboard.paste_keys));
+        }
+        if !["type", "paste"].contains(&self.emoji.insert.trim().to_lowercase().as_str()) {
+            w.push(format!("[launcher.emoji] insert = \"{}\" — expected \"type\" or \"paste\"", self.emoji.insert));
+        }
+        if self.emoji.extra.iter().any(|e| e.text.trim().is_empty()) {
+            w.push("[[launcher.emoji.extra]]: text is required — skipped".to_string());
+        }
         let all = std::iter::once(("launcher".to_string(), &self.actions)).chain(self.tab.iter().map(|t| (format!("launcher.tab \"{}\"", t.id()), &t.actions)));
         for (place, map) in all {
             for (kind, a) in map {
@@ -662,7 +766,7 @@ impl LauncherCfg {
                 }
                 for s in [&a.enter, &a.ctrl_enter, &a.shift_enter, &a.ctrl_shift_enter] {
                     if !s.trim().is_empty() && Action::parse(s).is_none() {
-                        w.push(format!("[{place}] actions.{kind}: unknown action \"{s}\" — open, admin, copy, terminal, reveal, none, exec:…"));
+                        w.push(format!("[{place}] actions.{kind}: unknown action \"{s}\" — open, admin, copy, paste, forget, terminal, reveal, none, exec:…"));
                     }
                 }
             }
@@ -734,7 +838,7 @@ mod tests {
     #[test]
     fn defaults_keep_current_behaviour() {
         let c = LauncherCfg::default();
-        assert_eq!(c.tab_order(), vec!["apps", "folders", "start"]);
+        assert_eq!(c.tab_order(), vec!["apps", "folders", "start", "clipboard", "emoji"]);
         assert_eq!(c.max_results, 60);
         assert_eq!(c.action("app", Combo::Enter), Action::Open);
         assert_eq!(c.action("app", Combo::Ctrl), Action::Open);
@@ -747,6 +851,10 @@ mod tests {
         assert_eq!(c.action("web", Combo::CtrlShift), Action::Open);
         assert_eq!(web_url(&c.web_search, "a b&c"), "https://www.google.com/search?q=a+b%26c");
         assert!(c.validate().is_empty());
+        assert_eq!(c.action("clip", Combo::Enter), Action::Paste);
+        assert_eq!(c.action("clip", Combo::Shift), Action::Copy);
+        assert_eq!(c.action("clip", Combo::CtrlShift), Action::Forget);
+        assert_eq!(c.action("emoji", Combo::Enter), Action::Paste);
         // an empty section = the default
         let e = parse("[launcher]");
         assert_eq!(e.tab_order(), c.tab_order());
@@ -818,6 +926,19 @@ mod tests {
         assert!(w.iter().any(|x| x.contains("\"bad\"")), "{w:?}");
         assert!(w.iter().any(|x| x.contains("bogus")), "{w:?}");
         assert_eq!(w.len(), 3, "{w:?}");
+    }
+
+    #[test]
+    fn clipboard_and_emoji_tabs() {
+        // custom tabs keep their numbers; turning a tab off removes it and stops the recording
+        let c = parse("[launcher]\n[[launcher.tab]]\nname = \"mine\"\n[launcher.clipboard]\nenabled = false");
+        assert_eq!(c.tab_order(), vec!["apps", "folders", "start", "mine", "emoji"]);
+        assert!(!c.records_clipboard() && LauncherCfg::default().records_clipboard());
+        // a config that lists its tabs and has no "clipboard" there: nothing is recorded
+        assert!(!parse("[launcher]\ntabs = [\"apps\", \"emoji\"]").records_clipboard());
+        assert!(parse("[launcher]\ntabs = [\"apps\", \"Clipboard\"]").records_clipboard());
+        let c = parse("[launcher.clipboard]\npaste_keys = \"ctrl+blah\"\n[launcher.emoji]\ninsert = \"x\"\nextra = [{ name = \"n\" }]");
+        assert_eq!(c.validate().len(), 3, "{:?}", c.validate());
     }
 
     #[test]

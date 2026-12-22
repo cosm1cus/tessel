@@ -356,7 +356,7 @@ impl Dmenu {
             }
             for (pos, idx) in &rows {
                 let r = style::row_rect(&lk, pos - top);
-                let v = RowView { title: &items[*idx], sub: "", icon: None, glyph: None, selected: *pos == sel };
+                let v = RowView { title: &items[*idx], sub: "", icon: None, glyph: None, emoji: false, selected: *pos == sel };
                 style::draw_row(c, &lk, r, &v);
                 hits.push((r, *pos));
             }

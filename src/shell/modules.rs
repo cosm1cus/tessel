@@ -517,7 +517,7 @@ pub fn action(s: &str, step: i32) -> Action {
     let n = |d: i32| arg.parse::<i32>().map(|v| v.abs()).unwrap_or(d.abs());
     match head.to_ascii_lowercase().as_str() {
         "" | "none" => Action::None,
-        "launcher" => Action::Launcher,
+        "launcher" if arg.is_empty() => Action::Launcher,
         "start" => Action::Keys(vec![VK_LWIN]),
         "quick-settings" => Action::Keys(vec![VK_LWIN, VK_A]),
         "notifications" => Action::Keys(vec![VK_LWIN, VK_N]),
@@ -565,6 +565,7 @@ pub fn keys(s: &str) -> Option<Vec<VIRTUAL_KEY>> {
             "esc" | "escape" => VK_ESCAPE,
             "backspace" => VK_BACK,
             "delete" | "del" => VK_DELETE,
+            "insert" | "ins" => VK_INSERT,
             "left" => VK_LEFT,
             "right" => VK_RIGHT,
             "up" => VK_UP,

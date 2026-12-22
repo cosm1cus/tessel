@@ -332,7 +332,7 @@ The action string in `on_click`, `on_right_click`, `on_middle_click`, `on_scroll
 
 | Action | Description |
 |---|---|
-| `"launcher"` | Show / hide the launcher. |
+| `"launcher"` | Show / hide the launcher; `"launcher emoji"` opens it on a tab. |
 | `"start"` | Start menu (the Win key). |
 | `"quick-settings"` | Quick Settings (Win+A). |
 | `"notifications"` | Notification center (Win+N). |

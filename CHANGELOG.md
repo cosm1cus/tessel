@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- **Clipboard history**: a new launcher tab (Alt+Shift+V, or `;`). Texts, files and pictures; Enter pastes into
+  the window you came from. It is kept in memory only, and what password managers mark as private is not
+  recorded. `[launcher.clipboard] enabled = false` turns it off.
+- **Emoji**: another tab (Alt+Shift+., or `:fire`). About 1860 emoji by name; add your own symbols and
+  search words with `[[launcher.emoji.extra]]`.
+- `launcher <tab>` opens the launcher on any tab, for keys, the bar and `tessel-msg`. An existing config
+  does not get the two new keys by itself: add `"$mod+shift+v" = "launcher clipboard"` and
+  `"$mod+shift+." = "launcher emoji"` to `[keys]`.
+- New Enter actions `paste` and `forget`.
+
 ## 0.3.1
 
 Bug fixes. Install it over 0.3.0 with the setup or the zip, as before: the config stays.

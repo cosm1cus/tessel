@@ -239,7 +239,7 @@ impl LauncherStyle {
 /// Glyph color by item kind (as before: calculator and commands use accent, search accent2, folders amber).
 fn default_glyph_color(kind: &str) -> &'static str {
     match kind {
-        "calc" | "run" | "entry" | "script" => "accent",
+        "calc" | "run" | "entry" | "script" | "clip" => "accent",
         "web" => "accent2",
         "folder" => "warn",
         _ => "ink_dim",
@@ -327,6 +327,7 @@ pub struct Look {
     pub f_footer: Font,
     pub f_counter: Font,
     pub f_glyph: Font,
+    pub f_emoji: Font,
     pub f_enter: Font,
     // Start
     pub start_body: f32,
@@ -352,7 +353,7 @@ impl Look {
     pub fn new(st: &LauncherStyle, th: &Theme, s: f32) -> Look {
         let col = |c: &ColorRef| -> Color { th.resolve(c).into() };
         let mut glyph_colors = HashMap::new();
-        for k in ["calc", "run", "web", "folder", "file", "entry", "script", "app"] {
+        for k in ["calc", "run", "web", "folder", "file", "entry", "script", "app", "clip", "emoji"] {
             let c = st.glyph_colors.get(k).cloned().unwrap_or_else(|| ColorRef::new(default_glyph_color(k)));
             glyph_colors.insert(k.to_string(), col(&c));
         }
@@ -401,6 +402,7 @@ impl Look {
             f_footer: gfont(th, &st.font_footer, "mono", s),
             f_counter: gfont(th, &st.font_counter, "mono", s),
             f_glyph: gfont(th, &st.font_glyph, "icons", s),
+            f_emoji: Font::new("Segoe UI Emoji", st.icon_size * 0.78 * s, 400),
             f_enter: gfont(th, &font("mono", 12.0, 500), "mono", s),
             start_body: st.start_height,
             start_cols: st.start_columns,
@@ -563,6 +565,8 @@ pub struct RowView<'a> {
     pub icon: Option<&'a IWICBitmapSource>,
     /// Glyph used when there is no icon.
     pub glyph: Option<(&'a str, Color)>,
+    /// The glyph is an emoji: drawn in color with the emoji font.
+    pub emoji: bool,
     pub selected: bool,
 }
 
@@ -591,6 +595,11 @@ pub fn draw_row(c: &mut Canvas, lk: &Look, r: RectF, v: &RowView) {
         }
         match (v.icon, v.glyph) {
             (Some(img), _) => c.image(img, ib, 1.0),
+            (None, Some((g, col))) if v.emoji => {
+                // the glyph is wider than the font size: give it room instead of an ellipsis
+                let wide = RectF::new(ib.x - ib.w / 2.0, ib.y - ib.h / 4.0, ib.w * 2.0, ib.h * 1.5);
+                c.text_color(g, &lk.f_emoji, wide, Paint::Solid(col), Align::Center);
+            }
             (None, Some((g, col))) => c.text(g, &lk.f_glyph, ib, Paint::Solid(col), Align::Center),
             _ => {}
         }
@@ -606,7 +615,7 @@ pub fn draw_row(c: &mut Canvas, lk: &Look, r: RectF, v: &RowView) {
         let ty = r.y + (r.h - px(34.0)) / 2.0;
         c.text(v.title, &lk.f_title, RectF::new(tx, ty, tw, px(20.0)), Paint::Solid(tc), Align::Left);
         c.text(v.sub, &lk.f_sub, RectF::new(tx, ty + px(19.0), tw, px(14.0)), Paint::Solid(lk.dim), Align::Left);
-    } else if lk.show_subtitles {
+    } else if lk.show_subtitles && !v.emoji {
         // without a subtitle, as before: the name stays where it is with a subtitle
         let ty = r.y + (r.h - px(34.0)) / 2.0;
         c.text(v.title, &lk.f_title, RectF::new(tx, ty, tw, px(20.0)), Paint::Solid(tc), Align::Left);
@@ -690,5 +699,61 @@ mod tests {
         let st: LauncherStyle = th.section("launcher");
         assert_eq!(st.width, 680.0);
         assert_eq!(intern("Geist"), intern(&String::from("Geist")));
+    }
+
+    /// The whole list drawn without a window: emoji come out in color, and all built-in tabs fit.
+    /// `TESSEL_LOOK=<file>.png` also saves the picture.
+    #[test]
+    fn emoji_are_drawn_in_color() {
+        use crate::shell::gfx::Surface;
+        unsafe {
+            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+        }
+        let g = Gfx::new().unwrap();
+        let (st, th) = (LauncherStyle::default(), Theme::builtin());
+        let lk = Look::new(&st, &th, 1.25);
+        let rows = [("👍", "thumbs up"), ("❤️", "red heart"), ("👨‍👩‍👧‍👦", "family"), ("1️⃣", "keycap 1"), ("🇺🇦", "flag: Ukraine")];
+        let (w, h) = lk.window_size(rows.len() as f32 * lk.row);
+        let surf = Surface::new(&g, w, h).unwrap();
+        let tabs: Vec<(String, String, bool)> = [("Apps", "\u{E71D}"), ("Folders", "\u{E8B7}"), ("Start", "\u{E80F}"), ("Clipboard", "\u{E77F}"), ("Emoji", "\u{E76E}")]
+            .iter()
+            .map(|(t, i)| (t.to_string(), i.to_string(), *t == "Emoji"))
+            .collect();
+        let mut rects = vec![];
+        let px = surf.draw_offscreen(&g, |c| {
+            let ch = Chrome {
+                prompt: "❯",
+                query: "",
+                placeholder: "emoji name: fire, lol, thumbs up",
+                caret: true,
+                cursor: 0,
+                selection: None,
+                counter: "1862",
+                tabs: &tabs,
+                tabs_hint: "Ctrl+Tab",
+                footer: "↵  insert     Shift+↵  copy     Ctrl+Tab  tab     Esc",
+                footer_status: false,
+            };
+            rects = draw_chrome(c, &lk, w as f32, rows.len() as f32 * lk.row, &ch);
+            for (i, (e, name)) in rows.iter().enumerate() {
+                let v = RowView { title: name, sub: "", icon: None, glyph: Some((e, lk.glyph_color("emoji"))), emoji: true, selected: i == 0 };
+                draw_row(c, &lk, row_rect(&lk, i), &v);
+            }
+        });
+        if let Ok(p) = std::env::var("TESSEL_LOOK") {
+            let mut e = png::Encoder::new(std::fs::File::create(p).unwrap(), w as u32, h as u32);
+            e.set_color(png::ColorType::Rgba);
+            let rgba: Vec<u8> = px.as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0], 255]).collect();
+            e.write_header().unwrap().write_image_data(&rgba).unwrap();
+        }
+        assert!(rects.len() == 5 && rects.windows(2).all(|r| r[0].right() <= r[1].x + 0.5) && rects[4].right() < w as f32, "{rects:?}");
+        // the thumb is yellow and the heart is red: impossible with a one-color glyph
+        let count = |row: usize, f: fn(&[u8]) -> bool| {
+            let r = row_rect(&lk, row);
+            let (x0, x1) = (r.x as usize, (r.x + lk.px(lk.icon + 24.0)) as usize);
+            (r.y as usize..r.bottom() as usize).flat_map(|y| (x0..x1).map(move |x| (y * w as usize + x) * 4)).filter(|i| f(&px[*i..*i + 4])).count()
+        };
+        assert!(count(0, |p| p[2] > 200 && p[1] > 150 && p[0] < 120) > 50, "no yellow");
+        assert!(count(1, |p| p[2] > 180 && p[1] < 100 && p[0] < 120) > 50, "no red");
     }
 }

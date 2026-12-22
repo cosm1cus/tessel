@@ -152,7 +152,7 @@ Every event is an object with a `"t"` (type) field:
 | `pause` | `{"t":"pause","on":true}` | the Alt+Shift+P pause was turned on / off |
 | `submap` | `{"t":"submap","name":"resize"}`, `{"t":"submap","name":null}` | entered a submap / left it |
 | `quit` | `{"t":"quit"}` | the core is shutting down |
-| `launcher` | `{"t":"launcher"}` | Ctrl+Space (only when explicitly requested) |
+| `launcher` | `{"t":"launcher"}`, `{"t":"launcher","tab":"emoji"}` | Ctrl+Space, `launcher <tab>` (only when explicitly requested) |
 | `cheatsheet` | `{"t":"cheatsheet"}` | Alt+/ (only when explicitly requested) |
 | `popup` | `{"t":"popup","name":"calendar"}` | the `popup <name>` command (only when explicitly requested) |
 | `state` | `{"t":"state", …state…}` | the state changed (only when explicitly requested) |

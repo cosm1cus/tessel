@@ -12,7 +12,8 @@ entries are skipped with a warning in `%LOCALAPPDATA%\tessel\tessel-shell.log`. 
 syntax error or a value of the wrong type (`max_results = "lots"`), the whole config is replaced with the
 default one and the reason is written to the log.
 
-Without any of the new keys the launcher looks and works exactly as before.
+A key can open the launcher on a given tab, built-in or your own: `"$mod+shift+v" = "launcher clipboard"`,
+`"$mod+p" = "launcher projects"`. The same key closes it; from another tab it switches.
 
 ## Contents
 
@@ -23,10 +24,12 @@ Without any of the new keys the launcher looks and works exactly as before.
 5. [Custom entries](#custom-entries)
 6. [Enter actions](#enter-actions)
 7. [Custom tabs](#custom-tabs): folders, entries, scripts
-8. [Folder search: exclusions and drives](#folder-search-exclusions-and-drives)
-9. [Appearance: `[style.launcher]`](#appearance-stylelauncher)
-10. [tessel-dmenu](#tessel-dmenu)
-11. [Examples](#examples)
+8. [Clipboard tab](#clipboard-tab)
+9. [Emoji tab](#emoji-tab)
+10. [Folder search: exclusions and drives](#folder-search-exclusions-and-drives)
+11. [Appearance: `[style.launcher]`](#appearance-stylelauncher)
+12. [tessel-dmenu](#tessel-dmenu)
+13. [Examples](#examples)
 
 ## Keys
 
@@ -56,8 +59,8 @@ web_name = "Google"
 
 | Key | Default | Description |
 |---|---|---|
-| `default_tab` | `"apps"` | Tab the launcher opens on: `"apps"`, `"folders"`, `"start"` or the `name` of a custom tab. Unknown — the first tab. |
-| `tabs` | `[]` | Order and set of tabs. Empty — `apps`, `folders`, `start`, then all custom tabs in the order they are defined. If set — only the listed ones (this is how you hide a built-in tab, e.g. `tabs = ["apps", "projects"]`). |
+| `default_tab` | `"apps"` | Tab the launcher opens on: `"apps"`, `"folders"`, `"start"`, `"clipboard"`, `"emoji"` or the `name` of a custom tab. Unknown — the first tab. |
+| `tabs` | `[]` | Order and set of tabs. Empty — `apps`, `folders`, `start`, then all custom tabs in the order they are defined, then `clipboard` and `emoji`. If set — only the listed ones (this is how you hide a built-in tab, e.g. `tabs = ["apps", "projects"]`). |
 | `max_results` | `60` | How many result rows to keep (`rows` from the style are visible, the rest scroll). |
 | `web_search` | Google | Search URL template; `{q}` is the query (URL-encoded). Without `{q}` the query is appended at the end. |
 | `web_name` | `"Google"` | Caption under web search rows. |
@@ -69,6 +72,8 @@ Built-in tabs:
 | `apps` | Apps | Start menu apps, custom entries, open windows, calculator, prefixes |
 | `folders` | Folders | folders on all NTFS drives (index in the core; requires administrator rights) |
 | `start` | Start | Start menu pinned apps as a grid and all apps alphabetically |
+| `clipboard` | Clipboard | what you copied; see [Clipboard tab](#clipboard-tab) |
+| `emoji` | Emoji | emoji by name; see [Emoji tab](#emoji-tab) |
 
 The title, glyph, prompt symbol and hints of a built-in tab can be changed the same way as for a custom
 one — `[[launcher.tab]]` with `name = "apps"` (the source of a built-in tab cannot be changed):
@@ -105,6 +110,8 @@ run = ">"       # "> notepad C:\a.txt" — run a command (Ctrl+Shift+Enter — a
 web = "?"       # "? rust traits" — web search (web_search)
 folders = "/"   # "/" — jump to the Folders tab, the rest of the line is the query
 calc = "="      # "= 2^10" — calculator
+clipboard = ";" # ";" — jump to the Clipboard tab, the rest of the line is the query
+emoji = ":"     # ":fire" — the same for the Emoji tab
 ```
 
 An empty string disables a prefix (`folders = ""` — "/" becomes an ordinary character).
@@ -193,7 +200,8 @@ ctrl_shift_enter = "terminal"
 ```
 
 Kinds: `app` (apps and Start pinned items), `window`, `calc`, `run` (`> command` and `exec` prefixes),
-`web`, `folder`, `file` (files from folder tabs), `entry`, `script` (script rows).
+`web`, `folder`, `file` (files from folder tabs), `entry`, `script` (script rows),
+`clip` (clipboard history), `emoji`.
 
 Actions:
 
@@ -202,10 +210,12 @@ Actions:
 | `open` | Launch / open; for a window — switch to it; for a script row — select it (the script runs again); for the calculator — copy. |
 | `admin` | Run as administrator (for windows, search, folders — same as `open`). |
 | `copy` | Copy: the path (folders, files), the result (calculator), the URL, the command; for apps and windows — the name. |
+| `paste` | Put it into the window that was active before the launcher: a clipboard entry, an emoji, or the same text that `copy` takes (`[launcher.actions.calc] enter = "paste"` pastes the result). |
+| `forget` | Remove the entry from the clipboard history (nothing for other kinds). |
 | `terminal` | Windows Terminal in the item's folder (for a file — in its folder); where there is no folder — `open`. |
 | `reveal` | Show in Explorer (select the file / folder). |
 | `none` | Nothing. |
-| `exec:COMMAND` | Run a command with substitutions `{path}` (path / target), `{name}` (name), `{q}` (query), `{data}` (script row data). `"` and `%` are dropped from `{name}`, `{q}` and `{data}` (a window title is set by whatever program owns the window), so quote them: `"{name}"`. |
+| `exec:COMMAND` | Run a command with substitutions `{path}` (path / target), `{name}` (name), `{q}` (query), `{data}` (script row data). `"` and `%` are dropped from `{name}`, `{q}`, `{data}` and from the `{path}` of a copied text (a window title is set by whatever program owns the window), so quote them: `"{name}"`. |
 
 Default actions (this is how the launcher has always worked):
 
@@ -216,6 +226,8 @@ Default actions (this is how the launcher has always worked):
 | calc | copy | copy | copy | copy |
 | folder | open | terminal | copy | terminal |
 | file | open | reveal | copy | admin |
+| clip | paste | paste | copy | forget |
+| emoji | paste | paste | copy | paste |
 
 An entry with `admin = true` runs as administrator on a plain Enter too.
 
@@ -296,6 +308,51 @@ In PowerShell scripts the simplest fix is to start with `[Console]::OutputEncodi
 save a `.ps1` containing non-ASCII text as UTF-8 **with BOM** for Windows PowerShell 5.1. Python gets
 `PYTHONIOENCODING=utf-8`. Script errors (non-zero exit code and stderr) are written to the shell log.
 
+## Clipboard tab
+
+```toml
+[launcher.clipboard]
+enabled = true         # false: no tab, nothing is recorded
+max_items = 100        # how many entries to keep
+max_text_kb = 1024     # longer texts are not kept
+images = true          # pictures (screenshots) too
+memory_mb = 64         # for the whole history; the oldest entries go first
+exclude = ["KeePass.exe", "KeePassXC.exe", "1Password.exe", "Bitwarden.exe"]
+paste_keys = "ctrl+v"  # what is pressed to paste, e.g. "shift+insert"
+```
+
+- **Where it is kept.** In the memory of `tessel-shell` only. Nothing goes to disk or to the log; a restart
+  forgets everything. Leaving `clipboard` out of `tabs` stops the recording too.
+- **What is not recorded.** Copies marked as private: the formats
+  `ExcludeClipboardContentFromMonitorProcessing`, `CanIncludeInClipboardHistory` = 0 and
+  `Clipboard Viewer Ignore`, which also keep them out of Windows' own Win+V. And copies from the programs in
+  `exclude` (exe names, `*` and `?` work). Your list replaces the default one. A password copied from a web page has no
+  mark: use Ctrl+Shift+Enter to forget it.
+- **What is kept.** Text, files, or a picture (24 and 32 bits per pixel, up to 64 megapixels), in this order if a
+  copy has several. The same content copied again moves to the top.
+- **Pasting.** The entry goes to the clipboard and `paste_keys` are pressed once the previous window has the focus
+  back. If it does not get it, or runs as administrator, the entry is only copied.
+
+## Emoji tab
+
+```toml
+[launcher.emoji]
+enabled = true
+insert = "type"        # "paste": through the clipboard, for programs that ignore typed emoji
+
+[[launcher.emoji.extra]]
+text = "¯\\_(ツ)_/¯"
+name = "shrug"
+keywords = ["dunno"]
+
+[[launcher.emoji.extra]]   # a built-in emoji: adds search words (and a name, if set)
+text = "🔥"
+keywords = ["вогонь"]
+```
+
+`text` can be anything: a symbol, a phrase, your address. Without a query the entries you use most come first, then your
+own ones and the popular emoji.
+
 ## Folder search: exclusions and drives
 
 The folder index lives in the core (`tessel.exe`), so these keys are read by the core:
@@ -361,7 +418,7 @@ fields you leave out come from the theme's base font.
 | `tab_underline` | `"accent"` | Line under the active tab. |
 | `tab_text` / `tab_text_active` | `"ink_dim"` / `"white"` | Tab titles. |
 | `tab_icon` / `tab_icon_active` | `"ink_faint"` / `"accent"` | Tab glyphs. |
-| `glyph_colors` | see description | Glyph colors (when there is no icon) by kind: `calc`, `run`, `entry`, `script` — `"accent"`; `web` — `"accent2"`; `folder` — `"warn"`; `file`, `app` — `"ink_dim"`. E.g. `glyph_colors = { folder = "accent3" }`. |
+| `glyph_colors` | see description | Glyph colors (when there is no icon) by kind: `calc`, `run`, `entry`, `script`, `clip` — `"accent"`; `web` — `"accent2"`; `folder` — `"warn"`; `file`, `app` — `"ink_dim"`. E.g. `glyph_colors = { folder = "accent3" }`. |
 
 ### Fonts
 

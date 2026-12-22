@@ -44,7 +44,7 @@ fn place(c: &Command) -> (usize, u32) {
         Command::MasterRatio { .. } => (2, 2),
         Command::MasterCount { .. } => (2, 3),
         Command::Submap(_) => (2, 4),
-        Command::Launcher => (3, 0),
+        Command::Launcher(_) => (3, 0),
         Command::Cheatsheet => (3, 1),
         Command::Popup(_) => (3, 2),
         Command::Exec(_) => (3, 2),

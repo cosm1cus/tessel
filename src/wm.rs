@@ -1337,12 +1337,12 @@ impl Wm {
                 self.note_launch(self.focused_mon);
                 launch::spawn(cmd, self.elevated)
             }
-            Command::Launcher => {
+            Command::Launcher(tab) => {
                 if ipc::clients() == 0 {
                     log::warn("launcher: the shell is not running");
                 }
                 self.allow_shell_foreground();
-                ipc::broadcast(&ipc::Event::Launcher);
+                ipc::broadcast(&ipc::Event::Launcher { tab: tab.clone() });
             }
             Command::Cheatsheet => {
                 if ipc::clients() == 0 {

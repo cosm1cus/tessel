@@ -6,7 +6,8 @@ Every shortcut and what each part of Tessel does out of the box. To change any o
 - [First steps](#first-steps)
 - [Keys](#keys): [left free on purpose](#left-free-on-purpose), [with the mouse](#with-the-mouse)
 - [Bar](#bar) · [Dock](#dock)
-- [Launcher](#launcher-ctrlspace): [apps](#apps), [folders](#folders), [start](#start)
+- [Launcher](#launcher-ctrlspace): [apps](#apps), [folders](#folders), [start](#start), [clipboard](#clipboard),
+  [emoji](#emoji)
 - [File manager](#file-manager-alte)
 - [Effects](#effects) · [Themes](#themes)
 - [When something goes wrong](#when-something-goes-wrong)
@@ -35,6 +36,8 @@ moves them all to Win: see [recipe 1](customization/README.md#1-use-win-instead-
 | Alt + Shift + Space | floating / tiled |
 | Alt + Q | close the window |
 | Ctrl + Space | launcher (press again to hide) |
+| Alt + Shift + V | clipboard history (the launcher on its Clipboard tab) |
+| Alt + Shift + . | emoji by name |
 | Alt + / | key cheatsheet: every key of your config on one screen, grouped; any key closes it |
 | Alt + S | show / hide the scratchpad (windows on top of everything, centred on the monitor) |
 | Alt + Shift + S | send the window to the scratchpad; inside the scratchpad, bring it back to the current workspace |
@@ -91,8 +94,8 @@ separator, the remaining open apps grouped by program.
 
 ## Launcher (Ctrl+Space)
 
-Three tabs: **Apps / Folders / Start**. Switch with Ctrl+Tab (back with Ctrl+Shift+Tab) or a click.
-The launcher always opens on "Apps".
+Five tabs: **Apps / Folders / Start / Clipboard / Emoji** (and your own ones). Switch with Ctrl+Tab (back with
+Ctrl+Shift+Tab), Ctrl+1…9 or a click. Ctrl+Space always opens "Apps".
 
 ### Apps
 - Apps from the Start menu (both classic and Microsoft Store), fuzzy search: `vsc` → Visual Studio Code.
@@ -121,6 +124,26 @@ The launcher always opens on "Apps".
 - Start typing to jump to search in "Apps".
 - Pinned apps are read via `Export-StartLayout` and cached in `%LOCALAPPDATA%\tessel\start-layout.json`;
   they are re-read only when you change the pinned apps in Start.
+
+### Clipboard
+- What you copied, newest first: texts, files and pictures (screenshots get a thumbnail). Open it with
+  **Alt+Shift+V**, or type `;` in "Apps". Typing searches the text itself (its first 8000 characters),
+  not only the line you see.
+- Enter pastes the entry into the window you came from. Shift+Enter only copies it. Ctrl+Shift+Enter
+  forgets it. "Clear history" at the end of the list forgets everything (it asks once more).
+- The history is **in memory only**: nothing is written to disk, and a restart of Tessel forgets it. What a
+  program marks as private is not recorded; password managers mark their copies, but a password copied
+  from a browser page is an ordinary text. `[launcher.clipboard] enabled = false` turns recording off.
+- An entry from further back is pasted as plain text, without its bold type or table cells. The latest copy keeps them.
+- Into a window that runs as administrator Tessel cannot paste: the entry is copied, and you press Ctrl+V.
+
+### Emoji
+- About 1860 emoji by their English names and common words: `lol`, `fire`, `thumbs up`, `flag ukraine`.
+  Open it with **Alt+Shift+.**, or type `:` in "Apps" (`:fire`). The ones you use come first.
+- Enter types the emoji into the window you came from; the clipboard stays as it was. Shift+Enter copies it.
+- Windows has no pictures for country flags and shows two letters; other systems show the flag.
+- Your own symbols, phrases and search words (in any language): `[[launcher.emoji.extra]]`, see
+  [launcher.md](customization/launcher.md#emoji-tab).
 
 ## File manager (Alt+E)
 

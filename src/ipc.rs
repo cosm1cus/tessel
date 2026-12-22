@@ -91,8 +91,11 @@ pub enum Event {
     /// Reply to FindFiles.
     Files { id: u64, hits: Vec<FolderHit>, status: String },
     State(State),
-    /// Show / hide the launcher (Ctrl+Space).
-    Launcher,
+    /// Show / hide the launcher (Ctrl+Space); with `tab`, open it on that tab.
+    Launcher {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tab: Option<String>,
+    },
     /// Show / hide the key cheatsheet (Alt+/).
     Cheatsheet,
     /// Show / hide a bar popup ("calendar", "sound", "network", "cpu", "memory", "gpu").

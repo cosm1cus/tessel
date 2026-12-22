@@ -321,6 +321,23 @@ impl Surface {
         self.present_alpha(g, hwnd, x, y, 255, draw);
     }
 
+    /// Draw without a window and return the pixels (premultiplied BGRA).
+    #[cfg(test)]
+    pub fn draw_offscreen(&self, g: &Gfx, draw: impl FnOnce(&mut Canvas)) -> Vec<u8> {
+        unsafe {
+            let rc = RECT { left: 0, top: 0, right: self.w, bottom: self.h };
+            self.rt.BindDC(self.dc, &rc).unwrap();
+            self.rt.BeginDraw();
+            self.rt.Clear(Some(&Color(0.0, 0.0, 0.0, 0.0).d2d()));
+            draw(&mut Canvas { g, rt: &self.rt });
+            self.rt.EndDraw(None, None).unwrap();
+            let _ = GdiFlush();
+            let mut d = DIBSECTION::default();
+            GetObjectW(self.bmp.into(), std::mem::size_of::<DIBSECTION>() as i32, Some(&mut d as *mut _ as _));
+            std::slice::from_raw_parts(d.dsBm.bmBits as *const u8, (self.w * self.h * 4) as usize).to_vec()
+        }
+    }
+
     /// Same, with whole-window opacity (for fade-in).
     pub fn present_alpha(&self, g: &Gfx, hwnd: HWND, x: i32, y: i32, alpha: u8, draw: impl FnOnce(&mut Canvas)) {
         unsafe {
@@ -568,11 +585,20 @@ impl Canvas<'_> {
 
     /// Text in a rectangle (vertically centered, with "…" if it doesn't fit).
     pub fn text(&mut self, s: &str, font: &Font, r: RectF, p: Paint, align: Align) {
+        self.draw_text(s, font, r, p, align, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+    }
+
+    /// Same, with emoji in color.
+    pub fn text_color(&mut self, s: &str, font: &Font, r: RectF, p: Paint, align: Align) {
+        self.draw_text(s, font, r, p, align, D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+    }
+
+    fn draw_text(&mut self, s: &str, font: &Font, r: RectF, p: Paint, align: Align, options: D2D1_DRAW_TEXT_OPTIONS) {
         let Some(f) = self.g.format(&font.key(align)) else { return };
         let Some(b) = self.brush(&p, &r) else { return };
         let t: Vec<u16> = s.encode_utf16().collect();
         unsafe {
-            self.rt.DrawText(&t, &f, &r.d2d(), &b, D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL);
+            self.rt.DrawText(&t, &f, &r.d2d(), &b, options, DWRITE_MEASURING_MODE_NATURAL);
         }
     }
 
