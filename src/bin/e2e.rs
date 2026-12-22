@@ -1756,7 +1756,10 @@ fn shell_test(root: &Path, exe: &Path) {
         let p = poll(3000, || popup_window().is_some()).then(popup_window).flatten();
         t.check(o.code == Some(0) && p.is_some(), &format!("tessel-msg popup {name} opens it"));
         let Some(p) = p else { continue };
-        t.check(win::foreground() == p, &format!("the {name} popup has input focus"));
+        // it takes the focus right after it is shown
+        let focused = poll(1000, || win::foreground() == p);
+        let holder = if focused { String::new() } else { format!(" (it is with {})", win::class(win::foreground())) };
+        t.check(focused, &format!("the {name} popup has input focus{holder}"));
         // two ticks: live data (processes, Wi-Fi, apps) arrives after the first second
         std::thread::sleep(Duration::from_millis(2200));
         if let Some(r) = win::frame_rect(p) {
@@ -1816,17 +1819,18 @@ fn shell_test(root: &Path, exe: &Path) {
         std::thread::sleep(Duration::from_millis(600));
         let mi = t.mon_of(&win::frame_rect(h).unwrap_or_default()).max(1) - 1;
         let mr = t.mons[mi].rect;
+        // as conhost sees them now, with the bar on screen: `t.mons` is from before the start
+        let works: Vec<Rect> = t.mons.iter().map(work_area).collect();
         chord(&[LALT], 'f');
         std::thread::sleep(Duration::from_millis(1200));
         let fr = win::frame_rect(h).unwrap_or_default();
-        let work = t.mons[mi].work;
         let ok = if strict {
             fr.near(&mr, 2)
         } else {
-            let cap = t.mons.iter().map(|m| m.work.h).min().unwrap_or(work.h).min(work.h);
+            let cap = works.iter().map(|w| w.h).min().unwrap_or(mr.h);
             (fr.x - mr.x).abs() <= 2 && (fr.y - mr.y).abs() <= 2 && (fr.w - mr.w).abs() <= 2 && fr.h + 2 >= cap
         };
-        t.check(ok, &format!("Alt+F: {who} fullscreen on the monitor ({}x{} @ {},{}; monitor {}x{})", fr.w, fr.h, fr.x, fr.y, mr.w, mr.h));
+        t.check(ok, &format!("Alt+F: {who} fullscreen on the monitor ({}x{} @ {},{}; monitor {}x{}, work area {})", fr.w, fr.h, fr.x, fr.y, mr.w, mr.h, works[mi].h));
         t.check(!bar_on(&mr), &format!("Alt+F: the bar does not cover {who}"));
         let s = if mr.w > 1600 { 2 } else { 1 };
         screenshot_region(&t.out.join(png), mr.x, mr.y, mr.w, mr.h, s);

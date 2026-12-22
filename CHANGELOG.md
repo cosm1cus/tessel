@@ -1,31 +1,40 @@
 # Changelog
 
-## Unreleased
+## 0.3.2
+
+Window groups with tabs, clipboard history and emoji. Install it over 0.3.1 with the setup or the zip, as
+before: the config stays.
+
+**Your config does not get the new keys by itself.** Add the ones you want to `[keys]`:
+
+```toml
+"$mod+g" = "group toggle"
+"$mod+shift+g" = "group in-out"
+"$mod+`" = "group next"
+"$mod+shift+`" = "group prev"
+"$mod+shift+v" = "launcher clipboard"
+"$mod+shift+." = "launcher emoji"
+```
 
 - **Window groups with tabs**: several windows share one tile, and a strip of tabs above it picks the visible
   one. Alt+G makes a group of the focused window (and turns it back into tiles), new windows join the focused
-  group, Alt+` / Alt+Shift+` go through the tabs, Alt+Shift+G takes a window out into its own tile and
-  back, or puts another one into the group on its workspace. Click, wheel and middle click work on the strip; a window dropped on it
-  joins. The group moves, resizes and changes workspaces as one window. `[groups]` in the config, `[groups]`
-  in the theme. An existing config does not get the keys by itself: copy the `group` lines from
-  `config\default.toml`.
-- A window that a rule opens on a hidden workspace no longer stays on screen if Explorer does not know it yet:
-  Tessel tries again until it can be hidden.
-- **Key modes are visible**: while a submap such as the resize mode (Alt+R) is active, a banner at the top of the
-  monitor says so. New options of a submap: `once = true` (any of its keys leaves it, and so do 3 seconds
-  without one), `timeout` (seconds) and `show = false` (no banner).
-- A group key that cannot do its job says why on the screen.
-- A hidden window that Windows shows again by itself (a background tab, a window of another workspace) is hidden
-  again instead of staying under the visible one.
+  group, Alt+` / Alt+Shift+` go through the tabs. Alt+Shift+G takes a window out into its own tile and back,
+  or puts another one into the group on its workspace. Click, wheel and middle click work on the strip; a
+  window dropped on it joins. The group moves, resizes and changes workspaces as one window. `[groups]` in the
+  config, `[groups]` in the theme.
 - **Clipboard history**: a new launcher tab (Alt+Shift+V, or `;`). Texts, files and pictures; Enter pastes into
   the window you came from. It is kept in memory only, and what password managers mark as private is not
   recorded. `[launcher.clipboard] enabled = false` turns it off.
 - **Emoji**: another tab (Alt+Shift+., or `:fire`). About 1860 emoji by name; add your own symbols and
   search words with `[[launcher.emoji.extra]]`.
-- `launcher <tab>` opens the launcher on any tab, for keys, the bar and `tessel-msg`. An existing config
-  does not get the two new keys by itself: add `"$mod+shift+v" = "launcher clipboard"` and
-  `"$mod+shift+." = "launcher emoji"` to `[keys]`.
-- New Enter actions `paste` and `forget`.
+- `launcher <tab>` opens the launcher on any tab, for keys, the bar and `tessel-msg`. New Enter actions `paste`
+  and `forget`.
+- **Key modes are visible**: while a submap such as the resize mode (Alt+R) is active, a banner at the top of
+  the monitor says so. New options of a submap: `once = true` (any of its keys leaves it, and so do 3 seconds
+  without one), `timeout` (seconds) and `show = false` (no banner).
+- A group key that cannot do its job says why on the screen.
+- A window that must be hidden stays hidden: Tessel tries again if Explorer does not know the window yet, or if
+  Windows shows it again by itself.
 
 ## 0.3.1
 
