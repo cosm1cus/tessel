@@ -19,6 +19,7 @@ pub mod modules;
 pub mod startmenu;
 pub mod ornament;
 pub mod sysinfo;
+pub mod tabs;
 pub mod textedit;
 pub mod tray;
 
@@ -136,6 +137,9 @@ pub struct App {
     bars: Vec<Bar>,
     docks: Vec<dock::Dock>,
     dock_items: Vec<dock::Item>,
+    /// Tab strips of the window groups on screen.
+    strips: Vec<tabs::TabStrip>,
+    mons: Vec<monitors::MonitorInfo>,
     dock_dirty: bool,
     ident: dock::Identity,
     /// Windows from the most recently active to the oldest (for dock clicks).
@@ -312,6 +316,34 @@ pub(crate) fn dock_message(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> Option<LR
     }
 }
 
+/// Messages of the tab strips.
+pub(crate) fn tabs_message(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
+    let x = (lp.0 & 0xffff) as i16 as i32;
+    let y = ((lp.0 >> 16) & 0xffff) as i16 as i32;
+    match m {
+        WM_MOUSEMOVE => {
+            let mut t = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 };
+            unsafe {
+                let _ = TrackMouseEvent(&mut t);
+            }
+            with_app(|a| a.tabs_mouse(h, Some((x, y))));
+        }
+        WM_MOUSELEAVE => {
+            with_app(|a| a.tabs_mouse(h, None));
+        }
+        WM_LBUTTONUP | WM_MBUTTONUP => {
+            with_app(|a| a.tabs_click(h, x, y, m));
+        }
+        WM_MOUSEWHEEL => {
+            let delta = ((wp.0 >> 16) & 0xffff) as i16 as i32;
+            with_app(|a| a.tabs_wheel(h, delta));
+        }
+        WM_MOUSEACTIVATE => return Some(LRESULT(MA_NOACTIVATE as isize)),
+        _ => return None,
+    }
+    Some(LRESULT(0))
+}
+
 /// Messages of the launcher window.
 pub(crate) fn launcher_message(_h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
     with_app(|a| {
@@ -364,6 +396,8 @@ impl App {
             bars: vec![],
             docks: vec![],
             dock_items: vec![],
+            strips: vec![],
+            mons: vec![],
             dock_dirty: true,
             ident: dock::Identity::default(),
             mru: vec![],
@@ -387,7 +421,8 @@ impl App {
             d.destroy();
         }
         modules::sync(&self.cfg.bar);
-        for m in monitors::enumerate() {
+        self.mons = monitors::enumerate();
+        for m in self.mons.clone() {
             if self.cfg.bar.enabled
                 && let Some(layout) = self.cfg.bar.layout_for(&m)
             {
@@ -446,6 +481,54 @@ impl App {
         }
         for d in &mut self.docks {
             d.render(&self.g, &mut self.icons, &self.dock_items, force);
+        }
+        self.render_strips(force);
+    }
+
+    /// One strip for every group the core gives a place to.
+    fn sync_strips(&mut self) {
+        let want: Vec<_> = self.state.groups.iter().filter(|g| g.strip.is_some()).cloned().collect();
+        self.strips.retain_mut(|s| {
+            let keep = want.iter().any(|g| g.id == s.group.id);
+            if !keep {
+                s.destroy();
+            }
+            keep
+        });
+        for g in want {
+            match self.strips.iter_mut().find(|s| s.group.id == g.id) {
+                Some(s) => s.group = g,
+                None => self.strips.extend(tabs::TabStrip::new(g)),
+            }
+        }
+    }
+
+    fn render_strips(&mut self, force: bool) {
+        for s in &mut self.strips {
+            let Some((x, y)) = s.group.strip.map(|r| r.center()) else { continue };
+            if let Some(m) = self.mons.iter().find(|m| m.rect.contains(x, y)) {
+                s.render(&self.g, &mut self.icons, m, self.state.focused, force);
+            }
+        }
+    }
+
+    fn tabs_mouse(&mut self, h: HWND, pos: Option<(i32, i32)>) {
+        if let Some(s) = self.strips.iter_mut().find(|s| s.hwnd == h)
+            && s.mouse(pos)
+        {
+            self.render_strips(false);
+        }
+    }
+
+    fn tabs_click(&mut self, h: HWND, x: i32, y: i32, button: u32) {
+        let Some(hwnd) = self.strips.iter().find(|s| s.hwnd == h).and_then(|s| s.hit(x, y)) else { return };
+        send(&if button == WM_MBUTTONUP { Request::Close { hwnd } } else { Request::Focus { hwnd } });
+    }
+
+    fn tabs_wheel(&mut self, h: HWND, delta: i32) {
+        let step = if delta > 0 { -1 } else { 1 };
+        if let Some(hwnd) = self.strips.iter().find(|s| s.hwnd == h).and_then(|s| s.beside(step)) {
+            send(&Request::Focus { hwnd });
         }
     }
 
@@ -514,6 +597,7 @@ impl App {
                     self.mru.truncate(200);
                 }
                 self.dock_dirty = true;
+                self.sync_strips();
                 self.update_visibility();
                 self.render(false);
             }
@@ -604,6 +688,7 @@ impl App {
                     let _ = KillTimer(Some(hidden()), T_DISPLAY);
                 }
                 let fresh = monitors::enumerate();
+                self.mons = fresh.clone();
                 let same = |m: &crate::monitors::MonitorInfo| {
                     fresh.iter().any(|a| a.device == m.device && a.rect == m.rect && a.dpi == m.dpi)
                 };
@@ -638,7 +723,7 @@ impl App {
                 // redraw only if the title of a window shown on the bar changed
                 let shown = self.state.monitors.iter().any(|m| {
                     self.state.workspaces.get(m.ws.wrapping_sub(1)).and_then(|w| w.focus) == Some(h)
-                });
+                }) || self.strips.iter().any(|s| s.group.tabs.contains(&h));
                 if shown {
                     self.render(false);
                 }
@@ -853,6 +938,9 @@ impl App {
         }
         for d in &mut self.docks {
             d.destroy();
+        }
+        for s in &mut self.strips {
+            s.destroy();
         }
         if let Some(l) = self.launcher.as_mut() {
             l.hide();

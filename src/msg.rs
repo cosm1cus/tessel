@@ -29,6 +29,8 @@ pub enum Msg {
     GameCheck,
     /// Every 5 s: hook state, taskbar watchdog.
     Tick,
+    /// Try again to hide the windows Explorer would not hide.
+    RetryHide,
     /// Request from the shell (bar, dock, launcher).
     Ipc(crate::ipc::Request),
     /// Shut down (Ctrl+C in the console / WM_ENDSESSION).
@@ -57,6 +59,7 @@ impl Msg {
             Msg::VerifyLayout(_) => "VerifyLayout",
             Msg::GameCheck => "GameCheck",
             Msg::Tick => "Tick",
+            Msg::RetryHide => "RetryHide",
             Msg::Shutdown => "Shutdown",
         };
         name.to_string()

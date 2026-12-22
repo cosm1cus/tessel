@@ -91,3 +91,12 @@ gap = 8                       # default gap
 # underline = [[0.0, "accent3@0"], [0.3, "accent3"], [0.6, "accent2"], [0.85, "accent"], [1.0, "white@0"]]
 # hover = "accent@0.08"
 # focus = "accent"
+#
+# [groups]                     # tabs of window groups
+# background = ["bg2", "bg"]
+# border = "line"
+# cut = 6
+# max_width = 260
+# active_bg = "accent@0.10"
+# line = "accent"
+# line_height = 2

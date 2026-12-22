@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use crate::config::{Command, Config, Key, MonTarget, Mods, combo_label, key_label, key_by_name};
+use crate::config::{Command, Config, GroupCmd, Key, MonTarget, Mods, combo_label, key_label, key_by_name};
 use crate::layout::Dir;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -32,6 +32,11 @@ fn place(c: &Command) -> (usize, u32) {
         Command::ToggleFloat => (0, 5),
         Command::Fullscreen => (0, 6),
         Command::Close => (0, 7),
+        Command::Group(GroupCmd::Toggle) => (0, 8),
+        Command::Group(GroupCmd::Next | GroupCmd::Prev) => (0, 9),
+        Command::Group(GroupCmd::Tab(_)) => (0, 10),
+        Command::Group(GroupCmd::Into(_)) => (0, 11),
+        Command::Group(GroupCmd::Out) => (0, 12),
         Command::Workspace(_) => (1, 0),
         Command::WorkspacePrev => (1, 1),
         Command::WorkspaceNext => (1, 2),
@@ -64,6 +69,7 @@ fn directional(c: &Command) -> Option<(&'static str, Dir)> {
         Command::Resize(d) => ("resize", *d),
         Command::MoveWorkspaceToMonitor(d) => ("move workspace to monitor", *d),
         Command::MoveToMonitor(MonTarget::Dir(d)) => ("move window to monitor", *d),
+        Command::Group(GroupCmd::Into(d)) => ("into the group", *d),
         _ => return None,
     })
 }
@@ -74,6 +80,7 @@ fn numbered(c: &Command) -> Option<(&'static str, usize)> {
         Command::Workspace(n) => ("workspace", *n),
         Command::MoveToWorkspace(n) => ("move window to workspace", *n),
         Command::MoveToMonitor(MonTarget::Index(n)) => ("move window to monitor", *n),
+        Command::Group(GroupCmd::Tab(n)) => ("group tab", *n),
         _ => return None,
     })
 }
@@ -224,6 +231,9 @@ mod tests {
         assert_eq!(resize.title, "resize mode (Alt + R)");
         assert!(resize.rows.iter().any(|r| r.keys == "H J K L" && r.what == "resize ← ↓ ↑ →"));
         assert_eq!(resize.rows.last().map(|r| r.keys.as_str()), Some("Esc"));
+        let group = s.iter().find(|x| x.title.starts_with("group mode")).expect("the group submap");
+        assert_eq!(group.title, "group mode (Alt + Shift + G)");
+        assert!(group.rows.iter().any(|r| r.keys.starts_with("H J K L") && r.what == "into the group ← ↓ ↑ →"), "{:?}", group.rows);
         // nothing is lost: every global binding shows up somewhere
         let shown: usize = s.iter().filter(|x| !x.title.contains("mode")).flat_map(|x| x.rows.iter()).map(|r| {
             let parts = r.keys.split(" · ").count();

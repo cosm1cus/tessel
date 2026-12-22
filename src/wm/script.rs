@@ -1,11 +1,12 @@
-//! Commands for scripts and submaps: submap, focus-window, move-to-monitor, exec-shell, notify,
+//! Commands for scripts and submaps: submap, focus-window, move-to-monitor, exec-shell, notify, group,
 //! plus tessel-msg replies (Request::Call → Event::Reply after the state update).
 
 use std::cell::RefCell;
 
 use super::Wm;
-use crate::config::{Command, MonTarget, WinTarget, parse_command};
+use crate::config::{Command, GroupCmd, MonTarget, WinTarget, parse_command};
 use crate::hooks::{self, HookEvent};
+use crate::layout::{self, Dir};
 use crate::{hook, ipc, log, win};
 
 /// tessel-msg reply: (client, id, result).
@@ -25,6 +26,7 @@ fn is_script(c: &Command) -> bool {
             | Command::MoveToMonitor(_)
             | Command::ExecShell(_)
             | Command::Notify(_)
+            | Command::Group(_)
     )
 }
 
@@ -62,6 +64,7 @@ impl Wm {
                 crate::notify::show(&text, m.info.rect, m.info.dpi);
                 Ok(())
             }
+            Command::Group(g) => self.cmd_group(g),
             other => {
                 self.command(other);
                 Ok(())
@@ -107,6 +110,87 @@ impl Wm {
             self.move_to_ws(c, ws, None);
             self.focus_window(c, true);
         }
+        Ok(())
+    }
+
+    fn cmd_group(&mut self, g: GroupCmd) -> Result<(), String> {
+        let c = self.focused_window().ok_or("no managed window is focused")?;
+        const NONE: &str = "the focused window is not in a group";
+        match g {
+            GroupCmd::Toggle if self.groups.of(c).is_some() => {
+                self.ungroup(c);
+                Ok(())
+            }
+            GroupCmd::Toggle => {
+                self.tiled(c)?;
+                self.groups.create(c);
+                self.dirty.insert(self.wins[&c].ws);
+                Ok(())
+            }
+            GroupCmd::Next | GroupCmd::Prev => {
+                let t = self.groups.step(c, if g == GroupCmd::Next { 1 } else { -1 }).ok_or(NONE)?;
+                self.focus_window(t, false);
+                Ok(())
+            }
+            GroupCmd::Tab(n) => {
+                let tabs = &self.groups.of(c).ok_or(NONE)?.tabs;
+                let t = *tabs.get(n - 1).ok_or_else(|| format!("no tab {n} (the group has {})", tabs.len()))?;
+                self.focus_window(t, false);
+                Ok(())
+            }
+            GroupCmd::Into(d) => self.group_into(c, d),
+            GroupCmd::Out => {
+                if self.groups.of(c).ok_or(NONE)?.tabs.len() == 1 {
+                    // nobody to leave behind: it keeps its tile
+                    self.ungroup(c);
+                    return Ok(());
+                }
+                let ws = self.wins[&c].ws;
+                self.detach(c);
+                // detach passed the focus to the tab that stays: the window goes next to it
+                self.attach(c, ws, None);
+                Ok(())
+            }
+        }
+    }
+
+    fn tiled(&self, h: isize) -> Result<(), String> {
+        match self.wins.get(&h) {
+            Some(w) if !w.floating => Ok(()),
+            _ => Err("a floating window cannot be in a group".into()),
+        }
+    }
+
+    /// Every tab becomes a tile again, side by side in the order of the tabs.
+    fn ungroup(&mut self, h: isize) {
+        let ws = self.wins[&h].ws;
+        let Some(active) = self.groups.of(h).and_then(|g| g.active()) else { return };
+        let tabs = self.groups.dissolve(h);
+        let area = self.ws_monitor(ws).map(|m| self.tile_area(m)).unwrap_or_default();
+        self.ws[ws].tree.replace(active, tabs[0]);
+        for p in tabs.windows(2) {
+            self.ws[ws].tree.insert(p[1], Some(p[0]), area, self.cfg.layout.split_ratio);
+        }
+        if self.is_visible_ws(ws) {
+            let shown: Vec<isize> = tabs.into_iter().filter(|t| *t != active).collect();
+            self.snap.extend(&shown);
+            // to their places first, while they are still hidden
+            self.apply_layout(ws, false);
+            self.uncloak(&shown);
+        }
+        self.dirty.insert(ws);
+    }
+
+    /// The focused window becomes a tab of the neighbour's group; a neighbour without a group gets one.
+    fn group_into(&mut self, c: isize, d: Dir) -> Result<(), String> {
+        self.tiled(c)?;
+        let from = self.origin_rect(Some(c));
+        let cands: Vec<_> = self.visible_rects(true).into_iter().filter(|(h, _)| *h != c).collect();
+        let n = layout::neighbor(from, d, &cands).ok_or("no tile in that direction")?;
+        self.groups.create(n);
+        self.detach(c);
+        self.join_group(c, n, true);
+        self.focus_window(c, true);
         Ok(())
     }
 

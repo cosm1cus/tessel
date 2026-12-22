@@ -4,7 +4,7 @@ Every shortcut and what each part of Tessel does out of the box. To change any o
 [customization guide](customization/README.md).
 
 - [First steps](#first-steps)
-- [Keys](#keys): [left free on purpose](#left-free-on-purpose), [with the mouse](#with-the-mouse)
+- [Keys](#keys): [window groups](#window-groups), [left free on purpose](#left-free-on-purpose), [with the mouse](#with-the-mouse)
 - [Bar](#bar) · [Dock](#dock)
 - [Launcher](#launcher-ctrlspace): [apps](#apps), [folders](#folders), [start](#start), [clipboard](#clipboard),
   [emoji](#emoji)
@@ -46,9 +46,27 @@ moves them all to Win: see [recipe 1](customization/README.md#1-use-win-instead-
 | Alt + Shift + F | file search on all drives (`tessel-files --find`) |
 | Alt + M | workspace layout: dwindle ↔ master (Alt+Ctrl+M / Alt+Ctrl+Shift+M: more / fewer master windows) |
 | Alt + R | resize mode: H/J/K/L without Alt (Shift moves), Esc or Enter exits |
+| Alt + G | make the focused window a group / turn the group back into tiles |
+| Alt + ` / Alt + Shift + ` | next / previous tab of the group |
+| Alt + Shift + G, then H/J/K/L or an arrow | put the window into the group of the neighbour on that side |
+| Alt + Shift + G, then O | take the window out of its group |
 | Alt + Shift + R | reload config |
 | Alt + Shift + P | pause (all keys work normally again) |
 | Alt + Shift + E | quit Tessel |
+
+### Window groups
+
+A group is one tile with several windows in it; the strip above it shows them as tabs.
+
+- Start one with Alt+G. While the group has the focus, every window you open becomes its next tab.
+- Everything that works on a tile works on the group: moving, resizing, fullscreen, another workspace or monitor.
+- Click a tab to show it, scroll over the strip to go through the tabs, middle-click a tab to close its window.
+  Alt+Tab shows a hidden tab too.
+- A minimized window leaves the strip and returns to its place when you restore it. A floating window or one sent
+  to the scratchpad leaves the group for good.
+- A group that is down to one window is an ordinary tile again. Groups last until Tessel restarts.
+
+The height of the strip and the rest: [`[groups]`](customization/windows.md#7-window-groups-groups).
 
 ### Left free on purpose
 
@@ -60,6 +78,7 @@ moves them all to Win: see [recipe 1](customization/README.md#1-use-win-instead-
 ### With the mouse
 
 - drag a tiled window onto another one and they swap places;
+- drag it onto a strip of tabs and it joins that group;
 - drag a window to another monitor and it moves to that monitor's workspace.
 
 ## Bar

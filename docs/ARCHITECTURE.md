@@ -31,6 +31,12 @@ tessel-guard.exe    (guard) waits for the core to die → restores windows from 
 - After every operation `validate()` checks the invariants. If they are violated, the core **rebuilds** the tree from the window list and logs it instead of crashing.
 - There are no modal error dialogs at all (GlazeWM PR #1311).
 
+## Window groups
+
+- `src/groups.rs` keeps the tabs of every group and knows nothing about Win32. Only the visible tab is in the tree, so moving, resizing and layouts need no special cases; the other tabs are cloaked like the windows of a hidden workspace (journal and guard included).
+- Switching a tab swaps the window in its leaf (`Tree::replace`), shows the new one under the old one and then hides the old one. The focus, the target rectangle and fullscreen pass on.
+- The core cuts the strip off the cell and sends its rectangle in `State::groups`; the shell draws it (`src/shell/tabs.rs`) in a window that is not topmost and stays right above the visible tab in the z-order.
+
 ## Hiding windows
 
 - Inactive workspaces are hidden with `IApplicationView::SetCloak`: verified in tests 1 and 7, plus 10 Explorer restarts in test 3.
@@ -67,4 +73,4 @@ tessel-guard.exe    (guard) waits for the core to die → restores windows from 
 
 ## Not in v0
 
-Bar, dock, launcher, tray, IPC for the bar, tab groups, scratchpad, animations, workspace overview, mouse resizing and autostart.
+Bar, dock, launcher, tray, IPC for the bar, window groups, scratchpad, animations, workspace overview, mouse resizing and autostart.

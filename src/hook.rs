@@ -30,6 +30,8 @@ pub type Bindings = HashMap<(Mods, Key), Command>;
 static BINDINGS: RwLock<Option<Arc<Bindings>>> = RwLock::new(None);
 /// All submaps from the config (`[keys.submap.<name>]`).
 static SUBMAPS: RwLock<Option<HashMap<String, Arc<Bindings>>>> = RwLock::new(None);
+/// Submaps whose keys work once: any of them leaves the mode (`once = true`).
+static ONCE: RwLock<Vec<String>> = RwLock::new(Vec::new());
 /// Active submap: while it is set, only its keys fire.
 static SUBMAP: RwLock<Option<(String, Arc<Bindings>)>> = RwLock::new(None);
 /// Pause: only the pause and quit commands work.
@@ -55,6 +57,16 @@ thread_local! {
 
 pub fn set_bindings(b: Bindings) {
     *BINDINGS.write().unwrap() = Some(Arc::new(b));
+}
+
+/// Names of the submaps with `once = true`.
+pub fn set_once(names: impl IntoIterator<Item = String>) {
+    *ONCE.write().unwrap() = names.into_iter().collect();
+}
+
+/// The active submap is left after any of its keys.
+fn in_once_submap() -> bool {
+    active_submap().is_some_and(|n| ONCE.read().is_ok_and(|o| o.contains(&n)))
 }
 
 /// New submaps from the config. If the active submap is gone, exit it.
@@ -205,7 +217,11 @@ unsafe extern "system" fn hook_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESUL
             // otherwise holding Alt+2 would switch the workspace several times
             let repeat = SWALLOWED.with(|s| !s.borrow_mut().insert(key));
             if !repeat || matches!(cmd, Command::Focus(_) | Command::Resize(_)) {
+                let leave = !matches!(cmd, Command::Submap(_)) && in_once_submap();
                 send(Msg::Command(cmd));
+                if leave {
+                    send(Msg::Command(Command::Submap(None)));
+                }
             }
             return LRESULT(1);
         }
@@ -376,6 +392,10 @@ mod tests {
         assert!(enter_submap(Some("nope")).is_err());
         assert_eq!(enter_submap(Some("resize")), Ok(true));
         assert_eq!(enter_submap(Some("resize")), Ok(false));
+        assert!(!in_once_submap());
+        set_once(["resize".to_string()]);
+        assert!(in_once_submap());
+        set_once([]);
         assert_eq!(active_submap().as_deref(), Some("resize"));
         // a reloaded config without this submap: exit
         set_submaps(HashMap::new());

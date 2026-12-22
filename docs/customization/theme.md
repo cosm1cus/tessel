@@ -66,6 +66,7 @@ extends = "nord"        # what to inherit from (default: "neon")
 [dock]
 [bar]
 [launcher]
+[groups]
 ```
 
 The file can be very short: anything it does not set comes from the parent theme:
@@ -319,7 +320,7 @@ Calendar, sound, network, CPU and memory popups take the launcher's look (panel,
 
 ### Other sections
 
-`[bar]`, `[launcher]`, `[border]` and others are described in their own documents in `docs/customization/`.
+`[bar]`, `[launcher]`, `[border]`, `[groups]` (tabs of window groups: [windows.md](windows.md#look-of-the-strip)) and others are described in their own documents in `docs/customization/`.
 The mechanism is the same: the theme section, with `[style.<section>]` from the config on top.
 
 ## 4. Selective overrides in the config: `[style.*]`

@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Window groups with tabs**: several windows share one tile, and a strip of tabs above it picks the visible
+  one. Alt+G makes a group of the focused window (and turns it back into tiles), new windows join the focused
+  group, Alt+` / Alt+Shift+` go through the tabs, Alt+Shift+G and then h/j/k/l put a window into the
+  neighbour's group, `o` takes it out. Click, wheel and middle click work on the strip; a window dropped on it
+  joins. The group moves, resizes and changes workspaces as one window. `[groups]` in the config, `[groups]`
+  in the theme. An existing config does not get the keys by itself: copy the `group` lines and
+  `[keys.submap.group]` from `config\default.toml`.
+- A window that a rule opens on a hidden workspace no longer stays on screen if Explorer does not know it yet:
+  Tessel tries again until it can be hidden.
+- `once = true` in a submap: any of its keys also leaves the mode.
 - **Clipboard history**: a new launcher tab (Alt+Shift+V, or `;`). Texts, files and pictures; Enter pastes into
   the window you came from. It is kept in memory only, and what password managers mark as private is not
   recorded. `[launcher.clipboard] enabled = false` turns it off.

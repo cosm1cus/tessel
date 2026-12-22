@@ -50,6 +50,14 @@ underline = [[0.0, "accent2@0"], [0.35, "accent2"], [0.75, "accent"], [1.0, "acc
 hover = "accent@0.12"
 letter_fg = "accent"
 
+[groups]
+cut = 0
+radius = 8
+tab_radius = 6
+padding = 3
+line_height = 0
+active_bg = "accent@0.18"
+
 [bar]
 # a soft "pill" instead of cut corners
 cut = 0

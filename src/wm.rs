@@ -9,6 +9,7 @@ use crate::cloak::Cloaker;
 use crate::config::{Command, Config, FocusNew, Rule, RuleAction};
 use crate::decor::{BorderMode, OpenStyle, WsStyle, dwm, overlay};
 use crate::geom::Rect;
+use crate::groups::{self, Groups, Return};
 use crate::journal::Journal;
 use crate::layout::{self, Dir, LayoutKind, Tree};
 use crate::monitors::{self, MonitorInfo};
@@ -54,6 +55,9 @@ pub struct Monitor {
 const LAUNCH_WINDOW: Duration = Duration::from_secs(10);
 /// How long the later windows of a launched app still follow it to its monitor (since its last window).
 const LAUNCH_CHAIN: Duration = Duration::from_secs(60);
+/// How often a window Explorer does not know yet is hidden again, and how many times (about 5 s).
+const HIDE_RETRY: Duration = Duration::from_millis(60);
+const HIDE_TRIES: u32 = 80;
 /// How long the layout waits for a window to tell its minimum size (a busy app is skipped).
 const MIN_ASK_MS: u32 = 50;
 
@@ -113,6 +117,16 @@ pub struct Wm {
     ramping: BTreeSet<isize>,
     /// New tiled windows that still need the appear animation.
     opening: HashSet<isize>,
+    /// Window groups (tabs). Only the active tab of a group is in the tree; the others are cloaked.
+    groups: Groups,
+    /// Where the tab strip of each group is (group id), for the workspaces on screen.
+    strips: HashMap<u32, Rect>,
+    /// Tabs that have just been shown: they go straight to their place, without the move animation.
+    snap: HashSet<isize>,
+    /// Windows Explorer would not hide yet, and how many times we have asked.
+    unhidden: HashMap<isize, u32>,
+    /// A `Msg::RetryHide` is on its way.
+    hide_retry: bool,
     pub running: bool,
 }
 
@@ -152,6 +166,11 @@ impl Wm {
             alpha_now: HashMap::new(),
             ramping: BTreeSet::new(),
             opening: HashSet::new(),
+            groups: Groups::default(),
+            strips: HashMap::new(),
+            snap: HashSet::new(),
+            unhidden: HashMap::new(),
+            hide_retry: false,
             running: true,
         };
         wm.apply_anim_cfg();
@@ -282,11 +301,16 @@ impl Wm {
         let w = &self.ws[ws];
         let mut v = w.tree.leaves();
         v.extend(w.floating.iter().copied());
-        // minimized tiled windows are not in the tree, but still belong to the workspace
+        // minimized tiled windows and background tabs are not in the tree, but still belong to the workspace
         let extra: Vec<isize> =
-            self.wins.iter().filter(|(h, x)| x.ws == ws && x.minimized && !v.contains(h)).map(|(h, _)| *h).collect();
+            self.wins.iter().filter(|(h, x)| x.ws == ws && !v.contains(h)).map(|(h, _)| *h).collect();
         v.extend(extra);
         v
+    }
+
+    /// The windows of `ws` that are on screen when it is: all but the background tabs.
+    fn ws_shown(&self, ws: usize) -> Vec<isize> {
+        self.ws_windows(ws).into_iter().filter(|h| !self.groups.is_hidden(*h)).collect()
     }
 
     /// Active managed window: the foreground one if it is ours and visible, otherwise the workspace focus.
@@ -294,6 +318,7 @@ impl Wm {
         let fg = win::foreground();
         if let Some(w) = self.wins.get(&fg)
             && self.is_visible_ws(w.ws)
+            && !self.groups.is_hidden(fg)
         {
             return Some(fg);
         }
@@ -309,12 +334,33 @@ impl Wm {
         self.journal.add_cloaked(hs);
         let mut failed = vec![];
         for &h in hs {
-            if let Err(e) = self.cloaker.set(h, true) {
-                log::warn(format!("failed to hide {h:#x}: {e}"));
+            let Err(e) = self.cloaker.set(h, true) else {
+                self.unhidden.remove(&h);
+                continue;
+            };
+            // Explorer learns about a new window a few hundred ms after it appears, and starts from
+            // scratch after a restart: until then it cannot hide it. The window stays in the journal.
+            let tries = self.unhidden.entry(h).or_default();
+            *tries += 1;
+            if *tries >= HIDE_TRIES || !win::exists(h) {
+                self.unhidden.remove(&h);
+                if win::exists(h) {
+                    log::warn(format!("failed to hide {h:#x}: {e}"));
+                }
                 failed.push(h);
             }
         }
         self.journal.remove_cloaked(&failed);
+        if !self.unhidden.is_empty() && !std::mem::replace(&mut self.hide_retry, true) {
+            msg::send_later(HIDE_RETRY, Msg::RetryHide);
+        }
+    }
+
+    /// Hide what could not be hidden before. A window that was shown or closed since is not in the list.
+    fn retry_hide(&mut self) {
+        self.hide_retry = false;
+        let hs: Vec<isize> = self.unhidden.keys().copied().collect();
+        self.cloak(&hs);
     }
 
     fn uncloak(&mut self, hs: &[isize]) {
@@ -322,8 +368,10 @@ impl Wm {
             return;
         }
         for &h in hs {
+            self.unhidden.remove(&h);
+            // a window Explorer does not know yet cannot be hidden either
             if let Err(e) = self.cloaker.set(h, false)
-                && win::exists(h)
+                && win::cloaked(h) != 0
             {
                 log::warn(format!("failed to show {h:#x}: {e}"));
             }
@@ -424,12 +472,23 @@ impl Wm {
         ));
         hooks::emit(&self.cfg.hooks, HookEvent::Open { hwnd: h, exe: info.exe.clone(), title: info.title.clone() });
         self.wins.insert(h, Window { ws, floating, minimized, exe: info.exe, rule: rule.clone() });
-        self.attach(h, ws, None);
-        if new && !minimized && rule.as_ref().is_some_and(|r| r.fullscreen) {
+        let visible = self.is_visible_ws(ws);
+        // a window opened while a group has the focus becomes its tab
+        let group = self.ws[ws].focus.filter(|f| {
+            new && !floating && !minimized && self.cfg.groups.auto_add && self.groups.of(*f).is_some()
+        });
+        match group {
+            Some(member) => {
+                // in front only if it has (or gets) the focus; otherwise its tab waits in the strip
+                let front = !visible || win::foreground() == h || self.focus_new(h);
+                self.join_group(h, member, front);
+            }
+            None => self.attach(h, ws, None),
+        }
+        if new && !minimized && !self.groups.is_hidden(h) && rule.as_ref().is_some_and(|r| r.fullscreen) {
             self.ws[ws].fullscreen = Some(h);
         }
         self.apply_decor(h);
-        let visible = self.is_visible_ws(ws);
         if !visible {
             self.cloak(&[h]);
         }
@@ -439,7 +498,9 @@ impl Wm {
         let mut geom = if floating { rule.as_ref().and_then(|r| self.rule_rect(h, ws, r)) } else { None };
         let no_anim = rule.as_ref().is_some_and(|r| r.no_anim);
         if visible && !no_anim && self.cfg.decor.animations.open.style != OpenStyle::None {
-            if !floating {
+            if group.is_some() {
+                // a new tab takes the place of the old one at once
+            } else if !floating {
                 // tiled: the animation starts when the layout gives it a place
                 self.opening.insert(h);
             } else if let Some(to) = geom.or_else(|| win::frame_rect(h))
@@ -734,21 +795,125 @@ impl Wm {
         self.dirty.insert(ws);
     }
 
-    /// Removes a window from the workspace structures (the window itself stays in `wins`).
+    /// Removes a window from the workspace structures (the window itself stays in `wins`) and from its
+    /// group: the neighbouring tab takes its place.
     fn detach(&mut self, h: isize) {
+        let next = self.groups.leave(h, self.cfg.groups.keep_last);
+        self.unlink(h, next);
+    }
+
+    /// The part of `detach` without groups. `next`: the tab that takes the tile over.
+    fn unlink(&mut self, h: isize, next: Option<isize>) {
         let Some(w) = self.wins.get(&h) else { return };
         let ws = w.ws;
         let s = &mut self.ws[ws];
-        s.tree.remove(h);
+        match next {
+            Some(n) => {
+                s.tree.replace(h, n);
+            }
+            None => {
+                s.tree.remove(h);
+            }
+        }
         s.floating.retain(|x| *x != h);
         if s.fullscreen == Some(h) {
             s.fullscreen = None;
         }
         if s.focus == Some(h) {
-            s.focus = s.tree.leaves().last().copied().or_else(|| s.floating.last().copied());
+            s.focus = next.or_else(|| s.tree.leaves().last().copied()).or_else(|| s.floating.last().copied());
         }
-        self.targets.remove(&h);
+        let place = self.targets.remove(&h);
+        if let Some(n) = next {
+            if let Some(r) = place {
+                self.targets.insert(n, r);
+            }
+            if self.is_visible_ws(ws) {
+                self.reveal(n);
+            }
+        }
         self.dirty.insert(ws);
+    }
+
+    // ---------- groups (tabs) ----------
+
+    /// Puts a background tab where its group is and shows it.
+    fn reveal(&mut self, h: isize) {
+        anim::cancel(h);
+        if let Some(r) = self.targets.get(&h).copied() {
+            win::place(h, r);
+        }
+        self.snap.insert(h);
+        self.uncloak(&[h]);
+    }
+
+    /// Makes a background tab the visible one; does nothing for any other window.
+    fn show_tab(&mut self, h: isize) {
+        let Some(old) = self.groups.activate(h) else { return };
+        let Some(ws) = self.wins.get(&h).map(|w| w.ws) else { return };
+        let s = &mut self.ws[ws];
+        s.tree.replace(old, h);
+        // the tile, the focus and fullscreen belong to the group: they pass on
+        if s.focus == Some(old) {
+            s.focus = Some(h);
+        }
+        if s.fullscreen == Some(old) {
+            s.fullscreen = Some(h);
+        }
+        if let Some(r) = self.targets.remove(&old) {
+            self.targets.insert(h, r);
+        }
+        if self.is_visible_ws(ws) {
+            // first the new one (under the old), then hide the old one: no flash of the desktop
+            self.reveal(h);
+            self.cloak(&[old]);
+        }
+        self.dirty.insert(ws);
+    }
+
+    /// A managed window that has no tile becomes a tab of `member`'s group: the visible one if `front`.
+    fn join_group(&mut self, h: isize, member: isize, front: bool) {
+        let Some(ws) = self.wins.get(&member).map(|w| w.ws) else { return };
+        if let Some(w) = self.wins.get_mut(&h) {
+            w.ws = ws;
+        }
+        if !self.groups.join(member, h) {
+            return;
+        }
+        if front {
+            self.show_tab(h);
+        } else {
+            self.cloak(&[h]);
+        }
+        self.dirty.insert(ws);
+    }
+
+    /// Height of the tab strip and the gap under it on monitor `mon`, physical px.
+    fn strip_size(&self, mon: usize) -> (i32, i32) {
+        let g = &self.cfg.groups;
+        // the shell draws the strip: without it there is nothing to leave room for
+        if g.height <= 0 || !self.cfg.general.shell {
+            return (0, 0);
+        }
+        let m = &self.mons[mon].info;
+        (m.scale(g.height), m.scale(g.gap.max(0)))
+    }
+
+    /// The visible tab of the group whose strip is at this point.
+    fn strip_at(&self, x: i32, y: i32) -> Option<isize> {
+        self.group_states().into_iter().find(|g| g.strip.is_some_and(|r| r.contains(x, y))).map(|g| g.active)
+    }
+
+    /// Groups for the shell and scripts.
+    fn group_states(&self) -> Vec<ipc::GroupState> {
+        self.groups
+            .iter()
+            .filter_map(|g| {
+                let active = g.active()?;
+                let ws = self.wins.get(&active)?.ws;
+                let strip = self.strips.get(&g.id).copied().filter(|_| self.is_visible_ws(ws));
+                Some(ipc::GroupState { id: g.id, ws: ws + 1, tabs: g.tabs.clone(), active, strip })
+            })
+            .collect()
     }
 
     fn unmanage(&mut self, h: isize) {
@@ -760,6 +925,7 @@ impl Wm {
         self.detach(h);
         self.wins.remove(&h);
         self.mins.remove(&h);
+        self.unhidden.remove(&h);
         self.forget_decor(h);
         hooks::emit(&self.cfg.hooks, HookEvent::Close { hwnd: h });
         if self.journal.data.cloaked.contains(&h) {
@@ -780,6 +946,7 @@ impl Wm {
     // ---------- focus ----------
 
     fn focus_window(&mut self, h: isize, warp: bool) {
+        self.show_tab(h);
         let Some(w) = self.wins.get(&h) else { return };
         let ws = w.ws;
         let new_mon = self.ws_monitor(ws).unwrap_or(self.focused_mon);
@@ -830,10 +997,16 @@ impl Wm {
         let mrect = self.mons[mon].info.rect;
         let area = self.tile_area_ws(mon, ws);
         let (inner, _) = self.gaps(mon, ws);
+        let (strip, strip_gap) = self.strip_size(mon);
         let rects = match self.ws_layout(ws) {
             LayoutKind::Dwindle => {
                 self.ws[ws].tree.reorient(area, inner);
-                self.ws[ws].tree.layout_with(area, inner, &self.mins)
+                if self.groups.iter().next().is_none() {
+                    self.ws[ws].tree.layout_with(area, inner, &self.mins)
+                } else {
+                    let mins = groups::cell_mins(&self.mins, &self.groups, strip + strip_gap);
+                    self.ws[ws].tree.layout_with(area, inner, &mins)
+                }
             }
             LayoutKind::Master => {
                 let (ratio, count) = self.master_params(ws);
@@ -843,11 +1016,22 @@ impl Wm {
         };
         let fs = self.ws[ws].fullscreen;
         for (h, r) in &rects {
-            if Some(*h) == fs || win::self_fullscreen(*h, &mrect) {
+            let mut r = *r;
+            let own_fs = win::self_fullscreen(*h, &mrect);
+            if let Some(id) = self.groups.of(*h).map(|g| g.id) {
+                let (tabs, rest) = groups::split_cell(r, strip, strip_gap);
+                r = rest;
+                // no tabs under a fullscreen window (one that covers the monitor by itself, the shell notices)
+                match tabs.filter(|_| fs.is_none()) {
+                    Some(t) => self.strips.insert(id, t),
+                    None => self.strips.remove(&id),
+                };
+            }
+            if Some(*h) == fs || own_fs {
                 continue;
             }
-            self.place_tile(*h, *r, verify);
-            self.targets.insert(*h, *r);
+            self.place_tile(*h, r, verify);
+            self.targets.insert(*h, r);
         }
         if let Some(h) = fs {
             if verify && let Some(fr) = win::frame_rect(h) && !fr.near(&mrect, 2) {
@@ -897,6 +1081,10 @@ impl Wm {
             return;
         }
         if self.opening.remove(&h) && self.open_anim(h, r) {
+            return;
+        }
+        if self.snap.contains(&h) {
+            win::place(h, r);
             return;
         }
         if self.rule_of(h).is_some_and(|r| r.no_anim) || !anim::start(h, r) {
@@ -956,6 +1144,9 @@ impl Wm {
                 self.apply_layout(ws, false);
             }
         }
+        self.snap.clear();
+        let groups = &self.groups;
+        self.strips.retain(|id, _| groups.exists(*id));
     }
 
     // ---------- workspaces ----------
@@ -1005,7 +1196,7 @@ impl Wm {
         self.osd(dest);
         // first put the new windows in place (they are still hidden), show them, then hide the old ones
         self.apply_layout(target, false);
-        let show = self.ws_windows(target);
+        let show = self.ws_shown(target);
         let hide = self.ws_windows(old);
         self.ws_anim(dest, old, target, &show);
         self.uncloak(&show);
@@ -1044,14 +1235,26 @@ impl Wm {
             return;
         }
         let was_visible = self.is_visible_ws(from);
-        self.detach(h);
+        // a group moves as a whole: `h` is its tile, the other members only change the workspace
+        let others: Vec<isize> = match self.groups.of(h) {
+            Some(g) => g.members().into_iter().filter(|m| *m != h).collect(),
+            None => vec![],
+        };
+        self.show_tab(h);
+        self.unlink(h, None);
         self.attach(h, target, insert_next_to);
+        for m in &others {
+            if let Some(w) = self.wins.get_mut(m) {
+                w.ws = target;
+            }
+        }
         // focus on the source workspace is not moved to the new window
         if self.is_visible_ws(target) {
             self.uncloak(&[h]);
         } else {
             self.ws[target].focus = Some(h);
             self.cloak(&[h]);
+            self.cloak(&others);
         }
         if was_visible && self.ws_monitor(from) == Some(self.focused_mon) {
             self.suppress_follow();
@@ -1266,6 +1469,7 @@ impl Wm {
         }
         hook::set_bindings(cfg.bindings.clone());
         hook::set_submaps(cfg.submaps.clone());
+        hook::set_once(cfg.submaps_once.clone());
         let hide_before = self.cfg.general.hide_taskbar;
         self.cfg = cfg;
         if let Err(e) = crate::theme::apply(&self.cfg) {
@@ -1377,7 +1581,8 @@ impl Wm {
             | Command::FocusWindow(_)
             | Command::MoveToMonitor(_)
             | Command::ExecShell(_)
-            | Command::Notify(_)) => {
+            | Command::Notify(_)
+            | Command::Group(_)) => {
                 if let Err(e) = self.script_command(c) {
                     log::warn(e);
                 }
@@ -1402,6 +1607,20 @@ impl Wm {
             let ws = w.ws;
             if w.minimized {
                 return;
+            }
+            if self.groups.is_hidden(h) {
+                // a late event about a tab we have already switched away from
+                if win::foreground() != h {
+                    return;
+                }
+                if Instant::now() < self.suppress_follow_until {
+                    // Windows activated a background tab by itself (after a close): take the focus back
+                    let cur = self.current_ws();
+                    self.focus_ws(cur, false);
+                    return;
+                }
+                // Alt+Tab or a notification: the user wants this tab
+                self.show_tab(h);
             }
             match self.ws_monitor(ws) {
                 Some(m) if m != self.focused_mon && Instant::now() < self.suppress_follow_until => {
@@ -1490,6 +1709,15 @@ impl Wm {
             }
             return;
         }
+        // dropped on a tab strip: into that group
+        if let Some(member) = self.strip_at(cx, cy)
+            && !self.groups.of(member).is_some_and(|g| g.tabs.contains(&h))
+        {
+            self.detach(h);
+            self.join_group(h, member, true);
+            self.focus_window(h, false);
+            return;
+        }
         let under = self.visible_rects(true).into_iter().find(|(o, r)| *o != h && r.contains(cx, cy)).map(|(o, _)| o);
         if target_ws != w.ws {
             self.move_to_ws(h, target_ws, under);
@@ -1560,7 +1788,7 @@ impl Wm {
         for i in 0..self.mons.len() {
             let ws = self.mons[i].ws;
             if !old.iter().any(|m| m.ws == ws) {
-                let hs = self.ws_windows(ws);
+                let hs = self.ws_shown(ws);
                 self.uncloak(&hs);
             }
             self.dirty.insert(ws);
@@ -1580,8 +1808,11 @@ impl Wm {
             taskbar::hide();
         }
         // test 3: cloak survives the restart, but better safe than sorry
-        let hidden: Vec<isize> =
-            (0..WORKSPACES).filter(|w| !self.is_visible_ws(*w)).flat_map(|w| self.ws_windows(w)).collect();
+        let hidden: Vec<isize> = (0..WORKSPACES)
+            .flat_map(|w| self.ws_windows(w).into_iter().map(move |h| (w, h)))
+            .filter(|(w, h)| !self.is_visible_ws(*w) || self.groups.is_hidden(*h))
+            .map(|(_, h)| h)
+            .collect();
         self.cloak(&hidden);
         self.on_display_changed();
     }
@@ -1639,7 +1870,9 @@ impl Wm {
                 {
                     // Windows is about to activate the "next" window, possibly from a hidden workspace
                     self.suppress_follow();
-                    self.detach(h);
+                    // the group remembers its minimized tab
+                    let next = self.groups.minimize(h);
+                    self.unlink(h, next);
                     let w = self.wins.get_mut(&h).unwrap();
                     w.minimized = true;
                     if w.floating {
@@ -1654,8 +1887,26 @@ impl Wm {
                 {
                     w.minimized = false;
                     let ws = w.ws;
+                    let floating = w.floating;
                     self.ws[ws].floating.retain(|x| *x != h);
-                    self.attach(h, ws, None);
+                    match self.groups.restore(h) {
+                        Return::Tab if !floating => {
+                            // back among the tabs; in front if the user restored it, not Windows with the rest
+                            if win::foreground() == h || !self.is_visible_ws(ws) {
+                                self.show_tab(h);
+                            } else {
+                                self.cloak(&[h]);
+                            }
+                            self.dirty.insert(ws);
+                        }
+                        _ => {
+                            self.attach(h, ws, None);
+                            // it may have been minimized as a background tab
+                            if self.is_visible_ws(ws) && self.journal.data.cloaked.contains(&h) {
+                                self.uncloak(&[h]);
+                            }
+                        }
+                    }
                 }
             }
             Msg::MoveSizeEnd(h) if !paused => self.on_move_size_end(h),
@@ -1679,6 +1930,7 @@ impl Wm {
             }
             Msg::GameCheck => self.update_game_mode(),
             Msg::Tick => self.on_tick(),
+            Msg::RetryHide => self.retry_hide(),
             Msg::Shutdown => self.running = false,
             Msg::Ipc(r) => self.on_ipc(r),
             _ => {}
@@ -1716,7 +1968,8 @@ impl Wm {
         let focused = self.focused_window();
         let visible: Vec<usize> = self.mons.iter().map(|m| m.ws).collect();
         for (&h, w) in &self.wins {
-            let shown = visible.contains(&w.ws) || (self.scratch_shown && self.scratch.contains(&h));
+            let shown = (visible.contains(&w.ws) && !self.groups.is_hidden(h))
+                || (self.scratch_shown && self.scratch.contains(&h));
             if !shown || w.minimized || self.ramping.contains(&h) {
                 continue;
             }
@@ -1969,6 +2222,7 @@ impl Wm {
             scratch: self.scratch.clone(),
             scratch_shown: self.scratch_shown,
             submap: hook::active_submap(),
+            groups: self.group_states(),
         }
     }
 
@@ -1997,6 +2251,11 @@ impl Wm {
                 Err(e) => log::warn(format!("IPC: {e}")),
             },
             ipc::Request::Focus { hwnd } => self.cmd_focus_hwnd(hwnd),
+            ipc::Request::Close { hwnd } => {
+                if self.wins.contains_key(&hwnd) {
+                    win::close(hwnd);
+                }
+            }
             ipc::Request::Launching { x, y } => {
                 let mon = self.monitor_at(x, y).unwrap_or(self.focused_mon);
                 self.note_launch(mon);
@@ -2017,12 +2276,18 @@ impl Wm {
         if win::minimized(h) {
             win::restore(h);
         }
+        self.show_tab(h);
         match self.wins.get(&h).map(|w| w.ws) {
             Some(ws) if !self.is_visible_ws(ws) => {
                 self.ws[ws].focus = Some(h);
                 self.switch_ws(ws);
             }
-            Some(_) => self.focus_window(h, true),
+            Some(ws) => {
+                // a click on a tab strip: the mouse is already on that monitor
+                let (x, y) = win::cursor_pos();
+                let warp = self.monitor_at(x, y) != self.ws_monitor(ws);
+                self.focus_window(h, warp)
+            }
             None => {
                 win::focus(h);
             }
@@ -2067,6 +2332,7 @@ impl Wm {
             "ws": ws,
             "targets": self.targets.iter().map(|(h, r)| (h.to_string(), *r)).collect::<HashMap<String, Rect>>(),
             "cloaked": self.journal.data.cloaked,
+            "groups": self.group_states(),
             "game": hook::GAME.load(Ordering::Relaxed),
         });
         let tmp = std::path::PathBuf::from(&path).with_extension("tmp");

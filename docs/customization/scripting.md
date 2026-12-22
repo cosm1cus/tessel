@@ -58,6 +58,7 @@ If a core command name clashes with a query name (`state`, `windows`…), separa
 | `notify <text>` | Show a banner with the text at the top center of the active monitor for ~2.5 s (colors from the theme: `bg`, `ink`, `accent`). Long text is cut to 200 characters. |
 | `submap <name>` | Enter a key submap (see section 4). |
 | `submap reset` | Leave the submap. |
+| `group toggle`, `group next`, `group prev`, `group 2`, `group left` (`right`, `up`, `down`), `group out` | Window groups with tabs, see [windows.md](windows.md#7-window-groups-groups). An error if the focused window is not in a group (or there is no tile on that side). |
 
 All of them work in `[keys]` as well:
 
@@ -177,11 +178,17 @@ Every event is an object with a `"t"` (type) field:
   "game": false,
   "scratch": [],
   "scratch_shown": false,
-  "submap": null
+  "submap": null,
+  "groups": [
+    { "id": 1, "ws": 2, "tabs": [1312930, 460722], "active": 460722,
+      "strip": { "x": 8, "y": 46, "w": 1900, "h": 26 } }
+  ]
 }
 ```
 
 `workspaces` always has 9 elements. `submap` is the name of the active submap or `null`.
+`groups`: window groups; `tabs` from left to right, `active` is the visible one, `strip` is where the tabs are
+drawn (`null` if the group is not on screen).
 
 ### 2.4. Writing your own client (without tessel-msg)
 
@@ -194,6 +201,7 @@ sends the latest state (`{"t":"state",…}`), and then the new state after every
 | `{"t":"command","cmd":"workspace 2"}` | run it without a reply (this is what the bar does) |
 | `{"t":"subscribe","events":["focus","workspace"]}` | receive hook events (an empty list means all) |
 | `{"t":"focus","hwnd":1312930}` | show a window (like a click in the dock) |
+| `{"t":"close","hwnd":1312930}` | close a managed window (like a middle click on a tab) |
 
 **Do not send `{"t":"hello"}`** — that is the shell's (bar's) greeting; the core remembers the process that
 sent it as the one allowed to take focus.

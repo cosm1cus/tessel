@@ -70,6 +70,22 @@ pub struct State {
     /// Active key submap (`submap <name>`); None means the default mode.
     #[serde(default)]
     pub submap: Option<String>,
+    /// Window groups.
+    #[serde(default)]
+    pub groups: Vec<GroupState>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct GroupState {
+    pub id: u32,
+    /// 1…9
+    pub ws: usize,
+    /// Windows left to right (minimized ones are not tabs).
+    pub tabs: Vec<isize>,
+    /// The visible one.
+    pub active: isize,
+    /// Where the shell draws the tabs; None: the group is not on screen or has no strip.
+    pub strip: Option<Rect>,
 }
 
 /// A found folder (folder search in the launcher).
@@ -144,6 +160,8 @@ pub enum Request {
     },
     /// Show a window: switch to its workspace, restore it from minimized, focus it.
     Focus { hwnd: isize },
+    /// Close a managed window (middle click on a tab).
+    Close { hwnd: isize },
     /// The shell is about to start a program from this screen point (launcher, dock, bar):
     /// its windows should open on the monitor under it.
     Launching { x: i32, y: i32 },

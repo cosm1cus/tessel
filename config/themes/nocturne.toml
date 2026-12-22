@@ -317,6 +317,18 @@ letter_font = { family = "display" }
 label_font = { family = "sans", size = 12.5, weight = 500 }
 label_radius = 6
 
+# ---------------- tabs of window groups ----------------
+[groups]
+background = ["panel_top", "panel_bottom"]
+border = "line2"
+cut = 6
+active_color = "white"
+active_bg = ["white@0.10", "white@0.02"]
+hover = "white@0.06"
+line = "grad:accent"
+line_unfocused = "line2"
+line_height = 1.5
+
 # ---------------- focused window border ----------------
 # Only the focused window has a frame: bright silver, 3 px, with a red corner. The others have none.
 [border]

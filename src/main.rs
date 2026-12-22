@@ -153,6 +153,7 @@ fn main() {
     msg::init(tx);
     hook::set_bindings(cfg.bindings.clone());
     hook::set_submaps(cfg.submaps.clone());
+    hook::set_once(cfg.submaps_once.clone());
 
     let hide_taskbar = cfg.general.hide_taskbar;
     let mut wm = Wm::new(cfg, journal);

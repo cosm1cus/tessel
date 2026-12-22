@@ -221,7 +221,7 @@ work without the modifier, like the built-in resize mode on Alt+R:
 "f" = "exec firefox.exe"
 "t" = "exec Telegram.exe"
 "c" = "exec code"
-# Esc leaves the submap on its own
+# Esc leaves the submap on its own; with `once = true` here, any of its keys does too
 ```
 
 Press **Alt+/** to see every key of your config on one screen.
@@ -479,5 +479,5 @@ Each page lists every key of its part.
 | `tessel-files`: settings, bookmarks, your own keys, look | `[files]`, `[files.keys]`, `[files.bookmarks]`, `[style.files]` | [files.md](files.md) |
 | `tessel-msg`: commands, state as JSON, event subscription | `tessel-msg workspace 3`, `tessel-msg state`, `tessel-msg subscribe` | [scripting.md](scripting.md) |
 | Event hooks (workspace, focus, window opened / closed, monitors, game, pause), autostart; key submaps | `[hooks]`, `[keys.submap.<name>]` | [scripting.md](scripting.md) |
-| Windows: regex rules, size / position / opacity / no animation / no border; DWM corners, dark title bar, colors, Mica / Acrylic; a custom gradient overlay border; bezier animations, window pop-in, workspace slide; master layout; per-workspace gaps, smart gaps | `[[rules]]`, `[decor]`, `[decor.border]`, `[decor.animations]`, `[layout]`, `[gaps]` | [windows.md](windows.md) |
+| Windows: regex rules, size / position / opacity / no animation / no border; DWM corners, dark title bar, colors, Mica / Acrylic; a custom gradient overlay border; bezier animations, window pop-in, workspace slide; master layout; per-workspace gaps, smart gaps; window groups with tabs | `[[rules]]`, `[decor]`, `[decor.border]`, `[decor.animations]`, `[layout]`, `[gaps]`, `[groups]`, `[style.groups]` | [windows.md](windows.md) |
 | `[keys]`, `$mod`, submaps, hooks in short | `[keys]`, `[keys.submap.<name>]` | [cli.md](cli.md) |

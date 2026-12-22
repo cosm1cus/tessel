@@ -4,6 +4,7 @@
 //! and checks the state (hidden/visible, which monitor, no overlaps).
 //! Output: out/e2e/report.md + step_XX.png. Do not touch the keyboard or mouse during the test.
 //! `--shell` — shell (bar, dock, launcher, IPC) → out/shell/.
+//! `--groups` — window groups with tabs (~40 s; with `--one`, only the first picture) → out/groups/.
 //! `--clipboard` — clipboard history and emoji (~20 s) → out/clipboard/.
 //! `--custom` — customization: themes, include, --check, tessel-msg, hooks, submaps, rules, DWM,
 //! overlay border, animations, master, gaps, bar with modules, launcher, tessel-dmenu → out/e2e-custom/.
@@ -242,6 +243,9 @@ fn k(c: char) -> (u16, u16) {
         'r' => (0x52, 0x13),
         's' => (0x53, 0x1F),
         'v' => (0x56, 0x2F),
+        'g' => (0x47, 0x22),
+        'o' => (0x4F, 0x18),
+        '`' => (0xC0, 0x29),
         'f' => (0x46, 0x21),
         'e' => (0x45, 0x12),
         '.' => (0xBE, 0x34),
@@ -554,6 +558,224 @@ fn clipboard_test(root: &Path, exe: &Path) {
     println!("Done: {} failed. Report: {}", t.fails, out.join("report.md").display());
 }
 
+/// The first group of the core's state dump.
+#[derive(Default, Debug, Clone)]
+struct GroupDump {
+    ws: usize,
+    tabs: Vec<isize>,
+    active: isize,
+    strip: Option<Rect>,
+}
+
+fn group_dump(p: &Path) -> Option<GroupDump> {
+    let g = dump_value(p)["groups"].get(0)?.clone();
+    Some(GroupDump {
+        ws: g["ws"].as_u64()? as usize,
+        tabs: g["tabs"].as_array()?.iter().filter_map(|x| x.as_i64()).map(|x| x as isize).collect(),
+        active: g["active"].as_i64()? as isize,
+        strip: serde_json::from_value(g["strip"].clone()).ok(),
+    })
+}
+
+/// Window groups on an empty workspace, with test windows only (`--one`: just the first picture).
+fn groups_test(root: &Path, exe: &Path, one: bool) {
+    let out = root.join("out").join("groups");
+    let _ = std::fs::remove_dir_all(&out);
+    std::fs::create_dir_all(&out).unwrap();
+    let _ = MSG_EXE.set(exe.parent().unwrap().join("tessel-msg.exe"));
+    let cfg = out.join("config.toml");
+    std::fs::write(&cfg, format!("include = [{}]\n", lit(&root.join("config").join("default.toml").display().to_string()))).unwrap();
+    println!("Window groups: ~{} s. DO NOT touch the keyboard or mouse.", if one { 10 } else { 40 });
+    std::thread::sleep(Duration::from_secs(2));
+    let dump = out.join("state.json");
+    let mut t = T {
+        out: out.clone(),
+        dump: dump.clone(),
+        report: "# Window groups\n".into(),
+        step: 0,
+        fails: 0,
+        mons: monitors::enumerate(),
+        names: HashMap::new(),
+    };
+    let mut child = std::process::Command::new(exe)
+        .arg("--no-elevate")
+        .env("TESSEL_CONFIG", &cfg)
+        .env("TESSEL_STATE_DUMP", &dump)
+        .spawn()
+        .expect("tessel.exe");
+    let up = poll(8000, || find_tessel_events().is_some()) && poll(8000, || !bar_windows().is_empty());
+    t.check(up, "tessel started, bar is present");
+
+    let group = || group_dump(&dump).unwrap_or_default();
+    // the group is what `f` wants, and the screen agrees: one visible tab, in its place, the strip above it
+    let settled = |f: &dyn Fn(&GroupDump) -> bool| {
+        poll(3000, || {
+            let g = group();
+            let shown: Vec<isize> = g.tabs.iter().copied().filter(|h| win::cloaked(*h) == 0).collect();
+            let strip = find_visible("TesselTabs").and_then(win::window_rect);
+            f(&g)
+                && shown == [g.active]
+                && g.strip.is_some_and(|s| strip.is_some_and(|w| w.near(&s, 1)))
+                && dump_target(&dump, g.active).zip(win::frame_rect(g.active)).is_some_and(|(a, b)| a.near(&b, 2))
+        })
+    };
+    let focus = |h: isize| {
+        let _ = tmsg(&["focus-window", &h.to_string()]);
+        poll(2000, || win::foreground() == h)
+    };
+    let shot = |t: &mut T, name: &str, caption: &str| {
+        std::thread::sleep(Duration::from_millis(250));
+        let g = group();
+        if let (Some(s), Some(w)) = (g.strip, win::frame_rect(g.active)) {
+            t.shot_rect(name, expand(Rect::from_ltrb(s.x, s.y, s.right(), w.bottom()), 6), caption);
+        }
+    };
+
+    // an empty workspace: the user's windows stay out of the way and out of the pictures
+    let used: Vec<usize> = read_dump(&dump).ws_tiled.iter().filter(|(_, l)| !l.is_empty()).map(|(n, _)| *n).collect();
+    let on: Vec<usize> = read_dump(&dump).mon_ws;
+    let free: Vec<usize> = (3..=8).filter(|n| !used.contains(n) && !on.contains(n)).collect();
+    let (here, there) = (free[0], free[1]);
+    let _ = tmsg(&["workspace", &here.to_string()]);
+    let (a, b) = (spawn_victim(0), spawn_victim(1));
+    let tiles = |ws: usize| read_dump(&dump).ws_tiled.get(&ws).cloned().unwrap_or_default();
+    t.check(poll(3000, || tiles(here).len() == 2), &format!("two tiles on the empty workspace {here}"));
+    t.check(focus(b), "B has the focus");
+    chord(&[LALT], 'g');
+    t.check(settled(&|g| g.tabs == [b]), "Alt+G makes a group: a strip above B");
+    if let (Some(s), Some(w)) = (group().strip, win::frame_rect(b)) {
+        // `settled` lets the end of the move animation be 2 px off
+        t.check(w.y >= s.bottom() && (w.x - s.x).abs() <= 2 && (w.w - s.w).abs() <= 2, "the strip is above the window and as wide");
+    }
+    let c = spawn_victim(2);
+    t.check(poll(3000, || group().tabs == [b, c]), "a new window becomes a tab");
+    t.check(focus(c) && settled(&|g| g.active == c), "and is shown when it has the focus; B is hidden");
+    t.check(tiles(here).len() == 2, "still two tiles");
+    shot(&mut t, "group.png", "A group of two");
+    if one {
+        return groups_finish(t, &mut child, &[a, b, c]);
+    }
+
+    // A joins through the submap: the direction depends on the shape of the monitor
+    focus(a);
+    let dir = win::frame_rect(a).zip(win::frame_rect(c)).map(|(x, y)| (x.center(), y.center()));
+    let key = match dir {
+        Some(((x, _), (gx, _))) if gx - x > 100 => 'l',
+        Some(((x, _), (gx, _))) if x - gx > 100 => 'h',
+        Some(((_, y), (_, gy))) if gy > y => 'j',
+        _ => 'k',
+    };
+    chord(&[LALT, LSHIFT], 'g');
+    std::thread::sleep(Duration::from_millis(150));
+    tap_key(key);
+    t.check(settled(&|g| g.tabs == [b, c, a] && g.active == a), &format!("Alt+Shift+G, {key}: A joins the neighbour's group"));
+    t.check(tiles(here) == [a], "one tile left on the workspace");
+    t.check(msg_state().is_some_and(|s| s["submap"].is_null()), "the mode is over after one key");
+    shot(&mut t, "three.png", "Three tabs");
+
+    chord(&[LALT], '`');
+    t.check(settled(&|g| g.active == b), "Alt+` goes on to the first tab");
+    chord(&[LALT, LSHIFT], '`');
+    t.check(settled(&|g| g.active == a), "Alt+Shift+` goes back");
+    t.check(poll(1000, || win::foreground() == a), "the shown tab has the focus");
+    // quickly there and back: late focus events must not switch the tab again
+    for _ in 0..5 {
+        chord(&[LALT], '`');
+    }
+    std::thread::sleep(Duration::from_millis(700));
+    t.check(settled(&|g| g.active == c) && win::foreground() == c, "five quick presses end on the right tab");
+
+    let at = |i: i32| group().strip.map(|s| (s.x + 40 + i * (s.w / 3).min(260 * 120 / 96), s.y + s.h / 2)).unwrap_or_default();
+    let (x, y) = at(0);
+    click(x, y);
+    t.check(settled(&|g| g.active == b) && poll(1000, || win::foreground() == b), "a click shows the tab and gives it the focus");
+    unsafe { mouse_event(MOUSEEVENTF_WHEEL, 0, 0, -120, 0) };
+    t.check(settled(&|g| g.active == c), "the wheel goes to the next tab");
+    win::focus(a);
+    t.check(settled(&|g| g.active == a), "a tab activated by Windows (Alt+Tab) is shown");
+
+    chord(&[LALT], 'f');
+    let mon = t.mons.iter().find(|m| m.rect.contains(x, y)).map(|m| m.rect).unwrap_or_default();
+    let covers = |h: isize| poll(2500, || win::frame_rect(h).is_some_and(|r| r.near(&mon, 2)) && win::cloaked(h) == 0);
+    t.check(covers(a) && poll(1000, || find_visible("TesselTabs").is_none()), "fullscreen: no strip");
+    chord(&[LALT], '`');
+    t.check(covers(b) && win::cloaked(a) != 0, "the next tab is fullscreen too");
+    chord(&[LALT], 'f');
+    t.check(settled(&|g| g.active == b), "and back to the tile");
+
+    let go = |mods: &[(u16, u16)], ws: usize| chord(mods, char::from_digit(ws as u32, 10).unwrap());
+    go(&[LALT, LSHIFT], there);
+    t.check(
+        poll(2000, || group().ws == there && [a, b, c].iter().all(|h| win::cloaked(*h) != 0) && find_visible("TesselTabs").is_none()),
+        "the whole group moves to another workspace",
+    );
+    go(&[LALT], there);
+    t.check(settled(&|g| g.active == b && g.tabs == [b, c, a]), "only its visible tab is shown there");
+
+    unsafe { let _ = ShowWindowAsync(win::hwnd(b), SW_MINIMIZE); }
+    t.check(settled(&|g| g.tabs == [c, a] && g.active == c), "a minimized tab leaves the strip, its neighbour is shown");
+    unsafe { let _ = ShowWindowAsync(win::hwnd(b), SW_RESTORE); }
+    t.check(settled(&|g| g.tabs == [b, c, a]), "restored, it is back in its place");
+
+    focus(c);
+    chord(&[LALT, LSHIFT], 'g');
+    std::thread::sleep(Duration::from_millis(150));
+    tap_key('o');
+    t.check(settled(&|g| g.tabs == [b, a]) && poll(1000, || tiles(there).len() == 2) && t.visible(c), "Alt+Shift+G, o: C has its own tile");
+    std::thread::sleep(Duration::from_millis(500));
+    t.check(t.no_overlap(&[c, group().active]), "no overlap");
+    // drop it on the strip by the title bar
+    if let (Some(r), Some(s)) = (win::frame_rect(c), group().strip) {
+        mouse_to(r.x + r.w / 2, r.y + 14);
+        mouse(MOUSEEVENTF_LEFTDOWN);
+        for i in 1..=10 {
+            let k = |from: i32, to: i32| from + (to - from) * i / 10;
+            mouse_to(k(r.x + r.w / 2, s.x + s.w / 2), k(r.y + 14, s.y + s.h / 2));
+        }
+        std::thread::sleep(Duration::from_millis(150));
+        mouse(MOUSEEVENTF_LEFTUP);
+    }
+    t.check(settled(&|g| g.tabs.len() == 3 && g.active == c), "dropped on the strip, it is a tab again");
+
+    let neighbour = { let g = group(); let i = g.tabs.iter().position(|h| *h == c).unwrap_or(0); *g.tabs.get(i + 1).unwrap_or(&g.tabs[i.saturating_sub(1)]) };
+    chord(&[LALT], 'q');
+    t.check(poll(2000, || !win::exists(c)) && settled(&|g| g.tabs.len() == 2 && g.active == neighbour), "closing the visible tab shows its neighbour");
+    chord(&[LALT], 'g');
+    t.check(poll(2000, || group_dump(&dump).is_none() && tiles(there) == [b, a]), "Alt+G: two tiles in the order of the tabs");
+    std::thread::sleep(Duration::from_millis(500));
+    t.check(t.visible(a) && t.visible(b) && t.no_overlap(&[a, b]) && find_visible("TesselTabs").is_none(), "both visible, no overlap, no strip");
+    chord(&[LALT], 'g');
+    let d = spawn_victim(3);
+    t.check(poll(3000, || group().tabs.len() == 2 && group().tabs.contains(&d)), "a group again, D joins it");
+    focus(d);
+    settled(&|g| g.active == d);
+    let i = group().tabs.iter().position(|h| *h == d).unwrap_or(0) as i32;
+    let s = group().strip.unwrap_or_default();
+    win::set_cursor(s.x + 40 + i * (s.w / 2).min(260 * 120 / 96), s.y + s.h / 2);
+    std::thread::sleep(Duration::from_millis(150));
+    mouse(MOUSEEVENTF_MIDDLEDOWN);
+    mouse(MOUSEEVENTF_MIDDLEUP);
+    t.check(poll(2500, || !win::exists(d) && group_dump(&dump).is_none()), "a middle click closes the tab; a single window is no group");
+    let _ = (focus(b), chord(&[LALT], 'g'));
+    let e = spawn_victim(2);
+    poll(3000, || group().tabs.contains(&e));
+    groups_finish(t, &mut child, &[a, b, e]);
+}
+
+fn groups_finish(mut t: T, child: &mut std::process::Child, left: &[isize]) {
+    release_all();
+    let _ = tmsg(&["quit"]);
+    let gone = poll(8000, || matches!(child.try_wait(), Ok(Some(_))));
+    t.check(gone, "tessel exited after quit");
+    if !gone {
+        let _ = child.kill();
+    }
+    let _ = child.wait();
+    t.check(left.iter().all(|h| t.visible(*h)), "every tab is visible after Tessel has quit");
+    std::fs::write(t.out.join("report.md"), &t.report).unwrap();
+    println!("Done: {} failed. Report: {}", t.fails, t.out.join("report.md").display());
+}
+
 /// Close the launcher if it was left open (so Ctrl+Space opens it instead of hiding it).
 fn launcher_closed() {
     if launcher_window().is_some() {
@@ -785,6 +1007,10 @@ fn main() {
             themes.push("nocturne".into());
         }
         showcase(&root, &exe, &themes);
+        return;
+    }
+    if std::env::args().any(|a| a == "--groups") {
+        groups_test(&root, &exe, std::env::args().any(|a| a == "--one"));
         return;
     }
     if std::env::args().any(|a| a == "--clipboard") {

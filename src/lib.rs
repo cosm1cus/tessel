@@ -14,6 +14,7 @@ pub mod files;
 pub mod folders;
 pub mod frames;
 pub mod geom;
+pub mod groups;
 pub mod hook;
 pub mod hooks;
 pub mod ipc;

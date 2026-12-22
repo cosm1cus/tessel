@@ -33,7 +33,8 @@
 ## Highlights
 
 - **Tiling that stays out of the way.** Dwindle and master layouts, nine workspaces that live on their own
-  monitors (as in i3), a scratchpad, floating and fullscreen windows, resize mode and key submaps. Win and
+  monitors (as in i3), window groups with tabs, a scratchpad, floating and fullscreen windows, resize mode
+  and key submaps. Win and
   all standard Windows shortcuts keep working; Tessel uses the left Alt (or Win, with one line of config).
 - **A bar like waybar.** Workspaces, the focused window, tray, CPU / memory / GPU, network, volume,
   keyboard layout, clock, media, battery, disk, and your own script modules. Clicks open popups: a

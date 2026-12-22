@@ -1,6 +1,6 @@
 //! TOML config, commands and hotkeys.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -230,6 +230,26 @@ impl Default for LayoutCfg {
     }
 }
 
+/// `[groups]`: several windows in one tile, with tabs. The look of the strip is the theme's `[groups]`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct GroupsCfg {
+    /// Height of the tab strip, px at 100%; 0: no strip (the keys still work).
+    pub height: i32,
+    /// Between the strip and the window, px at 100%.
+    pub gap: i32,
+    /// A window opened while a group has the focus becomes a tab of it.
+    pub auto_add: bool,
+    /// Keep a group that is down to one window (false: it becomes an ordinary tile again).
+    pub keep_last: bool,
+}
+
+impl Default for GroupsCfg {
+    fn default() -> Self {
+        GroupsCfg { height: 26, gap: 4, auto_add: true, keep_last: false }
+    }
+}
+
 impl LayoutCfg {
     /// Layout of workspace `ws` (0..9) according to the config.
     pub fn kind_for(&self, ws: usize) -> LayoutKind {
@@ -381,6 +401,8 @@ struct RawConfig {
     #[serde(default)]
     layout: LayoutCfg,
     #[serde(default)]
+    groups: GroupsCfg,
+    #[serde(default)]
     rules: Vec<Rule>,
     #[serde(default)]
     border: BorderCfg,
@@ -458,6 +480,22 @@ pub enum Command {
     ExecShell(String),
     /// Show a short on-screen notification.
     Notify(String),
+    /// Window groups: several windows in one tile, with tabs.
+    Group(GroupCmd),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum GroupCmd {
+    /// Make the focused window a group, or turn its group back into tiles.
+    Toggle,
+    Next,
+    Prev,
+    /// The tab with this number (1…).
+    Tab(usize),
+    /// Into the group of the neighbour in this direction (a tile without one gets it).
+    Into(Dir),
+    /// Out of the group, into a tile of its own.
+    Out,
 }
 
 /// Target of `focus-window`.
@@ -570,6 +608,21 @@ pub fn parse_command(s: &str) -> Result<Command, String> {
         }),
         "exec-shell" if !arg.is_empty() => Command::ExecShell(arg.to_string()),
         "notify" if !arg.is_empty() => Command::Notify(arg.to_string()),
+        "group" => Command::Group(match arg {
+            "toggle" => GroupCmd::Toggle,
+            "next" => GroupCmd::Next,
+            "prev" => GroupCmd::Prev,
+            "out" => GroupCmd::Out,
+            a => match (a.parse::<usize>(), dir(a)) {
+                (Ok(n), _) if n >= 1 => GroupCmd::Tab(n),
+                (_, Ok(d)) => GroupCmd::Into(d),
+                _ => {
+                    return Err(format!(
+                        "group: \"{a}\": expected toggle, next, prev, out, a tab number from 1, or left, right, up, down"
+                    ));
+                }
+            },
+        }),
         _ => return Err(format!("unknown command \"{s}\"")),
     })
 }
@@ -760,6 +813,12 @@ impl Command {
             Command::MoveToMonitor(MonTarget::Index(n)) => format!("move window to monitor {n}"),
             Command::MoveToMonitor(MonTarget::Dir(d)) => format!("move window to monitor {}", dir(d)),
             Command::Notify(t) => format!("notify \"{t}\""),
+            Command::Group(GroupCmd::Toggle) => "make / dissolve a group".into(),
+            Command::Group(GroupCmd::Next) => "next tab of the group".into(),
+            Command::Group(GroupCmd::Prev) => "previous tab of the group".into(),
+            Command::Group(GroupCmd::Tab(n)) => format!("group tab {n}"),
+            Command::Group(GroupCmd::Into(d)) => format!("into the group {}", dir(d)),
+            Command::Group(GroupCmd::Out) => "take the window out of its group".into(),
         }
     }
 }
@@ -800,6 +859,7 @@ pub struct Config {
     pub gaps: Gaps,
     pub reserve: Reserve,
     pub layout: LayoutCfg,
+    pub groups: GroupsCfg,
     pub rules: Vec<Rule>,
     pub bindings: HashMap<(Mods, Key), Command>,
     pub border: BorderCfg,
@@ -821,6 +881,8 @@ pub struct Config {
     pub files: Vec<PathBuf>,
     /// Key submaps (`[keys.submap.<name>]`): name -> keys.
     pub submaps: HashMap<String, HashMap<(Mods, Key), Command>>,
+    /// Submaps with `once = true`: any of their keys leaves the mode.
+    pub submaps_once: HashSet<String>,
 }
 
 /// `$mod` in a key ("$mod+h") replaced with `[general] mod` ("alt", "win", "ctrl+alt").
@@ -843,7 +905,13 @@ fn mod_key(raw: &str, warnings: &mut Vec<String>) -> String {
 }
 
 /// Parses `[keys.submap]`: every subtable is a submap of "key" = "command".
-fn parse_submaps(v: &toml::Value, m: &str, warnings: &mut Vec<String>) -> HashMap<String, HashMap<(Mods, Key), Command>> {
+/// `once = true` in it: the names of such submaps go to `once`.
+fn parse_submaps(
+    v: &toml::Value,
+    m: &str,
+    once: &mut HashSet<String>,
+    warnings: &mut Vec<String>,
+) -> HashMap<String, HashMap<(Mods, Key), Command>> {
     let mut out = HashMap::new();
     let Some(t) = v.as_table() else {
         warnings.push("[keys.submap]: expected a table [keys.submap.<name>]".into());
@@ -856,6 +924,12 @@ fn parse_submaps(v: &toml::Value, m: &str, warnings: &mut Vec<String>) -> HashMa
         };
         let mut b = HashMap::new();
         for (k, v) in keys {
+            if let (true, Some(on)) = (k == "once", v.as_bool()) {
+                if on {
+                    once.insert(name.clone());
+                }
+                continue;
+            }
             let Some(v) = v.as_str() else {
                 warnings.push(format!("[keys.submap.{name}]: \"{k}\": the command must be a string"));
                 continue;
@@ -1003,11 +1077,12 @@ impl Config {
         warnings.extend(raw.bar.warnings.iter().cloned());
         let mut bindings = HashMap::new();
         let mut submaps = HashMap::new();
+        let mut submaps_once = HashSet::new();
         let m = mod_key(&raw.general.mod_key, &mut warnings);
         raw.general.mod_key = m.clone();
         for (k, v) in &raw.keys {
             if k == "submap" {
-                submaps = parse_submaps(v, &m, &mut warnings);
+                submaps = parse_submaps(v, &m, &mut submaps_once, &mut warnings);
                 continue;
             }
             let Some(v) = v.as_str() else {
@@ -1053,6 +1128,7 @@ impl Config {
                 gaps: raw.gaps,
                 reserve: raw.reserve,
                 layout: raw.layout,
+                groups: raw.groups,
                 rules,
                 bindings,
                 border: raw.border,
@@ -1067,6 +1143,7 @@ impl Config {
                 file_manager: raw.files,
                 pinned,
                 submaps,
+                submaps_once,
                 files,
             },
             warnings,
@@ -1179,6 +1256,22 @@ mod tests {
     }
 
     #[test]
+    fn group_commands() {
+        let g = |s: &str| parse_command(&format!("group {s}"));
+        assert_eq!(g("toggle"), Ok(Command::Group(GroupCmd::Toggle)));
+        assert_eq!(g("next"), Ok(Command::Group(GroupCmd::Next)));
+        assert_eq!(g("3"), Ok(Command::Group(GroupCmd::Tab(3))));
+        assert_eq!(g("left"), Ok(Command::Group(GroupCmd::Into(Dir::Left))));
+        assert_eq!(g("out"), Ok(Command::Group(GroupCmd::Out)));
+        for bad in ["", "0", "sideways"] {
+            assert!(g(bad).is_err(), "{bad}");
+        }
+        let (c, w) = Config::parse("[groups]\nheight = 0\nauto_add = false").unwrap();
+        assert!(w.is_empty(), "{w:?}");
+        assert_eq!((c.groups.height, c.groups.gap, c.groups.auto_add, c.groups.keep_last), (0, 4, false, false));
+    }
+
+    #[test]
     fn submaps_parse() {
         let text = r#"
 [keys]
@@ -1192,6 +1285,10 @@ mod tests {
 "j" = 5
 
 [keys.submap.empty]
+
+[keys.submap.group]
+once = true
+"o" = "group out"
 "#;
         let (c, w) = Config::parse(text).unwrap();
         assert_eq!(c.bindings.get(&parse_hotkey("alt+r").unwrap()), Some(&Command::Submap(Some("resize".into()))));
@@ -1203,10 +1300,14 @@ mod tests {
         assert_eq!(r.get(&parse_combo("enter").unwrap()), Some(&Command::Submap(None)));
         assert!(c.submaps["empty"].is_empty());
         assert_eq!(w.len(), 2, "{w:?}");
-        // default config: one resize submap, no warnings
+        assert_eq!(c.submaps["group"].len(), 1);
+        assert_eq!(c.submaps_once.iter().collect::<Vec<_>>(), ["group"]);
+        // default config: the resize and group submaps, no warnings
         let (c, w) = Config::parse(DEFAULT).unwrap();
         assert!(w.is_empty(), "{w:?}");
-        assert_eq!(c.submaps.keys().collect::<Vec<_>>(), ["resize"]);
+        let mut names: Vec<_> = c.submaps.keys().collect();
+        names.sort();
+        assert_eq!(names, ["group", "resize"]);
         // wrong types: warnings, not a broken config
         let (_, w) = Config::parse("[keys]\n\"alt+h\" = 1\nsubmap = \"x\"").unwrap();
         assert_eq!(w.len(), 2, "{w:?}");

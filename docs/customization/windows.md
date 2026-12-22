@@ -1,4 +1,4 @@
-# Windows: rules, decorations, border, animations, layouts, gaps
+# Windows: rules, decorations, border, animations, layouts, gaps, groups
 
 Everything described here goes into `%APPDATA%\tessel\config.toml`. Reload the config with **Alt+Shift+R**
 (or the `reload` command). Every section is optional: if a key is missing, Tessel behaves
@@ -346,7 +346,79 @@ master_side = "left"
 
 ---
 
-## 7. Full example
+## 7. Window groups `[groups]`
+
+Several windows in one tile, with a strip of tabs above it. How they behave: [USAGE.md](../USAGE.md#window-groups).
+
+| Key | Default | What it does |
+|---|---|---|
+| `height` | 26 | height of the strip; 0: no strip, the keys still work |
+| `gap` | 4 | space between the strip and the window |
+| `auto_add` | `true` | a window opened while a group has the focus becomes its tab |
+| `keep_last` | `false` | keep a group that is down to one window (`false`: an ordinary tile again) |
+
+### Commands
+
+| Command | What it does |
+|---|---|
+| `group toggle` | make the focused window a group; in a group, turn all its tabs into tiles |
+| `group next` / `group prev` | the next / previous tab |
+| `group 2` | the tab with this number |
+| `group left` / `right` / `up` / `down` | put the window into the group of the neighbour on that side (a plain tile becomes a group) |
+| `group out` | take the window out into its own tile |
+
+```toml
+[groups]
+height = 30
+auto_add = false              # only the windows you put there
+
+[keys]
+"$mod+g" = "group toggle"
+"$mod+`" = "group next"
+"$mod+shift+`" = "group prev"
+"$mod+ctrl+1" = "group 1"
+"$mod+ctrl+2" = "group 2"
+"$mod+shift+g" = "submap group"
+
+[keys.submap.group]
+once = true                   # one key, and the mode is over
+"h" = "group left"
+"l" = "group right"
+"o" = "group out"
+```
+
+### Look of the strip
+
+The theme's `[groups]` section, or `[style.groups]` in the config. Sizes are px at 100%.
+
+| Key | Default | What |
+|---|---|---|
+| `background` | `["bg2", "bg"]` | the strip: a color or a top-to-bottom gradient |
+| `border`, `border_width` | `"line"`, 1 | its border |
+| `cut` | 6 | cut top corners (0: square) |
+| `radius` | 0 | rounded strip instead of cut corners, if > 0 |
+| `padding`, `spacing` | 2, 2 | around the tabs / between them |
+| `max_width` | 260 | widest a tab gets (0: the tabs fill the strip) |
+| `tab_radius` | 0 | corner rounding of a tab |
+| `font` | `{ family = "sans", size = 12, weight = 400 }` | titles |
+| `active_font` | as `font` | title of the visible tab, e.g. `{ weight = 600 }` |
+| `icon_size` | 14 | window icons (0: none) |
+| `color`, `active_color` | `"ink_dim"`, `"ink"` | titles: hidden tabs / the visible one |
+| `active_bg` | `"accent@0.10"` | background of the visible tab |
+| `hover` | `"accent@0.06"` | the tab under the mouse |
+| `line`, `line_height` | `"accent"`, 2 | the line under the visible tab (0: none) |
+| `line_unfocused` | `"line2"` | the same line in a group without the focus |
+
+```toml
+[style.groups]
+max_width = 0
+active_font = { weight = 600 }
+line = ["accent", "accent3"]
+```
+
+---
+
+## 8. Full example
 
 ```toml
 [gaps]

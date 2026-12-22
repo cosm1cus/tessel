@@ -93,6 +93,13 @@ clipboard and puts your text back at the end. Report: `out\clipboard\report.md`.
 .\target\release\tessel-e2e.exe --clipboard
 ```
 
+Window groups (~40 s): tabs, the strip, moving, minimizing, dropping, closing, on an empty workspace with test
+windows only. Report: `out\groups\report.md`.
+
+```powershell
+.\target\release\tessel-e2e.exe --groups
+```
+
 tessel-files test (~1 min; works with Tessel running too): keys, clipboard, archives, search, bulk rename,
 drag and drop into Explorer. The theme is optional. Report: `out\files\report.md`.
 

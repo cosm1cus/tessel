@@ -45,6 +45,14 @@ master_side = "left"
 # Window backdrop (Windows 11 22H2+): "auto" | "none" | "mica" | "acrylic" | "tabbed".
 # backdrop = "mica"
 
+# Window groups: several windows in one tile, a strip of tabs above it.
+[groups]
+height = 26
+gap = 4
+# A window opened while a group has the focus becomes its tab.
+auto_add = true
+keep_last = false
+
 [decor.border]
 # "dwm": color the DWM border (as now); "overlay": Tessel's own overlay border with a gradient.
 mode = "dwm"
