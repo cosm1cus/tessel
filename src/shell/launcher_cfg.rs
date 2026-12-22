@@ -942,8 +942,8 @@ mod tests {
     }
 
     #[test]
-    fn config_part_is_valid() {
-        // config/parts/launcher.toml is already in the default config — it must parse without warnings
+    fn default_config_is_valid() {
+        // the [launcher] sections of config/default.toml parse without warnings
         let (c, w) = crate::config::Config::parse(crate::config::DEFAULT).unwrap();
         assert!(w.is_empty(), "{w:?}");
         assert!(c.launcher.validate().is_empty(), "{:?}", c.launcher.validate());
