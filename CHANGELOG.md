@@ -4,6 +4,8 @@
 
 - **Program icons are smooth and sharp** in the bar, launcher, tabs, dock, notifications and tessel-files. Their
   soft edges were read wrong and looked jagged, and icons drawn between two pixels were blurred.
+- Closing a window no longer moves the focus to the other monitor. It happened when Windows activated a window
+  there before Tessel heard about the close.
 
 ## 0.3.2
 

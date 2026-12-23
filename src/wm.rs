@@ -1625,6 +1625,11 @@ impl Wm {
 
     fn on_foreground(&mut self, h: isize) {
         self.update_game_mode();
+        // Windows activates the next window before we hear that the focused one has closed: handle the close
+        // first, or this looks like the user moving to another monitor
+        if let Some(gone) = self.ws[self.current_ws()].focus.filter(|f| *f != h && self.wins.contains_key(f) && !win::exists(*f)) {
+            self.unmanage(gone);
+        }
         if let Some(w) = self.wins.get(&h) {
             hooks::emit(&self.cfg.hooks, HookEvent::Focus { hwnd: h, exe: w.exe.clone(), title: win::title(h) });
         }
