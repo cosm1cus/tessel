@@ -105,7 +105,8 @@ impl FileIcons {
         if let Some(v) = self.by_kind.get(&key) {
             return v.clone();
         }
-        let size = if px <= 20 { SHGFI_SMALLICON } else { SHGFI_LARGEICON };
+        // the small one is 16 px at 100%, 20 at 125%…: never enlarge it when there is a bigger one
+        let size = if px <= unsafe { GetSystemMetrics(SM_CXSMICON) } { SHGFI_SMALLICON } else { SHGFI_LARGEICON };
         let name = if e.dir { "folder".to_string() } else { format!("file.{ext}") };
         let v = shfileinfo(&name, e.dir, SHGFI_ICON | size).and_then(|fi| {
             let b = gfx::wic_from_hicon(g, fi.hIcon);

@@ -792,16 +792,17 @@ impl Bar {
             return;
         }
         let Some(surf) = self.surf.take() else { return };
-        let title_hwnd = m
+        let title = m
             .views
             .iter()
             .zip(&self.items)
             .find_map(|(v, it)| match &v.body {
-                Body::Title { hwnd, .. } if *hwnd != 0 && it.look.icon_size.unwrap_or(16.0) > 0.0 => Some(*hwnd),
+                Body::Title { hwnd, .. } if *hwnd != 0 && it.look.icon_size.unwrap_or(16.0) > 0.0 => {
+                    Some((*hwnd, (it.look.icon_size.unwrap_or(16.0) * self.s).round().max(1.0) as i32))
+                }
                 _ => None,
-            })
-            .unwrap_or(0);
-        let mut icon = (title_hwnd != 0).then(|| icons.for_window(g, title_hwnd, (32.0 * self.s) as i32)).flatten();
+            });
+        let mut icon = title.and_then(|(h, size)| icons.for_window(g, h, size));
         if let Some(Hit::Tray(i)) = self.hover
             && let Some(t) = tray.get(i)
         {

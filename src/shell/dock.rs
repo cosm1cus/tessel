@@ -569,15 +569,19 @@ impl Dock {
         let hf = self.h as f32;
         let panel = RectF::new((self.w as f32 - panel_w) / 2.0, hf - px(6.0) - panel_h, panel_w, panel_h);
         // icons
-        let req = (base * self.magnify).round() as i32;
-        let pics: Vec<Option<IWICBitmapSource>> = items
-            .iter()
-            .map(|it| match (&it.icon_path, it.windows.first()) {
-                (Some(p), _) => icons.for_path(g, p, req).or_else(|| it.windows.first().and_then(|h| icons.for_window(g, *h, req))),
-                (None, Some(h)) => icons.for_window(g, *h, req),
-                _ => None,
-            })
-            .collect();
+        // at rest in their own size; under the mouse from the largest one (both are cached)
+        let mut load = |req: i32| -> Vec<Option<IWICBitmapSource>> {
+            items
+                .iter()
+                .map(|it| match (&it.icon_path, it.windows.first()) {
+                    (Some(p), _) => icons.for_path(g, p, req).or_else(|| it.windows.first().and_then(|h| icons.for_window(g, *h, req))),
+                    (None, Some(h)) => icons.for_window(g, *h, req),
+                    _ => None,
+                })
+                .collect()
+        };
+        let pics = load(base.round() as i32);
+        let big = load((base * self.magnify).round() as i32);
         let Some(surf) = self.surf.take() else { return };
         let mut hits = vec![];
         let (shown, autohide, hover) = (self.shown, self.autohide, self.hover);
@@ -634,7 +638,14 @@ impl Dock {
                     );
                 }
                 match &pics[i] {
-                    Some(img) => c.image(img, RectF::new(ix, iy, sz, sz), if it.windows.is_empty() { lk.idle_opacity } else { 1.0 }),
+                    Some(img) => {
+                        let (r, opacity) = (RectF::new(ix, iy, sz, sz), if it.windows.is_empty() { lk.idle_opacity } else { 1.0 });
+                        if k > 1.0 {
+                            c.image_free(big[i].as_ref().unwrap_or(img), r, opacity);
+                        } else {
+                            c.image(img, r, opacity);
+                        }
+                    }
                     None => {
                         let f = Font::from_spec(&FontSpec { size: sz * 0.45, ..lk.letter_font.clone() }, 1.0);
                         let letter: String = it.name.chars().take(1).collect::<String>().to_uppercase();

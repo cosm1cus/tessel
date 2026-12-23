@@ -1,5 +1,6 @@
 //! Window and app icons. Taken from the Windows shell at the required size
-//! (IShellItemImageFactory — crisp 32/48 px), for UWP — by AppUserModelID.
+//! (IShellItemImageFactory), for UWP — by AppUserModelID. Ask for the size in real pixels the icon is
+//! drawn at: Windows picks the icon made for it, and that is sharper than a larger one made smaller.
 
 use std::collections::HashMap;
 

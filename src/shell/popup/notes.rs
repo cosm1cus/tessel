@@ -177,7 +177,7 @@ impl Content for Notifications {
             let icon = ui.px(16.0);
             let row = hh + ui.px(8.0);
             let (x, y, w) = (ui.x, ui.y, ui.w);
-            let src = (!aumid.is_empty()).then(|| self.icons.for_path(ui.g, &format!("shell:AppsFolder\\{aumid}"), icon as i32)).flatten();
+            let src = (!aumid.is_empty()).then(|| self.icons.for_path(ui.g, &format!("shell:AppsFolder\\{aumid}"), icon.round() as i32)).flatten();
             let mut tx = x;
             if let Some(src) = &src
                 && let Some(c) = ui.c.as_mut()

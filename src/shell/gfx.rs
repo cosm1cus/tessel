@@ -109,7 +109,20 @@ pub struct Gfx {
     fonts: Option<IDWriteFontCollection1>,
     formats: RefCell<HashMap<FontKey, IDWriteTextFormat>>,
     ellipsis: RefCell<HashMap<FontKey, IDWriteInlineObject>>,
+    scaled: RefCell<Scaled>,
 }
+
+/// Images resized for drawing, by the source and the size. The source is kept too: its address is the key.
+#[derive(Default)]
+struct Scaled {
+    map: HashMap<(usize, u32, u32), (IWICBitmapSource, IWICBitmapSource)>,
+    bytes: usize,
+}
+
+/// Larger pictures (previews) are resized by Direct2D while drawing.
+const SCALED_MAX_SIDE: u32 = 256;
+/// Everything in `Scaled`, sources included; then it starts over.
+const SCALED_MAX_BYTES: usize = 16 << 20;
 
 impl Gfx {
     pub fn new() -> windows::core::Result<Gfx> {
@@ -120,7 +133,7 @@ impl Gfx {
             let fonts = load_fonts(&dw)
                 .map_err(|e| crate::log::warn(format!("shell fonts failed to load: {e}")))
                 .ok();
-            Ok(Gfx { d2d, dw, wic, fonts, formats: Default::default(), ellipsis: Default::default() })
+            Ok(Gfx { d2d, dw, wic, fonts, formats: Default::default(), ellipsis: Default::default(), scaled: Default::default() })
         }
     }
 
@@ -161,6 +174,28 @@ impl Gfx {
             self.formats.borrow_mut().insert(key.clone(), f.clone());
             Some(f)
         }
+    }
+
+    /// The image resized to exactly w×h with a good filter (Direct2D's own one skips pixels when it shrinks).
+    fn scaled(&self, src: &IWICBitmapSource, w: u32, h: u32) -> Option<IWICBitmapSource> {
+        let key = (src.as_raw() as usize, w, h);
+        let mut c = self.scaled.borrow_mut();
+        if let Some((_, v)) = c.map.get(&key) {
+            return Some(v.clone());
+        }
+        let v: IWICBitmapSource = unsafe {
+            let s = self.wic.CreateBitmapScaler().ok()?;
+            s.Initialize(src, w, h, WICBitmapInterpolationModeHighQualityCubic).ok()?;
+            self.wic.CreateBitmapFromSource(&s, WICBitmapCacheOnLoad).ok()?.cast().ok()?
+        };
+        let (sw, sh) = image_size(src);
+        let bytes = (sw as usize * sh as usize + w as usize * h as usize) * 4;
+        if c.bytes + bytes > SCALED_MAX_BYTES {
+            *c = Scaled::default();
+        }
+        c.bytes += bytes;
+        c.map.insert(key, (src.clone(), v.clone()));
+        Some(v)
     }
 
     /// Text width and height in pixels.
@@ -602,8 +637,27 @@ impl Canvas<'_> {
         }
     }
 
-    /// Image (icon) in a rectangle.
+    /// Image (icon) in a rectangle, moved to whole pixels: between them it would blur.
     pub fn image(&mut self, src: &IWICBitmapSource, r: RectF, opacity: f32) {
+        let r = whole_pixels(r);
+        let (w, h) = (r.w as u32, r.h as u32);
+        let sized = if image_size(src) == (w, h) {
+            Some(src.clone())
+        } else if w.max(h) <= SCALED_MAX_SIDE {
+            self.g.scaled(src, w, h)
+        } else {
+            None
+        };
+        let Some(img) = sized else { return self.image_free(src, r, opacity) };
+        unsafe {
+            if let Ok(bmp) = self.rt.CreateBitmapFromWicBitmap(&img, None) {
+                self.rt.DrawBitmap(&bmp, Some(&r.d2d()), opacity, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR, None);
+            }
+        }
+    }
+
+    /// Image exactly in this rectangle, for one that changes its size on every frame.
+    pub fn image_free(&mut self, src: &IWICBitmapSource, r: RectF, opacity: f32) {
         unsafe {
             if let Ok(bmp) = self.rt.CreateBitmapFromWicBitmap(src, None) {
                 self.rt.DrawBitmap(&bmp, Some(&r.d2d()), opacity, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None);
@@ -620,6 +674,20 @@ impl Canvas<'_> {
     }
 }
 
+fn image_size(src: &IWICBitmapSource) -> (u32, u32) {
+    let (mut w, mut h) = (0, 0);
+    unsafe {
+        let _ = src.GetSize(&mut w, &mut h);
+    }
+    (w, h)
+}
+
+/// The nearest rectangle on whole pixels, with the same centre.
+fn whole_pixels(r: RectF) -> RectF {
+    let (w, h) = (r.w.round().max(1.0), r.h.round().max(1.0));
+    RectF::new((r.x + (r.w - w) / 2.0).round(), (r.y + (r.h - h) / 2.0).round(), w, h)
+}
+
 /// Icon from an HICON → WIC (premultiplied BGRA), usable with `Canvas::image`.
 pub fn wic_from_hicon(g: &Gfx, icon: HICON) -> Option<IWICBitmapSource> {
     unsafe {
@@ -630,9 +698,60 @@ pub fn wic_from_hicon(g: &Gfx, icon: HICON) -> Option<IWICBitmapSource> {
 
 /// HBITMAP with alpha (from IShellItemImageFactory) → WIC.
 pub fn wic_from_hbitmap(g: &Gfx, hbmp: HBITMAP) -> Option<IWICBitmapSource> {
+    let (w, h, px) = pixels_from_hbitmap(hbmp)?;
+    wic_from_pixels(g, w, h, &px)
+}
+
+/// Width, height and premultiplied BGRA pixels (top-down rows) of a bitmap from the Windows shell.
+pub fn pixels_from_hbitmap(hbmp: HBITMAP) -> Option<(u32, u32, Vec<u8>)> {
     unsafe {
-        let bmp = g.wic.CreateBitmapFromHBITMAP(hbmp, HPALETTE::default(), WICBitmapUsePremultipliedAlpha).ok()?;
-        convert(g, &bmp.cast().ok()?)
+        let mut bm = BITMAP::default();
+        GetObjectW(hbmp.into(), std::mem::size_of::<BITMAP>() as i32, Some(&mut bm as *mut BITMAP as *mut _));
+        let (w, h) = (bm.bmWidth, bm.bmHeight.abs());
+        if w <= 0 || h <= 0 {
+            return None;
+        }
+        let mut bi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: w,
+                biHeight: -h,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut px = vec![0u8; (w * h * 4) as usize];
+        let dc = GetDC(None);
+        let got = GetDIBits(dc, hbmp, 0, h as u32, Some(px.as_mut_ptr() as *mut _), &mut bi, DIB_RGB_COLORS);
+        ReleaseDC(None, dc);
+        if got == 0 {
+            return None;
+        }
+        premultiply_if_straight(&mut px);
+        Some((w as u32, h as u32, px))
+    }
+}
+
+/// The shell gives large icons with premultiplied alpha and small ones with straight alpha, and does not say
+/// which. A color above its alpha cannot be premultiplied. Straight pixels drawn as premultiplied ones turn the
+/// soft edges of an icon into jagged bright ones.
+fn premultiply_if_straight(px: &mut [u8]) {
+    if px.as_chunks::<4>().0.iter().all(|p| p[3] == 0) {
+        // pictures without transparency come with alpha 0 everywhere
+        px.as_chunks_mut::<4>().0.iter_mut().for_each(|p| p[3] = 255);
+        return;
+    }
+    if !px.as_chunks::<4>().0.iter().any(|p| p[..3].iter().any(|c| *c > p[3])) {
+        return;
+    }
+    for p in px.as_chunks_mut::<4>().0 {
+        let a = p[3] as u32;
+        for c in &mut p[..3] {
+            *c = ((*c as u32 * a + 127) / 255) as u8;
+        }
     }
 }
 
@@ -706,6 +825,42 @@ mod tests {
             let i = ((y * s.w + x) * 4) as usize;
             [buf[i], buf[i + 1], buf[i + 2], buf[i + 3]]
         }
+    }
+
+    #[test]
+    fn straight_alpha_becomes_premultiplied() {
+        // a half transparent white pixel cannot be premultiplied: the whole picture is straight
+        let mut px = vec![255, 255, 255, 128, 200, 100, 0, 255, 60, 60, 60, 0];
+        premultiply_if_straight(&mut px);
+        assert_eq!(px, [128, 128, 128, 128, 200, 100, 0, 255, 0, 0, 0, 0]);
+        // already premultiplied: as it is
+        let mut px = vec![128, 128, 128, 128, 10, 20, 30, 40];
+        premultiply_if_straight(&mut px);
+        assert_eq!(px, [128, 128, 128, 128, 10, 20, 30, 40]);
+        // no alpha: opaque
+        let mut px = vec![1, 2, 3, 0, 4, 5, 6, 0];
+        premultiply_if_straight(&mut px);
+        assert_eq!(px, [1, 2, 3, 255, 4, 5, 6, 255]);
+    }
+
+    #[test]
+    fn images_are_drawn_on_whole_pixels() {
+        unsafe {
+            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
+        }
+        let g = Gfx::new().unwrap();
+        // one white pixel column in a black opaque 4x4 image
+        let px: Vec<u8> = (0..16).flat_map(|i| if i % 4 == 1 { [255; 4] } else { [0, 0, 0, 255] }).collect();
+        let img = wic_from_pixels(&g, 4, 4, &px).unwrap();
+        let s = Surface::new(&g, 12, 12).unwrap();
+        let at = |out: &[u8], x: usize, y: usize| out[(y * 12 + x) * 4];
+        let out = s.draw_offscreen(&g, |c| c.image(&img, RectF::new(2.2, 3.6, 4.2, 4.2), 1.0));
+        assert_eq!((at(&out, 2, 5), at(&out, 3, 5), at(&out, 4, 5)), (0, 255, 0), "not blurred");
+        // resized once, then taken from the cache
+        for _ in 0..3 {
+            s.draw_offscreen(&g, |c| c.image(&img, RectF::new(0.0, 0.0, 9.0, 9.0), 1.0));
+        }
+        assert_eq!(g.scaled.borrow().map.len(), 1);
     }
 
     #[test]

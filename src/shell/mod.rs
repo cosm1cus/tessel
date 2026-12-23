@@ -444,7 +444,6 @@ impl App {
         if !self.cfg.bar.tray {
             return vec![];
         }
-        let size = 32;
         let list = tray::icons();
         self.tray_cache.retain(|k, _| list.iter().any(|i| i.key == *k));
         list.into_iter()
@@ -458,7 +457,6 @@ impl App {
                     };
                     *e = (ic.rev, bmp);
                 }
-                let _ = size;
                 bar::TrayView { key: ic.key, rev: ic.rev, tip: ic.tip.clone(), bmp: e.1.clone() }
             })
             .collect()

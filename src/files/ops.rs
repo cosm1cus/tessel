@@ -977,45 +977,14 @@ pub fn shell_icon(path: &Path, px: i32) -> Option<(u32, u32, Vec<u8>)> {
 }
 
 fn shell_pixels(path: &Path, px: i32, flags: SIIGBF) -> Option<(u32, u32, Vec<u8>)> {
-    use windows::Win32::Graphics::Gdi::*;
+    use windows::Win32::Graphics::Gdi::DeleteObject;
     let w = wide(&path.to_string_lossy());
     unsafe {
         let f: IShellItemImageFactory = SHCreateItemFromParsingName(PCWSTR(w.as_ptr()), None).ok()?;
         let hb = f.GetImage(SIZE { cx: px, cy: px }, flags).ok()?;
-        let mut bm = BITMAP::default();
-        GetObjectW(hb.into(), std::mem::size_of::<BITMAP>() as i32, Some(&mut bm as *mut BITMAP as *mut _));
-        let (bw, bh) = (bm.bmWidth, bm.bmHeight.abs());
-        if bw <= 0 || bh <= 0 {
-            let _ = DeleteObject(hb.into());
-            return None;
-        }
-        let mut bi = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: bw,
-                biHeight: -bh,
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB.0,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let mut buf = vec![0u8; (bw * bh * 4) as usize];
-        let dc = GetDC(None);
-        let got = GetDIBits(dc, hb, 0, bh as u32, Some(buf.as_mut_ptr() as *mut _), &mut bi, DIB_RGB_COLORS);
-        ReleaseDC(None, dc);
+        let r = crate::shell::gfx::pixels_from_hbitmap(hb);
         let _ = DeleteObject(hb.into());
-        if got == 0 {
-            return None;
-        }
-        // pictures without transparency come with alpha 0 everywhere
-        if buf.as_chunks::<4>().0.iter().all(|p| p[3] == 0) {
-            for p in buf.as_chunks_mut::<4>().0 {
-                p[3] = 255;
-            }
-        }
-        Some((bw as u32, bh as u32, buf))
+        r
     }
 }
 

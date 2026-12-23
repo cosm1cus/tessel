@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **Program icons are smooth and sharp** in the bar, launcher, tabs, dock, notifications and tessel-files. Their
+  soft edges were read wrong and looked jagged, and icons drawn between two pixels were blurred.
+
 ## 0.3.2
 
 Window groups with tabs, clipboard history and emoji. Install it over 0.3.1 with the setup or the zip, as
