@@ -26,6 +26,8 @@ pub enum Done {
     Changed(Vec<PathBuf>),
     Thumb(PathBuf, Option<(u32, u32, Vec<u8>)>),
     Icon(PathBuf, i32, Option<(u32, u32, Vec<u8>)>),
+    /// The size of a folder with everything inside: on the way, or final.
+    DirSize(PathBuf, super::size::DirSize),
     Op(super::ops::OpResult),
     Status(String, bool),
 }

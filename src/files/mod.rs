@@ -22,6 +22,7 @@ pub mod keys;
 pub mod model;
 pub mod ops;
 pub mod sftp;
+pub mod size;
 pub mod style;
 pub mod worker;
 
@@ -61,6 +62,8 @@ pub struct FilesCfg {
     /// Columns after the name in the current folder, left to right: "type", "modified", "size".
     /// When the window is narrow the first ones give way first.
     pub columns: Vec<String>,
+    /// Count the size of the hovered folder with everything inside it (for the preview's header).
+    pub dir_sizes: bool,
     /// Dates in the list: "short" ("14:32" today, "12 Dec", "Mar 2024") or "full" ("2026-12-16 14:32").
     pub dates: String,
     /// The places panel on the left: home folders, bookmarks, drives, SFTP hosts.
@@ -91,6 +94,7 @@ impl Default for FilesCfg {
             confirm_trash: true,
             sftp: sftp::SftpCfg::default(),
             columns: COLUMNS.iter().map(|s| s.to_string()).collect(),
+            dir_sizes: true,
             dates: "short".into(),
             sidebar: true,
             sidebar_min_window: 900.0,

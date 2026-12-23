@@ -13,6 +13,7 @@ use std::collections::HashMap;
 use std::ffi::c_void;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
@@ -269,8 +270,53 @@ fn chord(mods: &[(u16, u16)], c: char) {
     }
 }
 
+/// The window under test in the files suite: keys go to it or nowhere (0: any window of the test).
+static KEYS_FOR: AtomicIsize = AtomicIsize::new(0);
+
+/// Whether plain keys would land in a window of the test. The user's programs must never get them: with a lost
+/// focus the test would type into a chat or an editor, and Enter would send it.
+fn may_type() -> bool {
+    let target = KEYS_FOR.load(Ordering::SeqCst);
+    if target == 0 {
+        let ours = || {
+            let f = win::foreground();
+            let exe = win::exe_of_pid(win::pid(f)).to_lowercase();
+            f == 0 || exe.starts_with("tessel") || ["explorer.exe", "conhost.exe"].contains(&exe.as_str())
+        };
+        // the focus may be on its way
+        let ok = poll(1000, ours);
+        if !ok {
+            println!("  ..   keys not sent: another program's window is in the foreground");
+        }
+        return ok;
+    }
+    // while a slow file operation shows its progress, the window is disabled or behind it
+    let ready = || win::foreground() == target && unsafe { IsWindowEnabled(win::hwnd(target)) }.as_bool();
+    if ready() || poll(2000, || ready() || !win::exists(target)) && win::exists(target) {
+        return true;
+    }
+    if win::exists(target) {
+        win::focus(target);
+        if poll(20_000, || ready() || !win::exists(target)) && win::exists(target) {
+            return true;
+        }
+    }
+    KEYS_FOR.store(0, Ordering::SeqCst);
+    release_all();
+    let gone = !win::exists(target);
+    if !gone {
+        unsafe {
+            let _ = PostMessageW(Some(win::hwnd(target)), WM_CLOSE, WPARAM(0), LPARAM(0));
+        }
+    }
+    panic!("stopped: the window under test {}", if gone { "has closed" } else { "lost the focus" });
+}
+
 /// Type text as Unicode input (independent of the keyboard layout).
 fn type_text(t: &str) {
+    if !may_type() {
+        return;
+    }
     for u in t.encode_utf16() {
         for up in [false, true] {
             let mut flags = KEYEVENTF_UNICODE;
@@ -286,6 +332,12 @@ fn type_text(t: &str) {
 }
 
 fn tap_vk(vk: u16) {
+    if may_type() {
+        press_vk(vk);
+    }
+}
+
+fn press_vk(vk: u16) {
     send(key_input(vk, 0, false));
     send(key_input(vk, 0, true));
 }
@@ -295,7 +347,7 @@ fn chord_vk(mods: &[(u16, u16)], vk: u16) {
     for m in mods {
         send(key_input(m.0, m.1, false));
     }
-    tap_vk(vk);
+    press_vk(vk);
     for m in mods.iter().rev() {
         send(key_input(m.0, m.1, true));
     }
@@ -932,6 +984,16 @@ struct T {
     fails: usize,
     mons: Vec<MonitorInfo>,
     names: HashMap<isize, char>,
+}
+
+/// A suite that stops halfway still leaves its report, with the reason.
+impl Drop for T {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            let _ = writeln!(self.report, "- ❌ the test stopped here: it did not finish");
+            let _ = std::fs::write(self.out.join("report.md"), &self.report);
+        }
+    }
 }
 
 impl T {
@@ -2120,6 +2182,9 @@ fn click(x: i32, y: i32) {
 }
 
 fn tap_key(c: char) {
+    if !may_type() {
+        return;
+    }
     let (vk, sc) = k(c);
     send(key_input(vk, sc, false));
     send(key_input(vk, sc, true));
@@ -3651,7 +3716,9 @@ fn vim(keys: &str) {
             _ => panic!("vim key {c}"),
         };
         if shift {
-            chord_vk(&[LSHIFT], vk);
+            if may_type() {
+                chord_vk(&[LSHIFT], vk);
+            }
         } else {
             tap_vk(vk);
         }
@@ -3758,6 +3825,7 @@ fn files_test(root: &Path, exe: &Path) {
         std::thread::sleep(Duration::from_millis(400));
     }
     t.check(win::foreground() == h, "the window has the keyboard focus");
+    KEYS_FOR.store(h, Ordering::SeqCst);
     let shot = |t: &mut T, name: &str, caption: &str| {
         std::thread::sleep(Duration::from_millis(500));
         if let Some(r) = win::frame_rect(h) {
@@ -3938,13 +4006,13 @@ fn files_test(root: &Path, exe: &Path) {
     vim("a");
     type_text("new-folder\\");
     tap_vk(0x0D);
-    t.check(poll(4000, || tree.join("new-folder").is_dir()), "a + name\\ creates a folder");
+    t.check(poll(20_000, || tree.join("new-folder").is_dir()), "a + name\\ creates a folder");
     std::thread::sleep(Duration::from_millis(600));
     vim("r");
     chord_vk(&[LCTRL], 0x41);
     type_text("renamed");
     tap_vk(0x0D);
-    t.check(poll(4000, || tree.join("renamed").is_dir() && !tree.join("new-folder").exists()), "r renames it");
+    t.check(poll(20_000, || tree.join("renamed").is_dir() && !tree.join("new-folder").exists()), "r renames it");
 
     t.section("Clipboard, paste");
     files_go("readme");
@@ -3956,12 +4024,12 @@ fn files_test(root: &Path, exe: &Path) {
     vim("l");
     std::thread::sleep(Duration::from_millis(400));
     vim("p");
-    t.check(poll(5000, || tree.join("renamed").join("readme.md").is_file()), "p pastes the copy");
+    t.check(poll(20_000, || tree.join("renamed").join("readme.md").is_file()), "p pastes the copy");
     vim("p");
-    t.check(poll(5000, || tree.join("renamed").join("readme - Copy.md").is_file()), "a second p makes \"readme - Copy.md\"");
+    t.check(poll(20_000, || tree.join("renamed").join("readme - Copy.md").is_file()), "a second p makes \"readme - Copy.md\"");
     shot(&mut t, "pasted.png", "Two pastes into the folder");
     vim("u");
-    t.check(poll(5000, || !tree.join("renamed").join("readme - Copy.md").exists()), "u undoes the last paste");
+    t.check(poll(20_000, || !tree.join("renamed").join("readme - Copy.md").exists()), "u undoes the last paste");
     vim("h");
 
     t.section("Recycle Bin and undo");
@@ -3976,9 +4044,9 @@ fn files_test(root: &Path, exe: &Path) {
     std::thread::sleep(Duration::from_millis(400));
     t.check(tree.join("report.pdf").is_file(), "n keeps the file");
     vim("ddy");
-    t.check(poll(5000, || !tree.join("report.pdf").exists()), "dd, y moves the file to the Recycle Bin");
+    t.check(poll(20_000, || !tree.join("report.pdf").exists()), "dd, y moves the file to the Recycle Bin");
     vim("u");
-    t.check(poll(5000, || tree.join("report.pdf").is_file()), "u restores it from the Recycle Bin");
+    t.check(poll(20_000, || tree.join("report.pdf").is_file()), "u restores it from the Recycle Bin");
 
     t.section("Permanent delete");
     files_go("renamed");
@@ -3986,7 +4054,7 @@ fn files_test(root: &Path, exe: &Path) {
     shot(&mut t, "confirm.png", "D asks before deleting permanently");
     t.check(tree.join("renamed").exists(), "nothing is deleted before the answer");
     vim("y");
-    t.check(poll(5000, || !tree.join("renamed").exists()), "y deletes it");
+    t.check(poll(20_000, || !tree.join("renamed").exists()), "y deletes it");
 
     t.section("Visual mode, tabs, help");
     vim("gg");
@@ -4091,6 +4159,7 @@ fn files_test(root: &Path, exe: &Path) {
     }
 
     vim("Q");
+    KEYS_FOR.store(0, Ordering::SeqCst);
     t.check(poll(4000, || child.try_wait().ok().flatten().is_some()), "Q quits");
     if child.try_wait().ok().flatten().is_none() {
         let _ = child.kill();

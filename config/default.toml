@@ -376,6 +376,7 @@ columns = ["type", "modified", "size"]  # after the name; the first ones give wa
 dates = "short"                # "short": 14:32 today, 12 Dec, Mar 2024; "full": 2026-12-16 14:32
 sidebar = true                 # places on the left: home folders, bookmarks, drives, SFTP hosts
 sidebar_min_window = 900       # the panel hides in narrower windows
+dir_sizes = true               # count the hovered folder with everything inside (preview header)
 status = ["free", "counts", "git", "selection"]  # on the right of the status line, most important last
 # Extra or changed keys: "sequence" = "action". "nothing" unbinds a key.
 # Actions: `?` shows the list; also "cd <path>", "exec <command>" ({path} {dir} {name} {paths}), "tab-3".

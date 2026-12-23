@@ -33,6 +33,7 @@ use super::keys::{Action, Key, Keymap, Press};
 use super::model::{Confirm, Input, Mode, Model, Peek};
 use super::ops::{self, Op, Undo};
 use super::style::{FilesStyle, Look};
+use super::size::{self, DirSize, Known, Sizer};
 use super::worker::{Done, Job, Pool};
 use crate::shell::gfx::{self, Align, Canvas, Color, Gfx, Paint, RectF};
 use crate::shell::launcher::style::paint;
@@ -307,6 +308,12 @@ struct App {
     bulk_file: Option<PathBuf>,
     /// The git branch of a folder, and when it was looked up.
     git: Option<(PathBuf, Option<String>, std::time::Instant)>,
+    /// Counts the size of the hovered folder; what it is counting now, and the sizes known so far.
+    sizer: Sizer,
+    sizing: Option<PathBuf>,
+    sizes: HashMap<PathBuf, Known>,
+    /// The preview column is on screen.
+    preview_shown: bool,
     /// Poll ticks (1 s): drives are read again every so often.
     ticks: u32,
 }
@@ -655,6 +662,9 @@ impl App {
                         if !v.is_empty() {
                             self.pool.push(Job::Stamps(v));
                         }
+                        if self.active {
+                            self.refresh_size();
+                        }
                         return Some(LRESULT(0));
                     }
                     _ => {}
@@ -861,8 +871,38 @@ impl App {
         });
     }
 
+    /// Count the hovered folder if its size is not known or is old. Not during an operation on files.
+    fn refresh_size(&mut self) {
+        let target = (self.cfg.dir_sizes && self.preview_shown && self.busy == 0)
+            .then(|| self.m.hovered().filter(|e| e.dir).map(|e| entry::child(self.m.cwd(), &e.name)))
+            .flatten();
+        if self.sizing.is_some() && self.sizing == target {
+            return;
+        }
+        if let Some(p) = self.sizing.take() {
+            // left before the end: half a size must not stay
+            if self.sizes.get(&p).is_some_and(|k| !k.size.done) {
+                self.sizes.remove(&p);
+            }
+            self.sizer.want(None);
+        }
+        if let Some(p) = target.filter(|p| self.sizes.get(p).is_none_or(Known::due) && size::countable(p)) {
+            self.sizer.want(Some(p.clone()));
+            self.sizing = Some(p);
+        }
+    }
+
+    /// `p` was read again: sizes of the folders in it and around it may have changed.
+    fn sizes_changed(&mut self, p: &Path) {
+        for (k, v) in &mut self.sizes {
+            v.stale |= p.starts_with(k) || k.parent() == Some(p);
+        }
+    }
+
     fn start_op(&mut self, op: Op, label: &str) {
         self.busy += 1;
+        self.refresh_size();
+        self.sizer.stop();
         self.m.set_status(label, false);
         let h = self.hwnd.0 as isize;
         ops::spawn_com(move || post(Done::Op(ops::run(op, h))));
@@ -985,9 +1025,23 @@ impl App {
             match d {
                 Done::Listed { path, res, stamp } => {
                     self.stamps.insert(path.clone(), stamp);
+                    self.sizes_changed(&path);
                     self.m.listed(path, res);
                 }
                 Done::Peeked(p, pk) => self.m.peeked(p, pk),
+                Done::DirSize(p, size) => {
+                    let current = self.sizing.as_ref() == Some(&p);
+                    if size.done && current {
+                        self.sizing = None;
+                    }
+                    // while counting again the old size stays on screen
+                    if size.done || (current && self.sizes.get(&p).is_none_or(|k| !k.size.done)) {
+                        if self.sizes.len() > 1000 {
+                            self.sizes.clear();
+                        }
+                        self.sizes.insert(p, Known { size, at: std::time::Instant::now(), stale: false });
+                    }
+                }
                 Done::Icon(p, px, pic) => self.icons.loaded(&self.g, &p, px, pic),
                 Done::Thumb(p, pic) => match pic.and_then(|(w, h, px)| gfx::wic_from_pixels(&self.g, w, h, &px)) {
                     Some(img) => {
@@ -1144,6 +1198,8 @@ impl App {
         let size = unsafe { rt.GetPixelSize() };
         let lay = layout(&lk, size.width as f32, size.height as f32, self.m.preview, self.sidebar_on(size.width as f32));
         self.refresh_git();
+        self.preview_shown = lay.cols[2].w > 0.0;
+        self.refresh_size();
         if lay.rows != self.m.rows {
             self.m.set_rows(lay.rows);
         }
@@ -1159,9 +1215,9 @@ impl App {
             active: self.active,
         });
         {
-            let App { g, m, icons, busy, caret, thumbs, cfg, git, .. } = self;
+            let App { g, m, icons, busy, caret, thumbs, cfg, git, sizes, .. } = self;
             let mut c = Canvas::new(g, &rt);
-            let ui = Ui { busy: *busy, caret: *caret, cap, thumbs, status: &cfg.status, git: git.as_ref().and_then(|g| g.1.as_deref()) };
+            let ui = Ui { busy: *busy, caret: *caret, cap, thumbs, sizes, status: &cfg.status, git: git.as_ref().and_then(|g| g.1.as_deref()) };
             draw(&mut c, &lk, &lay, m, icons, &ui, &mut hits);
         }
         // own icons this frame needed: the newest go first, so the rows on screen come before old requests
@@ -1194,6 +1250,8 @@ struct Ui<'a> {
     /// The own title bar's buttons.
     cap: Option<Caption>,
     thumbs: &'a HashMap<PathBuf, IWICBitmapSource>,
+    /// Sizes of folders with everything inside.
+    sizes: &'a HashMap<PathBuf, Known>,
     /// `[files] status`.
     status: &'a [String],
     /// The git branch of the current folder.
@@ -1264,7 +1322,7 @@ fn draw(c: &mut Canvas, lk: &Look, lay: &Layout, m: &Model, icons: &mut FileIcon
         let p = entry::child(&cwd, &e.name);
         if e.dir || m.is_archive_here(e) {
             let visible = m.visible(&p);
-            let hh = draw_dir_head(c, lk, r, &p, e, visible.as_deref(), icons);
+            let hh = draw_dir_head(c, lk, r, &p, e, visible.as_deref(), ui.sizes.get(&p).map(|k| &k.size), icons);
             let r = RectF::new(r.x, r.y + hh, r.w, (r.h - hh).max(0.0));
             match (m.listing(&p), visible) {
                 (Some(l), _) if l.error.is_some() => draw_note(c, lk, r, l.error.as_deref().unwrap_or(""), lk.error),
@@ -1581,7 +1639,8 @@ fn draw_sidebar(c: &mut Canvas, lk: &Look, r: RectF, m: &Model, icons: &mut File
 
 /// The top of the preview of a folder or drive: its icon, name, and what is inside.
 /// Returns the height it took.
-fn draw_dir_head(c: &mut Canvas, lk: &Look, r: RectF, path: &Path, e: &Entry, list: Option<&[&Entry]>, icons: &mut FileIcons) -> f32 {
+#[allow(clippy::too_many_arguments)]
+fn draw_dir_head(c: &mut Canvas, lk: &Look, r: RectF, path: &Path, e: &Entry, list: Option<&[&Entry]>, size: Option<&DirSize>, icons: &mut FileIcons) -> f32 {
     let s = lk.s;
     let big = (32.0 * s).round();
     let ir = RectF::new(r.x + 8.0 * s, r.y + 6.0 * s, big, big);
@@ -1603,16 +1662,16 @@ fn draw_dir_head(c: &mut Canvas, lk: &Look, r: RectF, path: &Path, e: &Entry, li
     } else if let Some(list) = list {
         let dirs = list.iter().filter(|x| x.dir).count();
         let files = list.len() - dirs;
-        let bytes: u64 = list.iter().filter(|x| !x.dir).map(|x| x.size).sum();
-        let mut parts = vec![];
+        let direct: u64 = list.iter().filter(|x| !x.dir).map(|x| x.size).sum();
+        // first, so that a narrow column cuts the date and not the size
+        let mut parts: Vec<String> = folder_size(size, direct, dirs, files).into_iter().collect();
         if dirs > 0 {
             parts.push(super::model::plural(dirs, "folder", "folders"));
         }
         if files > 0 {
             parts.push(super::model::plural(files, "file", "files"));
-            parts.push(entry::human_size(bytes));
         }
-        if parts.is_empty() {
+        if list.is_empty() {
             parts.push("empty".into());
         }
         let t = entry::format_time(e.modified);
@@ -1633,6 +1692,19 @@ fn draw_dir_head(c: &mut Canvas, lk: &Look, r: RectF, path: &Path, e: &Entry, li
     }
     c.line(r.x, y0, r.right(), y0, 1.0, lk.sep);
     y0 + 6.0 * s - r.y
+}
+
+/// The size of a folder in words. `size` is the count of everything inside, if there is one; `direct` is the sum
+/// of the files right in the folder, which is the whole size only when it has no folders.
+fn folder_size(size: Option<&DirSize>, direct: u64, dirs: usize, files: usize) -> Option<String> {
+    match size {
+        Some(s) if !s.done => Some(format!("counting… {}", entry::human_size(s.bytes))),
+        Some(s) if s.skipped > 0 => Some(format!("over {}", entry::human_size(s.bytes))),
+        Some(s) if s.bytes > 0 || files + dirs > 0 => Some(entry::human_size(s.bytes)),
+        None if files > 0 && dirs == 0 => Some(entry::human_size(direct)),
+        None if files > 0 => Some(format!("{} without folders", entry::human_size(direct))),
+        _ => None,
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1839,13 +1911,20 @@ fn draw_status(c: &mut Canvas, lk: &Look, lay: &Layout, m: &Model, ui: &Ui) {
     if !t.selected.is_empty() {
         let mut text = format!("{} selected", t.selected.len());
         if ui.status.iter().any(|s| s == "selection") {
-            // the size of the selected files listed here (folders are not counted)
-            let here: u64 = m
-                .listing(m.cwd())
-                .map(|l| l.entries.iter().filter(|e| !e.dir && t.selected.contains(&entry::child(m.cwd(), &e.name))).map(|e| e.size).sum())
-                .unwrap_or(0);
+            // the size of what is selected here: files, and the folders that have been counted
+            let (mut here, mut unknown) = (0, false);
+            for e in m.listing(m.cwd()).iter().flat_map(|l| &l.entries) {
+                let p = entry::child(m.cwd(), &e.name);
+                if t.selected.contains(&p) {
+                    match ui.sizes.get(&p).filter(|k| k.size.done) {
+                        _ if !e.dir => here += e.size,
+                        Some(k) => here += k.size.bytes,
+                        None => unknown = true,
+                    }
+                }
+            }
             if here > 0 {
-                text.push_str(&format!(" · {}", entry::human_size(here)));
+                text.push_str(&format!(" · {}{}", entry::human_size(here), if unknown { " + folders" } else { "" }));
             }
         }
         segs.push((text, lk.marked));
@@ -2281,6 +2360,10 @@ pub fn run() -> i32 {
         inner_yank: None,
         bulk_file: None,
         git: None,
+        sizer: Sizer::new(|p, s| post(Done::DirSize(p, s))),
+        sizing: None,
+        sizes: HashMap::new(),
+        preview_shown: false,
         ticks: 0,
     };
     if custom {
@@ -2313,6 +2396,20 @@ pub fn run() -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn folder_sizes_in_words() {
+        let mb = 1 << 20;
+        let s = |bytes, done, skipped| DirSize { bytes, done, skipped, ..Default::default() };
+        let f = |size: Option<DirSize>, direct, dirs, files| folder_size(size.as_ref(), direct, dirs, files).unwrap_or_default();
+        assert_eq!(f(Some(s(122 << 30, true, 0)), 2 * mb, 3, 4), "122 GB", "not the 2 MB of its own files");
+        assert_eq!(f(Some(s(5 << 30, false, 0)), 2 * mb, 3, 4), "counting… 5.0 GB");
+        assert_eq!(f(Some(s(5 << 30, true, 1)), 2 * mb, 3, 4), "over 5.0 GB");
+        assert_eq!(f(None, 2 * mb, 0, 4), "2.0 MB");
+        assert_eq!(f(None, 2 * mb, 3, 4), "2.0 MB without folders");
+        assert_eq!(f(None, 0, 3, 0), "");
+        assert_eq!(f(Some(s(0, true, 0)), 0, 0, 0), "", "it says empty");
+    }
 
     #[test]
     fn keys_from_vk() {

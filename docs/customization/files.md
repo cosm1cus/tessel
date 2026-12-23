@@ -158,6 +158,7 @@ columns = ["type", "modified", "size"]  # after the name, left to right; [] show
 dates = "short"                # "short": 14:32 today, 12 Dec this year, Mar 2024 before; "full": 2026-12-16 14:32
 sidebar = true                 # the places panel on the left
 sidebar_min_window = 900       # it hides in windows narrower than this (logical px)
+dir_sizes = true               # count the hovered folder with everything inside, for the preview header
 status = ["free", "counts", "git", "selection"]  # right side of the status line, most important last
 
 [files.bookmarks]              # 'p jumps to the folder
@@ -177,11 +178,18 @@ at least `sidebar_min_window` wide, and drives are read again every 20 s.
 
 **The status line** shows on the right, besides the position: the free space of the current drive
 (`free`), how many folders and files are here (`counts`), the git branch of the folder (`git`, read from
-`.git/HEAD`, no git needed) and, with a selection, the size of the selected files (`selection`). What
-does not fit is left out, from the first in the list.
+`.git/HEAD`, no git needed) and, with a selection, its size (`selection`; `+ folders` when some of the selected folders have not been
+counted yet). What does not fit is left out, from the first in the list.
 
-**The preview of a folder** starts with a header: its icon, name, how many folders and files it has,
-their size and the date it changed; for a drive, a usage bar and its free space.
+**The preview of a folder** starts with a header: its icon, name, size, how many folders and files it has
+and the date it changed; for a drive, a usage bar and its free space.
+
+The size includes everything inside the folder, at any depth, like Properties in Explorer (links and
+junctions are not followed). It is counted in the background when the cursor rests on the folder:
+`counting…` shows what has been found so far, `over 12 GB` means that some folders inside could not be read.
+A size is counted again after a change, and now and then while the cursor stays there. In archives, on
+servers and on network drives only the files right in the folder are added up: `2.0 MB without folders`.
+`dir_sizes = false` does that everywhere.
 
 Bookmarks set at runtime with `m<letter>` are kept in `%LOCALAPPDATA%\tessel\files-state.toml`.
 Mistakes (an unknown action, a bookmark name longer than one letter) are shown in the status line and
