@@ -4,13 +4,14 @@
 
 use std::collections::HashMap;
 
+use windows::Wdk::System::SystemInformation::{NtQuerySystemInformation, SystemProcessInformation};
 use windows::Win32::Foundation::*;
-use windows::Win32::System::Diagnostics::ToolHelp::*;
+use windows::Win32::System::Performance::*;
 use windows::Win32::System::ProcessStatus::*;
 use windows::Win32::System::Registry::*;
 use windows::Win32::System::SystemInformation::*;
-use windows::Win32::System::Threading::*;
-use windows::core::w;
+use windows::Win32::System::WindowsProgramming::SYSTEM_PROCESS_INFORMATION;
+use windows::core::{PCWSTR, w};
 
 use super::{Content, Ctx, Reply, Ui};
 use crate::shell::sysinfo::HISTORY;
@@ -32,8 +33,82 @@ pub struct AppUse {
     pub count: usize,
     /// Percent of all CPUs.
     pub cpu: f32,
-    /// Bytes (private working set).
+    /// Bytes in RAM: the private memory of every process, and the shared memory of the one that has the most.
     pub mem: u64,
+}
+
+/// One process in a sample.
+#[derive(Clone, Default)]
+pub struct Row {
+    pub name: String,
+    pub cpu: f32,
+    pub private: u64,
+    /// Files mapped into memory, shared sections, libraries.
+    pub shared: u64,
+}
+
+struct Proc {
+    pid: u32,
+    name: String,
+    threads: usize,
+    /// Creation time and CPU time so far, 100 ns units.
+    created: u64,
+    cpu: u64,
+    private: u64,
+    shared: u64,
+}
+
+/// Every process from one system call. Unlike `OpenProcess` it also tells about the ones of the administrator
+/// and of Windows itself.
+fn processes() -> Vec<Proc> {
+    // u64: the records are aligned to 8 bytes
+    let mut buf = vec![0u64; 128 * 1024];
+    for _ in 0..5 {
+        let mut need = 0u32;
+        let r = unsafe { NtQuerySystemInformation(SystemProcessInformation, buf.as_mut_ptr() as _, (buf.len() * 8) as u32, &mut need) };
+        if r.is_ok() {
+            return parse(&buf);
+        }
+        if r != STATUS_INFO_LENGTH_MISMATCH {
+            break;
+        }
+        // some more: processes may start before the next try
+        buf = vec![0; need as usize / 8 + 16 * 1024];
+    }
+    vec![]
+}
+
+fn parse(buf: &[u64]) -> Vec<Proc> {
+    let (base, len) = (buf.as_ptr() as *const u8, buf.len() * 8);
+    let mut out = vec![];
+    let mut at = 0;
+    while at + std::mem::size_of::<SYSTEM_PROCESS_INFORMATION>() <= len {
+        // the kernel filled the buffer: names point into it
+        let p = unsafe { &*(base.add(at) as *const SYSTEM_PROCESS_INFORMATION) };
+        // WorkingSetPrivateSize, two counters, CycleTime, CreateTime, UserTime, KernelTime
+        let field = |i: usize| u64::from_ne_bytes(p.Reserved1[i * 8..i * 8 + 8].try_into().unwrap());
+        let n = &p.ImageName;
+        let file = if n.Buffer.is_null() {
+            "System Idle Process".to_string()
+        } else {
+            String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(n.Buffer.0, n.Length as usize / 2) })
+        };
+        let private = field(0);
+        out.push(Proc {
+            pid: p.UniqueProcessId.0 as usize as u32,
+            name: file.strip_suffix(".exe").unwrap_or(&file).to_string(),
+            threads: p.NumberOfThreads as usize,
+            created: field(3),
+            cpu: field(4) + field(5),
+            private,
+            shared: (p.WorkingSetSize as u64).saturating_sub(private),
+        });
+        if p.NextEntryOffset == 0 {
+            break;
+        }
+        at += p.NextEntryOffset as usize;
+    }
+    out
 }
 
 pub struct System {
@@ -46,11 +121,61 @@ pub struct System {
     prev_at: Option<std::time::Instant>,
     apps: Vec<AppUse>,
     commit: (u64, u64),
-    cache: u64,
+    /// Only for the memory popup.
+    lists: Option<PageLists>,
+    /// None: Windows does not tell.
+    cache: Option<u64>,
 }
 
-fn ft(f: FILETIME) -> u64 {
-    ((f.dwHighDateTime as u64) << 32) | f.dwLowDateTime as u64
+/// The cache as Task Manager counts it: standby and modified pages. `SystemCache` of `GetPerformanceInfo`
+/// is another number, up to a gigabyte or more away.
+struct PageLists {
+    query: PDH_HQUERY,
+    counters: Vec<PDH_HCOUNTER>,
+}
+
+impl PageLists {
+    fn open() -> Option<PageLists> {
+        const PATHS: [PCWSTR; 4] = [
+            w!("\\Memory\\Standby Cache Normal Priority Bytes"),
+            w!("\\Memory\\Standby Cache Reserve Bytes"),
+            w!("\\Memory\\Standby Cache Core Bytes"),
+            w!("\\Memory\\Modified Page List Bytes"),
+        ];
+        let mut query = PDH_HQUERY::default();
+        if unsafe { PdhOpenQueryW(None, 0, &mut query) } != 0 {
+            return None;
+        }
+        // from here on Drop closes the query
+        let mut lists = PageLists { query, counters: vec![] };
+        for path in PATHS {
+            let mut c = PDH_HCOUNTER::default();
+            if unsafe { PdhAddEnglishCounterW(query, path, 0, &mut c) } != 0 {
+                return None;
+            }
+            lists.counters.push(c);
+        }
+        Some(lists)
+    }
+
+    fn read(&self) -> Option<u64> {
+        if unsafe { PdhCollectQueryData(self.query) } != 0 {
+            return None;
+        }
+        self.counters.iter().try_fold(0, |sum, c| {
+            let mut v = PDH_FMT_COUNTERVALUE::default();
+            let r = unsafe { PdhGetFormattedCounterValue(*c, PDH_FMT_LARGE, None, &mut v) };
+            (r == 0).then(|| sum + unsafe { v.Anonymous.largeValue }.max(0) as u64)
+        })
+    }
+}
+
+impl Drop for PageLists {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = PdhCloseQuery(self.query);
+        }
+    }
 }
 
 /// "Intel(R) Core(TM) i7-…" from the registry.
@@ -93,16 +218,20 @@ fn uptime() -> String {
 }
 
 /// Sum per-process samples into apps, sorted by what the popup is about.
-pub fn group(rows: Vec<(String, f32, u64)>, focus: Focus) -> Vec<AppUse> {
-    let mut by: HashMap<String, AppUse> = HashMap::new();
-    for (name, cpu, mem) in rows {
-        let key = name.to_lowercase();
-        let e = by.entry(key).or_insert_with(|| AppUse { name: name.clone(), count: 0, cpu: 0.0, mem: 0 });
+/// Processes of one app mostly share the same memory (its libraries): it is counted once, or 20 browser
+/// processes would look several times larger than they are.
+pub fn group(rows: Vec<Row>, focus: Focus) -> Vec<AppUse> {
+    let mut by: HashMap<String, (AppUse, u64)> = HashMap::new();
+    for r in rows {
+        let key = r.name.to_lowercase();
+        let (e, shared) = by.entry(key).or_insert_with(|| (AppUse { name: r.name, count: 0, cpu: 0.0, mem: 0 }, 0));
         e.count += 1;
-        e.cpu += cpu;
-        e.mem += mem;
+        e.cpu += r.cpu;
+        e.mem += r.private;
+        *shared = r.shared.max(*shared);
     }
-    let mut v: Vec<AppUse> = by.into_values().filter(|a| !a.name.eq_ignore_ascii_case("System Idle Process")).collect();
+    let apps = by.into_values().map(|(a, shared)| AppUse { mem: a.mem + shared, ..a });
+    let mut v: Vec<AppUse> = apps.filter(|a| !a.name.eq_ignore_ascii_case("System Idle Process")).collect();
     match focus {
         Focus::Cpu => v.sort_by(|a, b| b.cpu.total_cmp(&a.cpu).then(b.mem.cmp(&a.mem))),
         Focus::Memory => v.sort_by_key(|a| std::cmp::Reverse(a.mem)),
@@ -122,7 +251,8 @@ impl System {
             prev_at: None,
             apps: vec![],
             commit: (0, 0),
-            cache: 0,
+            lists: if focus == Focus::Memory { PageLists::open() } else { None },
+            cache: None,
         }
     }
 
@@ -132,52 +262,29 @@ impl System {
         let ncpu = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1) as f64;
         let mut rows = vec![];
         let mut next = HashMap::new();
-        let (mut threads, mut procs) = (0usize, 0usize);
-        unsafe {
-            let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return };
-            let mut e = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
-            let mut ok = Process32FirstW(snap, &mut e).is_ok();
-            while ok {
-                procs += 1;
-                threads += e.cntThreads as usize;
-                let n = e.szExeFile.iter().position(|c| *c == 0).unwrap_or(e.szExeFile.len());
-                let file = String::from_utf16_lossy(&e.szExeFile[..n]);
-                let name = file.strip_suffix(".exe").unwrap_or(&file).to_string();
-                let (mut cpu, mut mem) = (0.0f32, 0u64);
-                if let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, e.th32ProcessID) {
-                    let (mut c, mut x, mut k, mut u) = Default::default();
-                    if GetProcessTimes(h, &mut c, &mut x, &mut k, &mut u).is_ok() {
-                        let (created, used) = (ft(c), ft(k) + ft(u));
-                        if let Some((pc, pu)) = self.prev.get(&e.th32ProcessID)
-                            && *pc == created
-                            && wall > 0.0
-                        {
-                            // 100 ns units
-                            cpu = (used.saturating_sub(*pu) as f64 / 1e7 / wall / ncpu * 100.0) as f32;
-                        }
-                        next.insert(e.th32ProcessID, (created, used));
-                    }
-                    let mut m = PROCESS_MEMORY_COUNTERS_EX2::default();
-                    if K32GetProcessMemoryInfo(h, &mut m as *mut _ as *mut _, std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX2>() as u32)
-                        .as_bool()
-                    {
-                        mem = m.PrivateWorkingSetSize as u64;
-                    }
-                    let _ = CloseHandle(h);
-                }
-                rows.push((name, cpu, mem));
-                ok = Process32NextW(snap, &mut e).is_ok();
+        let list = processes();
+        self.procs = list.len();
+        self.threads = list.iter().map(|p| p.threads).sum();
+        for p in list {
+            let mut cpu = 0.0;
+            if let Some((created, used)) = self.prev.get(&p.pid)
+                && *created == p.created
+                && wall > 0.0
+            {
+                // 100 ns units
+                cpu = (p.cpu.saturating_sub(*used) as f64 / 1e7 / wall / ncpu * 100.0) as f32;
             }
-            let _ = CloseHandle(snap);
+            next.insert(p.pid, (p.created, p.cpu));
+            rows.push(Row { name: p.name, cpu, private: p.private, shared: p.shared });
+        }
+        unsafe {
             let mut pi = PERFORMANCE_INFORMATION { cb: std::mem::size_of::<PERFORMANCE_INFORMATION>() as u32, ..Default::default() };
             if K32GetPerformanceInfo(&mut pi, pi.cb).as_bool() {
                 let page = pi.PageSize as u64;
                 self.commit = (pi.CommitTotal as u64 * page, pi.CommitLimit as u64 * page);
-                self.cache = pi.SystemCache as u64 * page;
             }
         }
-        self.threads = threads;
-        self.procs = procs;
+        self.cache = self.lists.as_ref().and_then(|l| l.read());
         self.prev = next;
         self.prev_at = Some(now);
         self.apps = group(rows, self.focus);
@@ -214,7 +321,9 @@ impl Content for System {
                 if self.commit.1 > 0 {
                     ui.row("Committed", &format!("{} of {}", bytes(self.commit.0), bytes(self.commit.1)));
                 }
-                ui.row("Cached", &bytes(self.cache));
+                if let Some(c) = self.cache {
+                    ui.row("Cached", &bytes(c));
+                }
             }
         }
         ui.sep();
@@ -232,6 +341,11 @@ impl Content for System {
                 Focus::Memory => bytes(a.mem),
             };
             ui.row(&name, &value);
+        }
+        if self.focus == Focus::Memory && !self.apps.is_empty() {
+            // so that the list adds up to "In use": smaller apps, Windows and its drivers
+            let listed: u64 = self.apps.iter().map(|a| a.mem).sum();
+            ui.row("Everything else", &bytes(s.mem_total.saturating_sub(s.mem_avail).saturating_sub(listed)));
         }
         ui.gap(6.0);
         ui.buttons(&[(TASK_MANAGER, "Task Manager"), (RESOURCE_MONITOR, "Resource Monitor")]);
@@ -257,18 +371,43 @@ mod tests {
 
     #[test]
     fn groups_processes_of_one_exe() {
+        let row = |name: &str, cpu, private, shared| Row { name: name.into(), cpu, private, shared };
         let rows = vec![
-            ("chrome".to_string(), 3.0, 100),
-            ("Chrome".to_string(), 2.0, 300),
-            ("code".to_string(), 9.0, 50),
-            ("System Idle Process".to_string(), 90.0, 0),
+            row("chrome", 3.0, 100, 70),
+            row("Chrome", 2.0, 300, 80),
+            row("code", 9.0, 50, 5),
+            row("System Idle Process", 90.0, 0, 0),
         ];
         let cpu = group(rows.clone(), Focus::Cpu);
         assert_eq!(cpu.len(), 2, "the idle process is not an app");
         assert_eq!((cpu[0].name.as_str(), cpu[0].count), ("code", 1));
-        assert_eq!((cpu[1].count, cpu[1].mem), (2, 400));
+        assert_eq!((cpu[1].count, cpu[1].mem), (2, 480), "shared memory counts once");
         let mem = group(rows, Focus::Memory);
-        assert_eq!(mem[0].mem, 400, "memory sorts by bytes");
+        assert_eq!(mem[0].mem, 480, "memory sorts by bytes");
+    }
+
+    #[test]
+    fn every_process_is_seen() {
+        let v = processes();
+        let me = v.iter().find(|p| p.pid == std::process::id()).expect("this process");
+        assert!(me.private > 0 && me.shared > 0 && me.threads > 0 && me.created > 0);
+        // the same numbers as Windows gives for a process we may open
+        let mut m = PROCESS_MEMORY_COUNTERS::default();
+        let ok = unsafe { K32GetProcessMemoryInfo(windows::Win32::System::Threading::GetCurrentProcess(), &mut m, std::mem::size_of_val(&m) as u32) };
+        assert!(ok.as_bool());
+        let (ours, theirs) = ((me.private + me.shared) as f64, m.WorkingSetSize as f64);
+        assert!((ours / theirs - 1.0).abs() < 0.5, "{ours} and {theirs}");
+        // one that a normal user cannot open
+        assert!(v.iter().any(|p| p.name == "csrss" && p.private + p.shared > 0));
+    }
+
+    #[test]
+    fn the_cache_is_a_part_of_the_memory() {
+        let cache = PageLists::open().expect("counters").read().expect("values");
+        let mut m = MEMORYSTATUSEX { dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
+        unsafe { GlobalMemoryStatusEx(&mut m) }.unwrap();
+        println!("cache {}", bytes(cache));
+        assert!(cache > 0 && cache < m.ullTotalPhys);
     }
 
     #[test]

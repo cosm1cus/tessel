@@ -5,6 +5,10 @@
 - **tessel-files: the size of a folder is the size of everything in it.** The preview header added up only the
   files right in the folder, so 122 GB could look like 2 MB. It is counted in the background, for the folder
   under the cursor; `[files] dir_sizes = false` turns it off.
+- **The memory popup shows what apps really hold in RAM.** Memory-mapped files and other shared memory were left
+  out, so one app could show 4.6 GB instead of 9.6, and programs run as administrator, WSL and Windows' own
+  processes were missing. They are in the CPU popup now too. "Everything else" makes the list add up to "In use",
+  and "Cached" is the same number as in Task Manager.
 
 ## 0.3.3
 

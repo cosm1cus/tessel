@@ -364,7 +364,7 @@ Esc, a click elsewhere or a second click on the module closes it.
 | Sound | `volume` | The master volume (drag or scroll), mute, the output devices (a click makes one the default), the volume of every app that plays sound. |
 | Network | `net` | Download/upload over 2 min, every connected adapter (IPv4, IPv6, gateway, link speed), Wi-Fi networks: a click on a known one connects, an unknown one opens the Wi-Fi settings. |
 | CPU | `cpu` | Usage over 2 min, the model, processes and threads, uptime, the busiest apps (processes of one exe summed). |
-| Memory | `mem` | Usage over 2 min, in use / available / committed / cached, the largest apps (private working set). |
+| Memory | `mem` | Usage over 2 min, in use / available / committed / cached, the largest apps and everything else (what they hold in RAM; memory shared by the processes of one app counts once). |
 | Notifications | `notifications` | Windows' notifications grouped by app, newest first, with the app's icon and the time; a bar marks the new ones. A click opens the app (its window, or starts it) and dismisses the notification, ✕ dismisses one, the ✕ of an app all of its, "Clear all" every one; the wheel scrolls. Buttons inside a notification ("Reply") are only in Windows' own center (right click on the module): Windows does not let other apps press them. |
 | GPU | `gpu` | Load over 2 min, the model, video memory, memory controller, temperature, power and its limit, clocks, fan, driver (NVIDIA, from the `gpu` module), and the apps that load the GPU most with their video memory (the "GPU Engine" counters Task Manager uses, any vendor). |
 
