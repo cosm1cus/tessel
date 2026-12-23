@@ -1593,7 +1593,8 @@ impl Wm {
                 let p = !hook::PAUSED.load(Ordering::SeqCst);
                 hook::PAUSED.store(p, Ordering::SeqCst);
                 hooks::emit(&self.cfg.hooks, HookEvent::Pause(p));
-                log::info(if p { "paused" } else { "resumed" });
+                log::info(if p { "paused: the shortcuts are off until the next pause command" } else { "resumed" });
+                self.pause_note(p);
                 if !p {
                     self.scan();
                     self.dirty.extend(self.mons.iter().map(|m| m.ws));
@@ -1701,6 +1702,13 @@ impl Wm {
                 ));
                 self.focused_mon = m;
             }
+        }
+    }
+
+    /// Tells about the pause where the user looks: without it, shortcuts just seem broken.
+    fn pause_note(&self, paused: bool) {
+        if let Some(m) = self.mons.get(self.focused_mon).filter(|_| self.cfg.general.pause_note) {
+            crate::notify::show(&crate::config::pause_text(paused, &self.cfg.bindings), m.info.rect, m.info.dpi);
         }
     }
 
@@ -1878,6 +1886,13 @@ impl Wm {
         let paused = hook::PAUSED.load(Ordering::Relaxed);
         match m {
             Msg::Command(c) => self.command(c),
+            Msg::PausedKey => {
+                // it may have been resumed since
+                if paused {
+                    log::info("a shortcut was pressed on pause: it went to the program");
+                    self.pause_note(true);
+                }
+            }
             Msg::Shown(h) if !paused => {
                 if !self.wins.contains_key(&h) {
                     self.manage(h, None, true);

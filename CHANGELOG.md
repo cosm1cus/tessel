@@ -9,6 +9,9 @@
   out, so one app could show 4.6 GB instead of 9.6, and programs run as administrator, WSL and Windows' own
   processes were missing. They are in the CPU popup now too. "Everything else" makes the list add up to "In use",
   and "Cached" is the same number as in Task Manager.
+- **A pause is visible.** Alt+Shift+P pressed by accident turned all shortcuts off without a word. Now a banner
+  says that Tessel is paused and which key resumes it, also when you press a shortcut on pause.
+  `[general] pause_note = false` turns it off.
 
 ## 0.3.3
 

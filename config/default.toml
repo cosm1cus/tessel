@@ -26,6 +26,9 @@ workspace_on_current_monitor = false
 workspace_back_and_forth = false
 # Pass all keys through while a fullscreen game is in the foreground.
 game_mode = true
+# Say on the screen that Tessel is paused ($mod+Shift+P): when you pause or resume it, and when you press
+# one of its shortcuts on pause (at most every 10 s).
+pause_note = true
 # Verbose log (for hunting bugs).
 verbose_log = false
 # Move the cursor to the centre of the window when keyboard focus moves to another monitor.

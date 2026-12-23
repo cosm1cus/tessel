@@ -10,6 +10,8 @@ use crate::config::Command;
 pub enum Msg {
     /// Hotkey.
     Command(Command),
+    /// A hotkey was pressed on pause: it went to the program.
+    PausedKey,
     /// A window appeared (SHOW / UNCLOAKED / timer check).
     Shown(isize),
     Destroyed(isize),
@@ -49,6 +51,7 @@ impl Msg {
                 let end = d.find([' ', '(', '{']).unwrap_or(d.len());
                 return format!("ipc {}", &d[..end]);
             }
+            Msg::PausedKey => "PausedKey",
             Msg::Shown(_) => "Shown",
             Msg::Destroyed(_) => "Destroyed",
             Msg::Hidden(_) => "Hidden",

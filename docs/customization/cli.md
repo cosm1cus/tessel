@@ -142,6 +142,7 @@ They work in `[keys]`, in submaps, in `tessel-msg <command>` and over IPC.
 | `mouse_follows_focus` | `true` | move the cursor to the window when the keyboard focus goes to another monitor |
 | `focus_new_windows` | `"launched"` | which new windows get the focus: `"launched"` (started from Tessel in the last 10 s), `"all"`, `"never"` |
 | `game_mode` | `true` | leave the keys to a fullscreen game |
+| `pause_note` | `true` | a banner when Tessel is paused or resumed, and when you press one of its shortcuts on pause (at most every 10 s) |
 | `verbose_log` | `false` | a detailed log, with window titles |
 | `shell` | `true` | start the bar, dock and launcher together with the core |
 

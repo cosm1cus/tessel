@@ -39,6 +39,9 @@ static SUBMAP: RwLock<Option<(String, Arc<Bindings>)>> = RwLock::new(None);
 static SUBMAP_USED: AtomicU64 = AtomicU64::new(0);
 /// Pause: only the pause and quit commands work.
 pub static PAUSED: AtomicBool = AtomicBool::new(false);
+/// GetTickCount64 of the last `Msg::PausedKey`: one is enough for a while.
+static PAUSED_KEY: AtomicU64 = AtomicU64::new(0);
+const PAUSED_KEY_EVERY_MS: u64 = 10_000;
 /// Fullscreen game in the foreground: let everything through.
 pub static GAME: AtomicBool = AtomicBool::new(false);
 /// GetTickCount64 of the last callback invocation (to check whether the hook is alive).
@@ -202,9 +205,22 @@ fn decide(key: Key, mods: Mods) -> Option<Command> {
     let b = guard.as_ref()?;
     let cmd = b.get(&(mods, key))?.clone();
     if blocked && !matches!(cmd, Command::Pause | Command::Quit) {
+        // the key does nothing here: say why (a pause is easy to turn on by accident)
+        if !GAME.load(Ordering::Relaxed) && paused_key_due(unsafe { GetTickCount64() }) {
+            send(Msg::PausedKey);
+        }
         return None;
     }
     Some(cmd)
+}
+
+fn paused_key_due(now: u64) -> bool {
+    let last = PAUSED_KEY.load(Ordering::Relaxed);
+    let due = last == 0 || now.saturating_sub(last) >= PAUSED_KEY_EVERY_MS;
+    if due {
+        PAUSED_KEY.store(now, Ordering::Relaxed);
+    }
+    due
 }
 
 unsafe extern "system" fn hook_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -400,6 +416,15 @@ mod tests {
         // Esc can be rebound
         let b = sub(&[("esc", "workspace 1")]);
         assert_eq!(decide_submap(&b, esc, none), Some(Command::Workspace(1)));
+    }
+
+    #[test]
+    fn a_hint_on_pause_once_in_a_while() {
+        PAUSED_KEY.store(0, Ordering::Relaxed);
+        assert!(paused_key_due(50_000));
+        assert!(!paused_key_due(50_100), "not for every key");
+        assert!(!paused_key_due(50_000 + PAUSED_KEY_EVERY_MS - 1));
+        assert!(paused_key_due(50_000 + PAUSED_KEY_EVERY_MS));
     }
 
     #[test]

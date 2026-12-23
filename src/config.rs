@@ -26,6 +26,8 @@ pub struct General {
     /// true: Alt+N pulls the workspace to the current monitor (swap); false: as in i3/Hyprland.
     pub workspace_on_current_monitor: bool,
     pub game_mode: bool,
+    /// Say on the screen that Tessel is paused: on pausing, and when a hotkey is pressed on pause.
+    pub pause_note: bool,
     pub verbose_log: bool,
     pub mouse_follows_focus: bool,
     /// Which newly opened windows get the keyboard focus.
@@ -58,6 +60,7 @@ impl Default for General {
             workspace_back_and_forth: false,
             workspace_on_current_monitor: false,
             game_mode: true,
+            pause_note: true,
             verbose_log: false,
             mouse_follows_focus: true,
             focus_new_windows: FocusNew::Launched,
@@ -777,6 +780,18 @@ pub fn combo_label(m: Mods, k: Key) -> String {
     v.join(" + ")
 }
 
+/// What the screen says about the pause, with the key that ends it.
+pub fn pause_text(paused: bool, bindings: &HashMap<(Mods, Key), Command>) -> String {
+    if !paused {
+        return "Tessel is on again".into();
+    }
+    let key = bindings.iter().filter(|(_, c)| **c == Command::Pause).map(|((m, k), _)| combo_label(*m, *k)).min();
+    match key {
+        Some(k) => format!("Tessel is paused, its shortcuts are off  ·  {k} to resume"),
+        None => "Tessel is paused, its shortcuts are off  ·  tessel-msg pause to resume".into(),
+    }
+}
+
 impl Command {
     /// What the command does, in a few words (the cheatsheet).
     pub fn describe(&self) -> String {
@@ -1259,6 +1274,16 @@ mod tests {
         let (c, w) = Config::parse("[general]\nmod = \"h\"\n[keys]\n\"$mod+h\" = \"focus left\"").unwrap();
         assert!(w.iter().any(|x| x.contains("[general] mod")));
         assert!(c.bindings.contains_key(&parse_hotkey("alt+h").unwrap()));
+    }
+
+    #[test]
+    fn the_pause_names_its_key() {
+        let mut b = HashMap::new();
+        b.insert(parse_hotkey("alt+1").unwrap(), Command::Workspace(1));
+        assert!(pause_text(true, &b).contains("tessel-msg pause"));
+        b.insert(parse_hotkey("alt+shift+p").unwrap(), Command::Pause);
+        assert!(pause_text(true, &b).ends_with("Alt + Shift + P to resume"), "{}", pause_text(true, &b));
+        assert!(!pause_text(false, &b).contains("paused"));
     }
 
     #[test]

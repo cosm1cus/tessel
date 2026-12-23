@@ -455,6 +455,8 @@ keep all your rules in one file. The bar, launcher and dock reload when any of t
 
 ## When something goes wrong
 
+- **All shortcuts stopped working.** Tessel may be paused: the diamond on the bar changes its color and a banner
+  says so. Alt+Shift+P resumes.
 - **A key does nothing.** Run `tessel.exe --check`, then look at the end of `tessel.log`. Another
   program might use the same key; Alt+/ shows what Tessel thinks is bound.
 - **All keys should work normally for a while** (a game in a window, a remote desktop): Alt+Shift+P
