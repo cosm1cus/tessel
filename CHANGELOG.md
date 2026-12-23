@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.3.3
+
+Two fixes. Install it over 0.3.2 with the setup or the zip, as before: the config stays.
 
 - **Program icons are smooth and sharp** in the bar, launcher, tabs, dock, notifications and tessel-files. Their
   soft edges were read wrong and looked jagged, and icons drawn between two pixels were blurred.
