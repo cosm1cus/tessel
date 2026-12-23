@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.3.4
+
+Three fixes. Install it over 0.3.3 with the setup or the zip, as before: the config stays.
 
 - **tessel-files: the size of a folder is the size of everything in it.** The preview header added up only the
   files right in the folder, so 122 GB could look like 2 MB. It is counted in the background, for the folder
