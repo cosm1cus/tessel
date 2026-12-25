@@ -5,7 +5,7 @@
 #   .\tools\e2e-all.ps1 -Suites showcase       the README screenshots (docs\images): a made-up demo project,
 #                                              one desktop per theme in -ShowcaseThemes
 #   .\tools\e2e-all.ps1 -Build                cargo build --release once Tessel has stopped
-# A running Tessel is asked to quit first (like Alt+Shift+E) and started again at the end through
+# A running Tessel is asked to quit first (like Alt+Ctrl+Backspace) and started again at the end through
 # its scheduled task. Do not touch the keyboard or mouse while it runs (~6 min for all of them).
 # Every suite keeps its own report (out\e2e, out\shell, out\e2e-custom, out\files, out\clipboard, out\groups); the summary
 # goes to out\e2e-summary.md. The exit code is 1 if anything failed.

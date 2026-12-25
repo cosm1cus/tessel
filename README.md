@@ -123,7 +123,7 @@ cargo build --release
 ```
 
 **First steps:** Alt+H/J/K/L moves the focus, Alt+1…9 switches workspaces, Ctrl+Space opens the launcher,
-Alt+/ shows every key, Alt+Shift+E quits (everything comes back as it was).
+Alt+/ shows every key, Alt+Ctrl+Backspace quits (everything comes back as it was).
 All the keys and features: [Keys and features](docs/USAGE.md).
 
 ## Documentation

@@ -71,7 +71,7 @@ function Stop-Tessel {
     while ((Get-Process $programs -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 300 }
     $left = Get-Process $programs -ErrorAction SilentlyContinue
     if ($left) {
-        throw "still running: $(($left | ForEach-Object Name | Sort-Object -Unique) -join ', '). Stop Tessel with Alt+Shift+E and run this again."
+        throw "still running: $(($left | ForEach-Object Name | Sort-Object -Unique) -join ', '). Quit Tessel (Alt+/ shows its quit key) and run this again."
     }
 }
 

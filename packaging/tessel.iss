@@ -78,7 +78,7 @@ Filename: "powershell.exe"; \
   RunOnceId: "TesselUninstall"; Flags: runhidden waituntilterminated
 
 [Code]
-// Ask a running Tessel to quit (like Alt+Shift+E) before its files are replaced, and close tessel-files
+// Ask a running Tessel to quit (like its quit key) before its files are replaced, and close tessel-files
 // without /f so it saves its tabs. Up to 15 s, then the setup says what is still running.
 function Running(Name: String): Boolean;
 var
@@ -114,5 +114,5 @@ begin
     if not AnyRunning() then Exit;
     Sleep(300);
   end;
-  Result := 'Tessel is still running. Quit it with Alt+Shift+E (and close tessel-files), then run the setup again.';
+  Result := 'Tessel is still running. Quit it (Alt+/ shows its quit key), close tessel-files, then run the setup again.';
 end;

@@ -213,6 +213,7 @@ fn spawn_victim_with(idx: usize, title: &str, manner: Manner) -> isize {
 const LALT: (u16, u16) = (0xA4, 0x38);
 const LSHIFT: (u16, u16) = (0xA0, 0x2A);
 const LCTRL: (u16, u16) = (0xA2, 0x1D);
+const BACKSPACE: (u16, u16) = (0x08, 0x0E);
 
 fn key_input(vk: u16, scan: u16, up: bool) -> INPUT {
     let mut flags = KEYBD_EVENT_FLAGS(0);
@@ -259,10 +260,13 @@ fn k(c: char) -> (u16, u16) {
 }
 
 fn chord(mods: &[(u16, u16)], c: char) {
+    chord_key(mods, k(c));
+}
+
+fn chord_key(mods: &[(u16, u16)], (vk, sc): (u16, u16)) {
     for m in mods {
         send(key_input(m.0, m.1, false));
     }
-    let (vk, sc) = k(c);
     send(key_input(vk, sc, false));
     send(key_input(vk, sc, true));
     for m in mods.iter().rev() {
@@ -1103,7 +1107,7 @@ fn main() {
         return;
     }
     if find_tessel_events().is_some() {
-        println!("Tessel is already running — stop it (Alt+Shift+E) and run the test again.");
+        println!("Tessel is already running — stop it (Alt+Ctrl+Backspace) and run the test again.");
         return;
     }
     if std::env::args().any(|a| a == "--shell") {
@@ -1457,12 +1461,12 @@ fn main() {
     t.check(t.visible(a), "A stayed visible (focus did not jump to another workspace)");
 
     // 15. exit
-    chord(&[LALT, LSHIFT], 'e');
+    chord_key(&[LALT, LCTRL], BACKSPACE);
     let deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < deadline && child.try_wait().ok().flatten().is_none() {
         std::thread::sleep(Duration::from_millis(100));
     }
-    t.snap("Alt+Shift+E: exit");
+    t.snap("Alt+Ctrl+Backspace: exit");
     t.check(child.try_wait().ok().flatten().is_some(), "tessel exited");
     let alive: Vec<isize> = t.names.keys().copied().filter(|h| win::exists(*h)).collect();
     t.check(alive.iter().all(|h| win::cloaked(*h) == 0), "all test windows visible after exit");
@@ -1978,7 +1982,7 @@ fn shell_test(root: &Path, exe: &Path) {
     win::close(b);
     std::thread::sleep(Duration::from_millis(600));
 
-    chord(&[LALT, LSHIFT], 'e');
+    chord_key(&[LALT, LCTRL], BACKSPACE);
     let deadline = Instant::now() + Duration::from_secs(6);
     while Instant::now() < deadline && child.try_wait().ok().flatten().is_none() {
         std::thread::sleep(Duration::from_millis(100));

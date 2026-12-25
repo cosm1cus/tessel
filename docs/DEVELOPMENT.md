@@ -23,7 +23,7 @@ builds the release on GitHub Actions and publishes it.
 | `run.cmd` | Start without admin rights: hotkeys do not work over Task Manager and other elevated windows |
 | `run-admin.cmd` | Start with admin rights (a UAC prompt appears) |
 | `update.cmd` | Build, install into Program Files and restart (cargo can build while the installed copy runs) |
-| `stop.cmd` or **Alt+Shift+E** | Clean shutdown: all windows and the taskbar come back |
+| `stop.cmd` or **Alt+Ctrl+Backspace** | Clean shutdown: all windows and the taskbar come back |
 | `restart.cmd` | After code changes: stop, build (`cargo build --release`) and start with admin rights |
 | `zz-restore.cmd` | **Emergency:** kill Tessel and show everything it has hidden |
 | `logs.cmd` | Open the log and the config |

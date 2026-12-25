@@ -15,7 +15,7 @@ Every shortcut and what each part of Tessel does out of the box. To change any o
 ## First steps
 
 Alt+H/J/K/L moves the focus, Alt+1…9 switches workspaces, Ctrl+Space opens the launcher,
-Alt+/ shows every key, Alt+Shift+E quits (everything comes back as it was).
+Alt+/ shows every key, Alt+Ctrl+Backspace quits (everything comes back as it was).
 
 The keys below use the **left** Alt only, and they work in any keyboard layout. One line of config
 moves them all to Win: see [recipe 1](customization/README.md#1-use-win-instead-of-alt).
@@ -51,7 +51,7 @@ moves them all to Win: see [recipe 1](customization/README.md#1-use-win-instead-
 | Alt + Shift + G | take the window out of its group, into its own tile / put it back, or into the group on this workspace |
 | Alt + Shift + R | reload config |
 | Alt + Shift + P | pause (all keys work normally again) |
-| Alt + Shift + E | quit Tessel |
+| Alt + Ctrl + Backspace | quit Tessel |
 
 ### Window groups
 
@@ -214,7 +214,7 @@ The files appear in `assets\wallpapers\` (2560×1440 and 1080×1920; for other s
 ## When something goes wrong
 
 - **Alt+Shift+P** pauses Tessel: every key works as usual until you press it again.
-- **Alt+Shift+E** quits. The windows, their transparency and the taskbar come back as they were.
+- **Alt+Ctrl+Backspace** quits. The windows, their transparency and the taskbar come back as they were.
 - If Tessel crashes, a separate guard process restores hidden windows and the taskbar by itself.
 
 More, with the logs and starting over: [customization guide](customization/README.md#when-something-goes-wrong).

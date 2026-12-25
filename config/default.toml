@@ -488,7 +488,7 @@ terminal = 'wt.exe ssh -t {host} "cd {path} && exec $SHELL -l"'   # ! and :term 
 
 "$mod+shift+r" = "reload"
 "$mod+shift+p" = "pause"
-"$mod+shift+e" = "quit"
+"$mod+ctrl+backspace" = "quit"
 
 [keys.submap.resize]
 "h" = "resize left"

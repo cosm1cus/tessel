@@ -463,7 +463,7 @@ keep all your rules in one file. The bar, launcher and dock reload when any of t
   pauses Tessel, and pressing it again resumes.
 - **A window misbehaves.** Add a rule for it (`action = "float"` or `"ignore"`), see
   [recipe 5](#5-window-rules).
-- **Quit:** Alt+Shift+E. The windows, their transparency and the taskbar come back as they were.
+- **Quit:** Alt+Ctrl+Backspace. The windows, their transparency and the taskbar come back as they were.
 - **Start over:** rename `%APPDATA%\tessel\config.toml`. Tessel writes a fresh copy of the defaults on
   the next start.
 

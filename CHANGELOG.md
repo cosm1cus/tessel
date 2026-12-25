@@ -7,6 +7,8 @@
   wrong, and with which file.
 - **tessel-files: `g!` opens a terminal as administrator** in the current folder (`:sudo` too). `[files] terminal_admin`
   is its command, the same as for `!` by default.
+- **Alt+Ctrl+Backspace quits Tessel** instead of Alt+Shift+E, which was too easy to hit next to Alt+E. A config you
+  already have keeps its own key: `"alt+shift+e" = "quit"` in `[keys]` is the line to change.
 
 ## 0.3.4
 
