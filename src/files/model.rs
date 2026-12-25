@@ -38,7 +38,7 @@ pub enum Effect {
     Peek(PathBuf),
     Open(PathBuf),
     OpenWith(PathBuf),
-    Terminal(PathBuf),
+    Terminal { dir: PathBuf, admin: bool },
     Properties(PathBuf),
     /// Put files on the system clipboard (Explorer can paste them too).
     Yank { paths: Vec<PathBuf>, cut: bool },
@@ -1043,9 +1043,9 @@ impl Model {
                 }
             }
             Action::Command => self.start_input(InputKind::Command, String::new(), None),
-            Action::Terminal => {
+            Action::Terminal | Action::TerminalAdmin => {
                 let dir = if here { self.cwd().to_path_buf() } else { self.places.get("home").cloned().unwrap_or_default() };
-                self.effects.push(Effect::Terminal(dir));
+                self.effects.push(Effect::Terminal { dir, admin: a == Action::TerminalAdmin });
             }
             Action::Properties => {
                 if let Some(p) = self.hovered_path() {
@@ -1351,6 +1351,7 @@ impl Model {
                 self.set_sort(Sort { by, reverse: rev });
             }
             "term" | "terminal" => self.act(Action::Terminal),
+            "sudo" => self.act(Action::TerminalAdmin),
             "open" => self.act(Action::Open),
             "props" | "properties" => self.act(Action::Properties),
             "exec" | "run" if !arg.is_empty() => {
@@ -1920,6 +1921,15 @@ mod tests {
         m.listed(p("C:\\w"), Err("Access is denied".into()));
         assert!(m.hovered().is_none());
         assert_eq!(m.listing(Path::new("C:\\w")).unwrap().error.as_deref(), Some("Access is denied"));
+    }
+
+    #[test]
+    fn terminals() {
+        let mut m = model();
+        keys(&mut m, "!");
+        assert_eq!(m.take_effects().last(), Some(&Effect::Terminal { dir: p("C:\\w"), admin: false }));
+        keys(&mut m, "g!");
+        assert_eq!(m.take_effects().last(), Some(&Effect::Terminal { dir: p("C:\\w"), admin: true }));
     }
 
     #[test]

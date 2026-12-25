@@ -372,6 +372,7 @@ sort = "name"                  # name / modified / size / ext
 sort_reverse = false
 preview = true                 # the third column
 terminal = 'wt.exe -d "{dir}"' # `!` and :term
+# terminal_admin = 'wt.exe -d "{dir}" pwsh.exe'  # `g!` and :sudo, as administrator; empty: the same as `terminal`
 titlebar = "custom"            # "custom": the header is the title bar (theme-drawn buttons); "system": the standard one
 editor = 'notepad.exe "{file}"' # bulk rename (R): {file} is the list of names
 confirm_trash = true           # ask y / n before the Recycle Bin (dd, Delete); permanent delete (D) always asks

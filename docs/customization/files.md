@@ -98,6 +98,7 @@ so they work the same with the Ukrainian layout switched on.
 | `m<letter>` / `'<letter>` | set a bookmark / go to it |
 | `:` / Ctrl+L | command line |
 | `!` | terminal in the current folder |
+| `g!` | the same as administrator (Windows asks for the rights) |
 | Alt+Enter | Properties |
 | F5 / Ctrl+Shift+R | re-read the folder, the config and the theme |
 
@@ -124,6 +125,7 @@ shows the Windows 11 snap layouts.
 | `sort name\|modified\|size\|ext [rev]` | sorting |
 | `hidden` | show / hide hidden files |
 | `term` | terminal here |
+| `sudo` | terminal here as administrator |
 | `open`, `props` | open, Properties |
 | `exec <command>` / `!<command>` | run a command in the current folder (placeholders below) |
 | `extract` | as `E` |
@@ -151,6 +153,7 @@ sort = "name"                  # name / modified / size / ext
 sort_reverse = false
 preview = true                 # the third column
 terminal = 'wt.exe -d "{dir}"' # for `!` and :term
+terminal_admin = ""            # for `g!` and :sudo, started as administrator; empty: the same as `terminal`
 titlebar = "custom"            # "custom": the header is the title bar; "system": the standard one above it
 editor = 'notepad.exe "{file}"' # bulk rename; {file} is the list of names (e.g. 'code.exe --wait "{file}"')
 confirm_trash = true           # ask y / n before the Recycle Bin (dd, Delete); permanent delete always asks
@@ -217,7 +220,7 @@ Actions: `down`, `up`, `half-down`, `half-up`, `page-down`, `page-up`, `top`, `b
 `sort-name`, `sort-modified`, `sort-size`, `sort-ext` (each also with `-rev`), `copy-path`, `copy-dir`,
 `copy-name`, `copy-stem`, `go-home`, `go-downloads`, `go-desktop`, `go-documents`, `go-pictures`,
 `go-config`, `go-temp`, `go-drives`, `new-tab`, `close-tab`, `quit`, `next-tab`, `prev-tab`, `tab-1` … `tab-9`,
-`command`, `terminal`, `properties`, `help`, `refresh`, `mark`, `jump`, `nothing`,
+`command`, `terminal`, `terminal-admin`, `properties`, `help`, `refresh`, `mark`, `jump`, `nothing`,
 `cd <path>`, `exec <command>`.
 
 ## Appearance: `[style.files]`

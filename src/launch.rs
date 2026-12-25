@@ -80,24 +80,33 @@ fn via_explorer(file: &str, args: &str) -> windows::core::Result<()> {
     }
 }
 
+/// The user said no to the prompt for administrator rights.
+const DECLINED: &str = "cancelled: no administrator rights";
+
 fn direct(file: &str, args: &str) -> Result<(), String> {
-    direct_in(file, args, None)
+    direct_in(file, args, None, None)
 }
 
-fn direct_in(file: &str, args: &str, dir: Option<&std::path::Path>) -> Result<(), String> {
+/// `admin`: with administrator rights, after the prompt of Windows over this window.
+fn direct_in(file: &str, args: &str, dir: Option<&std::path::Path>, admin: Option<isize>) -> Result<(), String> {
+    let verb = wide("runas");
     let f = wide(file);
     let a = wide(args);
     let d = dir.map(|d| wide(&d.display().to_string()));
     let mut info = SHELLEXECUTEINFOW {
         cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
         fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
+        hwnd: crate::win::hwnd(admin.unwrap_or(0)),
+        lpVerb: if admin.is_some() { PCWSTR(verb.as_ptr()) } else { PCWSTR::null() },
         lpFile: PCWSTR(f.as_ptr()),
         lpParameters: if args.is_empty() { PCWSTR::null() } else { PCWSTR(a.as_ptr()) },
         lpDirectory: d.as_ref().map(|d| PCWSTR(d.as_ptr())).unwrap_or(PCWSTR::null()),
         nShow: SW_SHOWNORMAL.0,
         ..Default::default()
     };
-    unsafe { ShellExecuteExW(&mut info) }.map_err(|e| e.to_string())
+    unsafe { ShellExecuteExW(&mut info) }.map_err(|e| {
+        if e.code() == windows::Win32::Foundation::ERROR_CANCELLED.to_hresult() { DECLINED.to_string() } else { e.to_string() }
+    })
 }
 
 /// Tessel's own programs ("tessel-files", "tessel-dmenu.exe") by their bare name: the folder of the
@@ -193,17 +202,27 @@ pub fn resolve_program(file: &str, dir: Option<&std::path::Path>) -> Result<Stri
 /// Runs a command as the current (non-elevated) user with `dir` as its working folder, without
 /// changing this process's current folder. Bare program names are found through PATH only.
 pub fn spawn_in(cmd: String, dir: Option<std::path::PathBuf>) -> std::thread::JoinHandle<Result<(), String>> {
+    start_in(cmd, dir, None)
+}
+
+/// As `spawn_in`, but with administrator rights: Windows asks for them over the window `owner`.
+pub fn spawn_admin(cmd: String, dir: Option<std::path::PathBuf>, owner: isize) -> std::thread::JoinHandle<Result<(), String>> {
+    start_in(cmd, dir, Some(owner))
+}
+
+fn start_in(cmd: String, dir: Option<std::path::PathBuf>, admin: Option<isize>) -> std::thread::JoinHandle<Result<(), String>> {
     std::thread::spawn(move || {
         unsafe {
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         }
         let (file, args) = split_command(&cmd);
         let file = resolve_program(&resolve_own(&file), dir.as_deref())?;
-        match direct_in(&file, &args, dir.as_deref()) {
+        match direct_in(&file, &args, dir.as_deref(), admin) {
             Ok(()) => {
-                crate::log::info(format!("launched: {cmd}"));
+                crate::log::info(format!("launched{}: {cmd}", if admin.is_some() { " as administrator" } else { "" }));
                 Ok(())
             }
+            Err(e) if e == DECLINED => Err(e),
             Err(e) => {
                 crate::log::error(format!("failed to launch \"{cmd}\": {e}"));
                 Err(e)

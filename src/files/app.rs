@@ -860,10 +860,14 @@ impl App {
     }
 
     fn exec(&self, cmd: String, dir: &Path) {
+        self.exec_as(cmd, dir, false);
+    }
+
+    fn exec_as(&self, cmd: String, dir: &Path, admin: bool) {
         // the folder is the program's working folder only: this process's current folder never
         // changes (Windows would look for programs and DLLs there)
         let dir = (!dir.as_os_str().is_empty()).then(|| real_dir(dir));
-        let job = crate::launch::spawn_in(cmd, dir);
+        let job = if admin { crate::launch::spawn_admin(cmd, dir, crate::win::val(self.hwnd)) } else { crate::launch::spawn_in(cmd, dir) };
         std::thread::spawn(move || {
             if let Ok(Err(e)) = job.join() {
                 post(Done::Status(e, true));
@@ -936,21 +940,18 @@ impl App {
                         }
                     });
                 }
-                Effect::Terminal(dir) if sftp::is_remote(&dir) => match sftp::terminal_cmd(&dir) {
+                Effect::Terminal { dir, admin: true } if sftp::is_remote(&dir) => {
+                    self.m.set_status("on a server: ! opens a terminal, use sudo in it", true);
+                }
+                Effect::Terminal { dir, .. } if sftp::is_remote(&dir) => match sftp::terminal_cmd(&dir) {
                     Some(cmd) => self.exec(cmd, &dir),
                     None => self.m.set_status("no terminal here: the path has characters a command line cannot carry safely", true),
                 },
-                Effect::Terminal(dir) => {
+                Effect::Terminal { dir, admin } => {
                     let dir = real_dir(&dir);
-                    let d = dir.display().to_string();
-                    // a quoted root `D:\` would escape the closing quote
-                    let d = if d.ends_with('\\') { format!("{d}.") } else { d };
-                    // Windows Terminal splits its command line at `;` even inside quotes: a folder
-                    // named "x; cmd /c calc" would start a second command. `\;` is a plain `;` to it.
-                    let wt = self.cfg.terminal.trim_start_matches('"').to_ascii_lowercase().starts_with("wt");
-                    let d = if wt { d.replace(';', "\\;") } else { d };
-                    let cmd = self.cfg.terminal.replace("{dir}", &d);
-                    self.exec(cmd, &dir);
+                    let own = admin && !self.cfg.terminal_admin.trim().is_empty();
+                    let cmd = terminal_cmd(if own { &self.cfg.terminal_admin } else { &self.cfg.terminal }, &dir);
+                    self.exec_as(cmd, &dir, admin);
                 }
                 Effect::Properties(p) if archive::is_virtual(&p) => self.m.set_status("no properties for files inside an archive", true),
                 Effect::Properties(p) if sftp::is_remote(&p) => self.m.set_status("no properties for files on a server", true),
@@ -2393,6 +2394,18 @@ pub fn run() -> i32 {
     0
 }
 
+/// The command that opens a terminal in `dir`.
+fn terminal_cmd(template: &str, dir: &Path) -> String {
+    let d = dir.display().to_string();
+    // a quoted root `D:\` would escape the closing quote
+    let d = if d.ends_with('\\') { format!("{d}.") } else { d };
+    // Windows Terminal splits its command line at `;` even inside quotes: a folder
+    // named "x; cmd /c calc" would start a second command. `\;` is a plain `;` to it.
+    let (program, _) = crate::launch::split_command(template);
+    let wt = Path::new(&program).file_stem().is_some_and(|s| s.eq_ignore_ascii_case("wt"));
+    template.replace("{dir}", &if wt { d.replace(';', "\\;") } else { d })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2424,6 +2437,17 @@ mod tests {
         assert_eq!(k(VK_F5, false).as_deref(), Some("<F5>"));
         assert_eq!(k(VK_SHIFT, true), None);
         assert_eq!(press_from_vk(VK_D.0, true, false, false).map(|p| super::super::keys::token(&p)).as_deref(), Some("<C-d>"));
+    }
+
+    #[test]
+    fn terminal_commands() {
+        let wt = r#"wt.exe -d "{dir}""#;
+        assert_eq!(terminal_cmd(wt, Path::new(r"C:\a b")), r#"wt.exe -d "C:\a b""#);
+        assert_eq!(terminal_cmd(wt, Path::new(r"D:\")), r#"wt.exe -d "D:\.""#);
+        // a folder name must not start a second command, least of all as administrator
+        assert_eq!(terminal_cmd(wt, Path::new(r"C:\x; calc")), r#"wt.exe -d "C:\x\; calc""#);
+        assert_eq!(terminal_cmd(r#""C:\y z\WT.exe" -d "{dir}""#, Path::new(r"C:\x; calc")), r#""C:\y z\WT.exe" -d "C:\x\; calc""#);
+        assert_eq!(terminal_cmd("alacritty --working-directory \"{dir}\"", Path::new(r"C:\x; y")), "alacritty --working-directory \"C:\\x; y\"");
     }
 
     #[test]

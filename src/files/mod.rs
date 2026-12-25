@@ -46,6 +46,8 @@ pub struct FilesCfg {
     pub preview: bool,
     /// Terminal for `!` and `:term`; {dir} is the current folder.
     pub terminal: String,
+    /// The same for `g!` and `:sudo`, started as administrator. Empty: `terminal`.
+    pub terminal_admin: String,
     /// Extra or changed keys: "sequence" = "action" ("gw" = "cd D:\\work", "<C-e>" = "down", "d" = "nothing").
     pub keys: HashMap<String, String>,
     /// Bookmarks: letter = folder ('<letter> goes there; m<letter> sets one at runtime).
@@ -87,6 +89,7 @@ impl Default for FilesCfg {
             sort_reverse: false,
             preview: true,
             terminal: "wt.exe -d \"{dir}\"".into(),
+            terminal_admin: String::new(),
             keys: HashMap::new(),
             bookmarks: BTreeMap::new(),
             titlebar: "custom".into(),
