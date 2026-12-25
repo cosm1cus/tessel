@@ -312,6 +312,8 @@ moving, search, filter, sorting, previews of text files, copying names and paths
 - `E` on archives unpacks each into a new folder named after it; `E` inside an archive extracts the
   selection next to the archive.
 - `Z` packs the selection into a new archive; the format follows the name you give it.
+- In a folder that needs administrator rights (Program Files), `Z` and `E` work in `%TEMP%` first, then Windows
+  asks for the rights to copy the result there.
 - Opening a file inside an archive extracts it to `%TEMP%\tessel-files` first.
 - Changing an archive (deleting, renaming, pasting into it) is not supported: the status line says so.
 

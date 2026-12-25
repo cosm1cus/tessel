@@ -114,26 +114,42 @@ fn run(mut c: Command) -> Result<Vec<u8>, String> {
     if out.status.success() {
         return Ok(out.stdout);
     }
-    let err = String::from_utf8_lossy(&out.stderr);
-    let line = err
-        .lines()
-        .map(str::trim)
-        .find(|l| !l.is_empty() && !l.starts_with("ERRORS:") && !l.starts_with("7-Zip"))
-        .unwrap_or("the archiver failed")
-        .trim_start_matches("ERROR: ")
-        .to_string();
-    Err(friendly(&line))
+    Err(error_text(&String::from_utf8_lossy(&out.stderr)))
 }
 
-fn friendly(e: &str) -> String {
-    let l = e.to_lowercase();
-    if l.contains("wrong password") || l.contains("encrypted") {
-        "the archive is encrypted (passwords are not supported yet)".into()
-    } else if l.contains("can not open the file as") || l.contains("unrecognized archive") || l.contains("is not archive") {
-        "not an archive, or a format the archiver does not know".into()
-    } else {
-        e.to_string()
+/// One line for the status out of what the archiver printed. 7-Zip spreads it over several lines:
+/// "Error:", "cannot open file", the path, "Access is denied."
+fn error_text(err: &str) -> String {
+    let all = err.to_lowercase();
+    let has = |s: &str| all.contains(s);
+    if has("wrong password") {
+        return "the archive is encrypted (passwords are not supported yet)".into();
     }
+    if has("can not open the file as") || has("cannot open the file as") || has("unrecognized archive") || has("is not archive") {
+        return "not an archive, or a format the archiver does not know".into();
+    }
+    let lines: Vec<&str> = err.lines().map(str::trim).collect();
+    // the files that could not be read, with the reason
+    if let Some(i) = lines.iter().position(|l| *l == "WARNINGS for files:")
+        && let Some(l) = lines[i + 1..].iter().find(|l| !l.is_empty())
+    {
+        return l.to_string();
+    }
+    let heading = |l: &str| ["error:", "errors:", "system error:"].contains(&l.to_lowercase().as_str());
+    let Some(first) = lines.iter().position(|l| !l.is_empty() && !heading(l) && !l.starts_with("7-Zip")) else {
+        return "the archiver failed".into();
+    };
+    let is_path = |l: &str| l.starts_with(r"\\") || l.get(1..3) == Some(r":\");
+    let line = if first > 0 && heading(lines[first - 1]) {
+        let block = lines[first..].iter().take_while(|l| !l.is_empty()).filter(|l| !is_path(l));
+        block.copied().collect::<Vec<_>>().join(": ")
+    } else {
+        lines[first].trim_start_matches("ERROR: ").to_string()
+    };
+    if line.to_lowercase().contains("encrypted") {
+        return "the archive is encrypted (passwords are not supported yet)".into();
+    }
+    if line.is_empty() { "the archiver failed".into() } else { line }
 }
 
 // ---------- listing ----------
@@ -539,6 +555,20 @@ mod tests {
         for bad in ["-spf", "-P", "../x", r"a\..\..\x", "/etc/passwd", r"\x", "C:/x", "file:stream"] {
             assert!(check_members(&[bad.into()]).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn errors_in_one_line() {
+        let denied = "\r\nError:\r\ncannot open file\r\nC:\\Program Files\\x\\lib.zip\r\nAccess is denied.\r\n\r\n\r\nSystem ERROR:\r\nAccess is denied.\r\n";
+        assert_eq!(error_text(denied), "cannot open file: Access is denied.");
+        let bad = "\nERROR: bad.zip : bad.zip\nOpen ERROR: Cannot open the file as [zip] archive\n\n\nERRORS:\nIs not archive\n";
+        assert!(error_text(bad).starts_with("not an archive"));
+        let locked = "\nWARNING: The file is in use.\na.txt\n\nWARNINGS for files:\n\na.txt : The file is in use.\n----------------\n";
+        assert_eq!(error_text(locked), "a.txt : The file is in use.");
+        assert_eq!(error_text("ERROR: Wrong password : a.txt"), "the archive is encrypted (passwords are not supported yet)");
+        assert_eq!(error_text("tar.exe: could not open x"), "tar.exe: could not open x");
+        assert_eq!(error_text("\nError:\n"), "the archiver failed");
+        assert_eq!(error_text(""), "the archiver failed");
     }
 
     #[test]

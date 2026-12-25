@@ -331,8 +331,8 @@ pub fn run(op: Op, owner: isize) -> OpResult {
         Op::Rename { from, to } => rename(&from, &to),
         Op::Create { path, dir } => create(&path, dir),
         Op::Undo(u) => undo(u, owner),
-        Op::Extract { paths, dst } => extract(&paths, &dst),
-        Op::Compress { paths, dst } => compress(&paths, &dst),
+        Op::Extract { paths, dst } => extract(&paths, &dst, owner),
+        Op::Compress { paths, dst } => compress(&paths, &dst, owner),
         Op::BulkRename(pairs) => match bulk_rename(&pairs) {
             Ok(()) => OpResult {
                 message: format!("renamed {}", count(pairs.len())),
@@ -345,7 +345,49 @@ pub fn run(op: Op, owner: isize) -> OpResult {
     }
 }
 
-fn extract(paths: &[PathBuf], dst: &Path) -> OpResult {
+/// Whether this program may create files in `dir` (without administrator rights: not in Program Files).
+fn writable(dir: &Path) -> bool {
+    use std::os::windows::fs::OpenOptionsExt;
+    const GENERIC_WRITE_AND_DELETE: u32 = 0x4000_0000 | 0x0001_0000;
+    const DELETE_ON_CLOSE: u32 = 0x0400_0000;
+    let probe = dir.join(format!(".tessel-write-{}", std::process::id()));
+    let r = std::fs::OpenOptions::new().write(true).create_new(true).access_mode(GENERIC_WRITE_AND_DELETE).custom_flags(DELETE_ON_CLOSE).open(probe);
+    !r.is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied)
+}
+
+/// Archivers cannot ask for administrator rights, Windows' own file copy can. For a protected folder the work is
+/// done in a temporary one, and what it `made` is copied to `dst`, with the usual prompt of Windows.
+fn through_temp(dst: &Path, owner: HWND, work: impl FnOnce(&Path) -> Result<Vec<PathBuf>, String>) -> Result<OpResult, String> {
+    static SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = std::env::temp_dir().join("tessel-files").join(format!("work-{}-{n}", std::process::id()));
+    std::fs::create_dir_all(&tmp).map_err(|e| entry::short_error(&e))?;
+    let r = work(&tmp).map(|made| paste(&made, dst, false, false, owner));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let r = r?;
+    // nothing arrived: the prompt was declined
+    if !r.error && r.undo.is_none() { Err("cancelled: this folder needs administrator rights".into()) } else { Ok(r) }
+}
+
+fn extract(paths: &[PathBuf], dst: &Path, owner: HWND) -> OpResult {
+    if writable(dst) {
+        return extract_to(paths, dst);
+    }
+    let made = through_temp(dst, owner, |tmp| {
+        let r = extract_to(paths, tmp);
+        match r.undo {
+            Some(Undo::Copied(made)) if !r.error => Ok(made),
+            _ => Err(r.message),
+        }
+    });
+    match made {
+        Ok(r) if r.error => r,
+        Ok(r) => OpResult { message: r.message.replace("copied", "extracted"), ..r },
+        Err(e) => res(e, true),
+    }
+}
+
+fn extract_to(paths: &[PathBuf], dst: &Path) -> OpResult {
     let (inside, whole): (Vec<PathBuf>, Vec<PathBuf>) = paths.iter().cloned().partition(|p| super::archive::is_virtual(p));
     let mut made = vec![];
     let mut errors = vec![];
@@ -379,7 +421,7 @@ fn extract(paths: &[PathBuf], dst: &Path) -> OpResult {
     }
 }
 
-fn compress(paths: &[PathBuf], dst: &Path) -> OpResult {
+fn compress(paths: &[PathBuf], dst: &Path, owner: HWND) -> OpResult {
     let touched = parents(&[dst.to_path_buf()]);
     if dst.exists() {
         return OpResult { message: format!("\"{}\" already exists", name_of(dst)), error: true, touched, ..Default::default() };
@@ -389,7 +431,17 @@ fn compress(paths: &[PathBuf], dst: &Path) -> OpResult {
         return res("pack entries of one folder at a time", true);
     }
     let names: Vec<String> = paths.iter().map(|p| name_of(p)).collect();
-    match super::archive::create(dst, dir, &names) {
+    let folder = dst.parent().unwrap_or(dir);
+    let done = if writable(folder) {
+        super::archive::create(dst, dir, &names)
+    } else {
+        through_temp(folder, owner, |tmp| {
+            let file = tmp.join(name_of(dst));
+            super::archive::create(&file, dir, &names).map(|()| vec![file])
+        })
+        .and_then(|r| if r.error { Err(r.message) } else { Ok(()) })
+    };
+    match done {
         Ok(()) => OpResult {
             message: format!("packed {} into {}", count(names.len()), name_of(dst)),
             undo: Some(Undo::Created(dst.to_path_buf())),
@@ -1046,6 +1098,39 @@ mod tests {
         assert!(plan_paste(&[PathBuf::from("C:\\d")], Path::new("C:\\d"), false, false, ex).is_err());
         // a sibling with a common prefix is fine
         assert!(plan_paste(&[PathBuf::from("C:\\d")], Path::new("C:\\dd"), true, false, ex).is_ok());
+    }
+
+    #[test]
+    fn archives_for_protected_folders() {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        }
+        let dir = std::env::temp_dir().join(format!("tessel-files-protected-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (locked, open) = (dir.join("locked"), dir.join("open"));
+        std::fs::create_dir_all(&locked).unwrap();
+        std::fs::create_dir_all(&open).unwrap();
+        std::fs::write(dir.join("a.txt"), "text").unwrap();
+        // a folder where nobody may create files
+        let icacls = |args: &[&str]| std::process::Command::new("icacls.exe").arg(&locked).args(args).output().unwrap().status.success();
+        assert!(icacls(&["/deny", "*S-1-1-0:(WD)"]));
+        let denied = !writable(&locked);
+        assert!(icacls(&["/remove:d", "*S-1-1-0"]));
+        assert!(denied);
+        assert!(writable(&open) && std::fs::read_dir(&open).unwrap().next().is_none(), "the probe leaves nothing");
+        // the way around, into a folder that needs no prompt
+        let mut seen = PathBuf::new();
+        let r = through_temp(&open, HWND::default(), |tmp| {
+            seen = tmp.to_path_buf();
+            let file = tmp.join("pack.zip");
+            super::super::archive::create(&file, &dir, &["a.txt".into()]).map(|()| vec![file])
+        })
+        .unwrap();
+        assert!(!r.error && r.undo == Some(Undo::Copied(vec![open.join("pack.zip")])), "{}", r.message);
+        assert!(super::super::archive::read_dir(&open.join("pack.zip"), "").is_ok_and(|v| v.len() == 1));
+        assert!(!seen.exists(), "the temporary folder is gone");
+        assert!(through_temp(&open, HWND::default(), |_| Err("no".into())).is_err_and(|e| e == "no"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
