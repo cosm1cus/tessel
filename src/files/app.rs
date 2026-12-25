@@ -1561,7 +1561,7 @@ fn draw_sidebar(c: &mut Canvas, lk: &Look, r: RectF, m: &Model, icons: &mut File
                 path: PathBuf::from(&e.name),
                 icon: Some(e.name.clone()),
                 note: if e.size > 0 { entry::human_size(e.free) } else { String::new() },
-                used: (e.size > 0).then(|| 1.0 - e.free as f32 / e.size as f32),
+                used: (e.size > 0).then_some(1.0 - e.free as f32 / e.size as f32),
             }
         })
         .collect();
