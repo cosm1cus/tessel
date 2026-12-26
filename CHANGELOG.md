@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.3.5
+
+Tessel no longer wears out the SSD: worth installing soon if you run 0.3.4 or older. Install it over the old version
+with the setup or the zip, as before: the config stays.
 
 - **Far less writing to the SSD: update if the bar has the `notifications` module.** Every time a program reads the list
   of notifications, Windows writes 8-9 MB to its database for each one of them, and Tessel read it every 30 seconds:
