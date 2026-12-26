@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Far less writing to the SSD: update if the bar has the `notifications` module.** Every time a program reads the list
+  of notifications, Windows writes 8-9 MB to its database for each one of them, and Tessel read it every 30 seconds:
+  about 280 GB a day with 11 notifications in the center. Now nothing is read in the background. The bar shows the
+  count that Windows announces, and the list is read when you open the popup.
+- **The file index is saved rarely**, not every 10 minutes: that was up to 13 GB a day with files indexed on a big
+  drive. The next start catches up from the drive's own journal.
 - **tessel-files: packing and unpacking in Program Files** and other protected folders. It failed with an empty
   "Error:"; now Windows asks for administrator rights, as for a copy. Other errors of the archiver say what went
   wrong, and with which file.

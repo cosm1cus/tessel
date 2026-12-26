@@ -377,9 +377,10 @@ monitor's bar.
 Processes (and the GPU counters) are only looked at while the CPU, memory or GPU popup is open (once a
 second); the graphs use the bar's own 2 s polling, so they cost nothing when no popup is open.
 
-Notifications are read with Windows' `UserNotificationListener` while the `notifications` module is in the
-bar. Windows asks nothing for a desktop app, but *Settings → Privacy & security → Notifications* must
-allow apps to access notifications; dismissing one here removes it from Windows' center too.
+Notifications are read with Windows' `UserNotificationListener`, only while the popup is open: each read
+makes Windows write megabytes to the disk. The count in the bar comes without reading them. Windows asks
+nothing for a desktop app, but *Settings → Privacy & security → Notifications* must allow apps to access
+notifications; dismissing one here removes it from Windows' center too.
 
 Wi-Fi names: since Windows 11 24H2 desktop apps see them only when *Settings → Privacy & security →
 Location → Let desktop apps access your location* is on. Without it the popup says so and still shows

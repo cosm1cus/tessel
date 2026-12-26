@@ -1,6 +1,7 @@
 //! Folder and file index of all NTFS drives (like Everything): the MFT is read once via
 //! FSCTL_ENUM_USN_DATA, then changes arrive from the USN journal. The index is saved to disk
-//! (`folders-X.bin`), so the next start only reads the journal from the saved position.
+//! (`folders-X.bin`), so the next start only reads the journal from the saved position. The file is
+//! large (about 90 MB with files on a big drive), so it is written rarely: see `save_due`.
 //! Requires admin rights, which is why the index lives in the core and the launcher queries it over IPC.
 //!
 //! Memory: a 24-byte entry per folder (and file, with `[launcher.folders] files = true`) + its name
@@ -49,6 +50,11 @@ struct Vol {
     /// Created / renamed after the snapshot.
     extra: HashMap<u64, Ent>,
     names: String,
+    /// What the cache on the disk holds: the journal position, and when it was written.
+    saved_usn: Option<i64>,
+    saved_at: Instant,
+    /// How many bytes of changes the journal keeps.
+    journal_size: u64,
 }
 
 unsafe impl Send for Vol {}
@@ -243,6 +249,18 @@ fn volume_serial(drive: char) -> u32 {
     serial
 }
 
+/// Between two writes of a volume's cache, however busy the drive is.
+const SAVE_GAP: Duration = Duration::from_secs(3 * 3600);
+
+/// The cache has to be written only before the journal forgets the position saved in it: until then
+/// the next start catches up from the journal. `saved` is that position, `next` the current one.
+fn save_due(saved: Option<i64>, next: i64, journal_size: u64, since: Duration) -> bool {
+    match saved {
+        None => true,
+        Some(s) => since >= SAVE_GAP && next.saturating_sub(s) as u64 > journal_size / 2,
+    }
+}
+
 /// Write the volume cache (temp file + rename, so a broken one is never left behind).
 fn save(v: &mut Vol) {
     if v.journal.is_none() {
@@ -255,6 +273,9 @@ fn save(v: &mut Vol) {
     if std::fs::write(&tmp, &bytes).and_then(|_| std::fs::rename(&tmp, &path)).is_err() {
         log::warn(format!("folders: {}: failed to write the cache", v.drive));
     }
+    // after a failure too: not again every few minutes
+    v.saved_usn = Some(v.next_usn);
+    v.saved_at = Instant::now();
 }
 
 struct Index {
@@ -405,7 +426,11 @@ fn index_loop() {
                     v.names.len() / 1024,
                     if v.journal.is_some() { "yes" } else { "no" }
                 ));
-                save(&mut v);
+                v.compact();
+                // opened from the cache: it is good for the next start too
+                if v.saved_usn.is_none_or(|s| v.next_usn.saturating_sub(s) as u64 > v.journal_size / 2) {
+                    save(&mut v);
+                }
                 INDEX.lock().unwrap().vols.push(v);
             }
             Err(e) => log::warn(format!("folders: {drive}: {e}")),
@@ -420,8 +445,8 @@ fn index_loop() {
         };
     }
     log::info(format!("folders: indexed {total} in {:.1} s", t.elapsed().as_secs_f32()));
-    // from here on only journal changes; the cache is rewritten every 10 min if anything changed
-    let mut last_save = Instant::now();
+    // from here on only journal changes; every 10 min they are merged into the snapshot (in memory)
+    let mut last_merge = Instant::now();
     loop {
         std::thread::sleep(Duration::from_secs(2));
         let stamp = config_stamp();
@@ -434,10 +459,13 @@ fn index_loop() {
         for v in idx.vols.iter_mut() {
             read_journal(v);
         }
-        if last_save.elapsed() > Duration::from_secs(600) {
-            last_save = Instant::now();
+        if last_merge.elapsed() > Duration::from_secs(600) {
+            last_merge = Instant::now();
             for v in idx.vols.iter_mut().filter(|v| !v.extra.is_empty()) {
-                save(v);
+                v.compact();
+                if save_due(v.saved_usn, v.next_usn, v.journal_size, v.saved_at.elapsed()) {
+                    save(v);
+                }
             }
         }
     }
@@ -453,7 +481,19 @@ fn open(drive: char, files: bool) -> Result<(Vol, &'static str), String> {
         && c.next_usn >= j.LowestValidUsn
         && c.next_usn <= j.NextUsn
     {
-        let mut v = Vol { drive, files, h, journal: Some(c.journal), next_usn: c.next_usn, ents: c.ents, extra: HashMap::new(), names: c.names };
+        let mut v = Vol {
+            drive,
+            files,
+            h,
+            journal: Some(c.journal),
+            next_usn: c.next_usn,
+            ents: c.ents,
+            extra: HashMap::new(),
+            names: c.names,
+            saved_usn: Some(c.next_usn),
+            saved_at: Instant::now(),
+            journal_size: j.MaximumSize,
+        };
         // catch up on everything that changed while Tessel was not running
         let mut prev = i64::MIN;
         while v.journal.is_some() && v.next_usn != prev {
@@ -566,6 +606,9 @@ fn scan(drive: char, h: HANDLE, journal: Option<USN_JOURNAL_DATA_V0>, files: boo
         ents: Vec::with_capacity(if files { 2_000_000 } else { 200_000 }),
         extra: HashMap::new(),
         names: String::with_capacity(if files { 32 << 20 } else { 4 << 20 }),
+        saved_usn: None,
+        saved_at: Instant::now(),
+        journal_size: journal.map(|j| j.MaximumSize).unwrap_or(0),
     };
     let mut med = MFT_ENUM_DATA_V0 { StartFileReferenceNumber: 0, LowUsn: 0, HighUsn: journal.map(|j| j.NextUsn).unwrap_or(i64::MAX) };
     let mut buf = vec![0u8; 1 << 20];
@@ -781,6 +824,16 @@ fn search_one(idx: &Index, q: &str, f: &Find, root: Option<(usize, u64)>, limit:
 mod tests {
     use super::*;
 
+    /// The cache is ~100 MB: writing it every 10 minutes was 13 GB a day.
+    #[test]
+    fn the_cache_is_written_rarely() {
+        let (size, h) = (32 << 20, |n: u64| Duration::from_secs(n * 3600));
+        assert!(save_due(None, 5, size, h(0)), "a fresh scan is worth keeping");
+        assert!(!save_due(Some(0), 1000, size, h(100)), "the journal still has all of it");
+        assert!(save_due(Some(0), 17 << 20, size, h(3)), "the journal is about to forget it");
+        assert!(!save_due(Some(0), 1 << 40, size, h(2)), "a busy drive: not too often either");
+    }
+
     fn dirs(q: &str) -> Find<'_> {
         Find { q, kind: Kind::Dirs, scope: None }
     }
@@ -789,6 +842,9 @@ mod tests {
         let mut v = Vol {
             drive: 'D',
             files: true,
+            saved_usn: None,
+            saved_at: Instant::now(),
+            journal_size: 32 << 20,
             h: HANDLE::default(),
             journal: None,
             next_usn: 0,
@@ -898,7 +954,7 @@ mod tests {
         assert!(decode(&v.encode(42), false).is_none(), "a cache with files is not a folders-only one");
         let c = decode(&v.encode(42), true).expect("decode");
         assert_eq!((c.serial, c.journal, c.next_usn, c.ents.len()), (42, 77, 123_456, 7));
-        let w = Vol { drive: 'D', files: true, h: HANDLE::default(), journal: Some(c.journal), next_usn: c.next_usn, ents: c.ents, extra: HashMap::new(), names: c.names };
+        let w = Vol { drive: 'D', files: true, h: HANDLE::default(), journal: Some(c.journal), next_usn: c.next_usn, ents: c.ents, extra: HashMap::new(), names: c.names, saved_usn: Some(c.next_usn), saved_at: Instant::now(), journal_size: 32 << 20 };
         let idx = idx(w);
         assert_eq!(search(&idx, &dirs("джерело"), 10)[0].path, "D:\\Projects\\tessel\\джерело");
         assert_eq!(search(&idx, &Find { q: "main.rs", kind: Kind::All, scope: None }, 10)[0].path, "D:\\Projects\\tessel\\джерело\\main.rs");

@@ -1012,8 +1012,13 @@ pub struct Note {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Notes {
-    /// Newest first.
+    /// Newest first. Read only for the popup (see `notify`): `current` says if it is up to date.
     pub list: Vec<Note>,
+    pub current: bool,
+    /// How many there are, as Windows tells it (None: not known yet).
+    pub count: Option<usize>,
+    /// How many of them arrived since the popup was last opened.
+    pub new: usize,
     /// The newest time already seen (the popup was opened after it): later ones are "new".
     pub seen: i64,
     /// Whether Windows lets Tessel read them (None: not asked yet).

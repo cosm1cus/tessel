@@ -37,6 +37,8 @@ impl Notifications {
         // what arrived since the last look keeps its mark while the popup is open
         let notes = modules::store().notes;
         notify::mark_seen();
+        // the list is read only now: in the background the bar knows just the count
+        notify::set_open(true);
         Notifications { notes, icons: Icons::default(), scroll: 0.0, full: 0.0 }
     }
 
@@ -58,10 +60,10 @@ impl Notifications {
     }
 }
 
-/// FILETIME ticks now.
-fn now_ticks() -> i64 {
-    let ft = unsafe { windows::Win32::System::SystemInformation::GetSystemTimeAsFileTime() };
-    ((ft.dwHighDateTime as i64) << 32) | ft.dwLowDateTime as i64
+impl Drop for Notifications {
+    fn drop(&mut self) {
+        notify::set_open(false);
+    }
 }
 
 /// "now", "5 min", "3 h", "yesterday", "4 d".
@@ -164,10 +166,11 @@ impl Content for Notifications {
             let h = ui.px(70.0);
             let r = RectF::new(ui.x, ui.y, ui.w, h);
             let col = ui.lk.hint;
-            ui.text_at("No notifications", &f, r, col, Align::Center);
+            let reading = !self.notes.current && self.notes.count != Some(0);
+            ui.text_at(if reading { "Reading…" } else { "No notifications" }, &f, r, col, Align::Center);
             ui.y += h;
         }
-        let now = now_ticks();
+        let now = notify::now_ticks();
         let (tf, bf, sf, hf) = (ui.lk.f_title, ui.lk.f_sub, ui.lk.f_footer, ui.lk.f_tab);
         let line = |f: &super::super::gfx::Font| ui.g.measure("Ag", f).1;
         let (th, bh, hh) = (line(&tf), line(&bf), line(&hf));
@@ -291,7 +294,7 @@ impl Content for Notifications {
 
     fn tick(&mut self, _ctx: &mut Ctx) {
         let fresh = modules::store().notes;
-        if fresh.list != self.notes.list || fresh.allowed != self.notes.allowed {
+        if fresh.list != self.notes.list || fresh.allowed != self.notes.allowed || fresh.current != self.notes.current {
             let seen = self.notes.seen;
             self.notes = Notes { seen, ..fresh };
             notify::mark_seen();
